@@ -2,12 +2,14 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // UI thread only. Shared by default. Each account can opt into its own profile.
 namespace QuickSettings {
     constexpr std::size_t MAX_FAVORITES = 60;
     constexpr std::size_t MAX_RECENT    = 12;
+    constexpr std::size_t MAX_PIN_BYTES = 64;
 
     enum class Hints {
         Auto,
@@ -34,6 +36,7 @@ namespace QuickSettings {
         std::vector<uint64_t> recent;    // most recent first
         Layout layout     = Layout::Classic;
         FirstRow firstRow = FirstRow::Favorites;
+        std::string pinnedSearch;
     };
 
     // Call before reading preferences, including after an account change.
@@ -51,6 +54,8 @@ namespace QuickSettings {
     bool setHints(Hints value);
     bool setLayout(Layout value);
     bool setFirstRow(FirstRow value);
+    // One explicit shortcut per library. Empty removes it.
+    bool setPinnedSearch(const std::string &query);
     bool setMusic(bool enabled);
     bool setEffects(bool enabled);
     bool setMotion(bool enabled);

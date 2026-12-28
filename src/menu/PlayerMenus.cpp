@@ -2,6 +2,7 @@
 #include "common/common.h"
 #include "game/PlayStats.h"
 #include "gui/GamePicker.h"
+#include "gui/SearchUi.h"
 #include "system/Controllers.h"
 #include "system/StartupHealth.h"
 #include <algorithm>
@@ -73,6 +74,8 @@ void MainWindow::confirmProfile() {
     menu.hint   = "Games, folders and saves stay in place";
     menu.add(personal ? "Use personal settings" : "Use shared settings", [this, personal] {
         if (!QuickSettings::setPersonal(personal)) return showNotice("Could not switch library");
+        applySearch("");
+        if (!QuickSettings::get().pinnedSearch.empty()) applySearch(QuickSettings::get().pinnedSearch);
         setMusicEnabled(QuickSettings::get().music);
         refreshFolderViews({activeGrid()->getSelectedGame()}, personal ? "Personal library" : "Shared library");
         openDashboardSettings(4);
@@ -86,24 +89,8 @@ void MainWindow::openPlatforms(MenuActions::Action back) {
     menu.back   = std::move(back);
     menu.detail = "Installed games and Aroma apps";
     menu.hint   = "Product codes can reflect an inject's base";
-    for (const auto &[name, tag] : std::initializer_list<std::pair<const char *, const char *>>{
-                 {"Wii U", "@wiiu"},
-                 {"Wii mode", "@wii"},
-                 {"Virtual Console", "@vc"},
-                 {"Homebrew", "@homebrew"},
-                 {"NES", "@nes"},
-                 {"Super NES", "@snes"},
-                 {"Nintendo 64", "@n64"},
-                 {"Nintendo DS", "@nds"},
-                 {"Game Boy Advance", "@gba"},
-                 {"TurboGrafx-16", "@tg16"},
-                 {"USB games", "@usb"},
-                 {"Internal storage", "@console"}}) {
-        menu.add(name, [this, filter = std::string(tag)] {
-            currentDrcFrame->setFilter(filter);
-            currentTvFrame->setFilter(filter);
-            gameList.setFocusTitle(activeGrid()->getSelectedGame());
-        });
+    for (const auto &scope : SearchUi::scopes) {
+        menu.add(scope.name, [this, tag = scope.tag] { applySearch(tag); });
     }
     openListMenu("Browse by platform", std::move(menu));
 }
@@ -273,7 +260,7 @@ bool MainWindow::testControllerInput(const GuiController &controller) {
     for (size_t i = 0; i < Controllers::NINTENDO.size(); ++i) {
         if (buttons & masks[i]) {
             if (!label.empty()) label += "   ";
-            label += std::string(device.key(static_cast<Button>(i))) + "  →  " + Controllers::NINTENDO[i];
+            label += std::string(device.key(static_cast<Button>(i))) + "  =  " + Controllers::NINTENDO[i];
         }
     }
     if (label.empty()) label = "Direction or stick input";

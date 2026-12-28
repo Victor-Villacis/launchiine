@@ -7,40 +7,6 @@
 #include <string.h>
 #include <vpad/input.h>
 
-namespace {
-    //! Input form text is UTF-16. Convert to UTF-8 so non ASCII names (é, ã, Japanese...) survive.
-    std::string utf16ToUtf8(const char16_t *str, size_t maxLen) {
-        std::string out;
-        if (str == nullptr) {
-            return out;
-        }
-        for (size_t i = 0; i < maxLen && str[i] != 0; ++i) {
-            uint32_t cp = str[i];
-            // surrogate pair
-            if (cp >= 0xD800 && cp <= 0xDBFF && i + 1 < maxLen && str[i + 1] >= 0xDC00 && str[i + 1] <= 0xDFFF) {
-                cp = 0x10000 + ((cp - 0xD800) << 10) + (str[i + 1] - 0xDC00);
-                ++i;
-            }
-            if (cp < 0x80) {
-                out += (char) cp;
-            } else if (cp < 0x800) {
-                out += (char) (0xC0 | (cp >> 6));
-                out += (char) (0x80 | (cp & 0x3F));
-            } else if (cp < 0x10000) {
-                out += (char) (0xE0 | (cp >> 12));
-                out += (char) (0x80 | ((cp >> 6) & 0x3F));
-                out += (char) (0x80 | (cp & 0x3F));
-            } else {
-                out += (char) (0xF0 | (cp >> 18));
-                out += (char) (0x80 | ((cp >> 12) & 0x3F));
-                out += (char) (0x80 | ((cp >> 6) & 0x3F));
-                out += (char) (0x80 | (cp & 0x3F));
-            }
-        }
-        return out;
-    }
-} // namespace
-
 KeyboardHelper::KeyboardHelper() {
     fsClient = (FSClient *) MEMAllocFromDefaultHeap(sizeof(FSClient));
     if (fsClient == nullptr) {
@@ -91,10 +57,13 @@ KeyboardHelper::~KeyboardHelper() {
     }
 }
 
-bool KeyboardHelper::openKeyboard(int32_t maxTextLength, int32_t wpadChannel) {
+bool KeyboardHelper::openKeyboard(int32_t maxTextLength, int32_t wpadChannel, const std::string &initial) {
     if (!keyboardCreated || keyboardOpen) {
         return false;
     }
+    confirmed      = false;
+    wirelessCancel = false;
+    resultStr.clear();
     nn::swkbd::AppearArg appearArg;
     appearArg.keyboardArg.configArg.languageType = nn::swkbd::LanguageType::English;
     //! controller type (0x04): Wii Remote / Pro Controller 0-3, or 4 for the GamePad
@@ -105,7 +74,11 @@ bool KeyboardHelper::openKeyboard(int32_t maxTextLength, int32_t wpadChannel) {
         DEBUG_FUNCTION_LINE("nn::swkbd::AppearInputForm failed");
         return false;
     }
-    confirmed    = false;
+    const auto length = SearchInput::prefill(initialText, initial, maxTextLength);
+    if (length) {
+        nn::swkbd::SetInputFormString(initialText.data());
+        nn::swkbd::SetCursorPos(static_cast<int>(length));
+    }
     keyboardOpen = true;
     return true;
 }
@@ -180,7 +153,7 @@ bool KeyboardHelper::checkResult() {
 
     confirmed = ok;
     if (ok) {
-        resultStr = utf16ToUtf8(nn::swkbd::GetInputFormString(), 256);
+        resultStr = SearchInput::utf16ToUtf8(nn::swkbd::GetInputFormString(), SearchInput::MAX_UNITS);
     }
     keyboardOpen = false;
     nn::swkbd::DisappearInputForm();

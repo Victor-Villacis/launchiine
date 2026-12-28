@@ -13,7 +13,7 @@ Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is
 
 These design previews use sample icons and a fictional game. Launchiine displays your installed icons and available covers. [Light](docs/screenshots/grid-light.png) and [Dark](docs/screenshots/grid-dark.png) are also included.
 
-[Player dashboard](#player-dashboard) · [Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
+[Player dashboard](#player-dashboard) · [Search](#find-a-game) · [Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
 
 ## Player dashboard
 
@@ -70,13 +70,14 @@ The table gives Wii U button names. The hint strip follows the last controller u
 | --- | --- | --- |
 | Select | D-pad, left stick or GamePad touch | D-pad, Nunchuk stick or TV pointer |
 | Start game or open folder | A or tap the selected icon | A |
-| Back, leave search or cancel | B or the back tab | B |
+| Back, leave search or cancel | B or the folder back tab | B |
 | Open Launchiine settings | ZL | B on the main grid |
-| Quick menu | ZR or ZL → Quick menu | B on the main grid → Quick menu |
+| Quick menu | ZR outside search or ZL → Quick menu | B on the main grid → Quick menu |
 | Previous or next page | L or R | − or + |
 | Move a title or edit a folder | Y | 2 |
 | Swap grid and details | X or the GamePad corner button | 1 |
-| Search | + | B on the main grid → Quick menu → Search library |
+| Search or edit the current query | + or tap the search field | B on the main grid → Quick menu → Search library, then point at the search field and press A to edit |
+| Refine an active search | ZR or tap Refine | Point at Refine on the TV and press A |
 | Switch user | − or tap the Mii | B on the main grid → Users |
 | System HOME Menu | HOME | HOME |
 
@@ -84,7 +85,7 @@ When a Wii Remote points at the TV while it shows details, pressing A first brin
 
 ## Quick menu
 
-Press **ZR** from the grid, a folder or a search. With a Wii Remote, press **B** on the main grid and choose **Quick menu**. The main settings still open with **ZL**.
+Press **ZR** from the grid or a folder. During search, choose **ZR → Quick menu**. With a Wii Remote, press **B** on the main grid and choose **Quick menu**. The main settings still open with **ZL**.
 
 | Quick menu in Midnight | Menu preferences in Retro 90s |
 | --- | --- |
@@ -109,9 +110,24 @@ Open **Quick menu → Menu preferences**. Changes apply immediately to the selec
 
 The hint row yields to folders, searches, dialogs, update notices and messages. If it has faded, move the selection or tap unused space to bring it back. Physical shortcuts work with hints off. Settings and favorites stay in `quick-settings.txt`. If a save fails, check free space and card access. A malformed or newer settings file is left untouched. Move it aside with the console powered off to try the defaults.
 
+## Find a game
+
+Press **+**, type `MK8` and confirm to find *Mario Kart 8*. Use **+** again to edit the existing text. Cancel keeps the current results. To browse without typing, open **ZL → Library and layout → Browse by platform**.
+
+| Midnight · ranked results | Retro 90s · no matches |
+| --- | --- |
+| ![Search with a Wii U filter, the current result count and controls](docs/screenshots/search-results.png) | ![No results with a suggestion to change the filter](docs/screenshots/search-empty.png) |
+
+These GamePad captures come from Cemu with numbered test titles. The search strip follows the grid when you swap screens. Tap its magnifier to edit, sliders to refine or circled X to clear. The counter shows your position and the total number of hits.
+
+- **Search across folders.** Enter a short or long title, three to eight consecutive initials, a four-character product code or a 16-digit title ID. Search ignores case, punctuation and common Latin accents. Exact names and prefixes rank above partial matches. The best match stays first as names arrive. Once you move, your selection follows the title.
+- **ZR → Filter by platform or storage** keeps your words and replaces the current filter. Try `@usb mario`, `@vc` or `@homebrew`. Use one [leading filter](docs/player-dashboard.md#libraries-and-layouts) at a time. Choose **All platforms and storage** to remove it.
+- **ZR → Sort** offers **Best match**, **Name A-Z**, **Favorites first** and **Recent first** when history is on. Sorting lasts until you clear the search. Your folders and saved icon positions stay in place.
+- **ZR → Pin search at startup** saves one query of up to 64 UTF-8 bytes in the current library. In shared mode everyone using that library sees it. The pin stores the filter and words in plain text. It does not save the sort order. To remove it, reopen the same search via **Quick menu → Pinned search** and choose **ZR → Unpin startup search**.
+- **B** or **Clear** leaves the search and keeps any pin. If a USB game is missing, allow time for discovery. For zero results, try a shorter name or change the filter.
+
 ## Organize and launch games
 
-- **Search** across folders by short or long name, four-character product code or full 16-digit title ID. Search ignores case, punctuation and common Latin accents. A leading `@` selects an exact platform or storage filter. Plain searches can also match whole platform keywords of at least three characters, excluding numbers alone. B closes the search. [Search example](docs/screenshots/search.png)
 - **Folders** include System and Homebrew. Press Y on a title to move it or create a folder. Press Y on a folder to change its color or manage a custom folder. Deleting a custom folder returns its games to the main grid. [Folder example](docs/screenshots/folder.png)
 - **Position an icon** outside search with **ZL → Library and layout → Arrange icons → Move selected icon**. Choose a page and position. Other icons shift to make room. If the library changes during the move, choose again. **Reset order here** clears that view's saved positions, including temporarily absent titles.
 - **Group games by storage** in **Arrange icons** creates USB and console groups for known locations. Manual moves take precedence. Turning groups off keeps those moves. Icon positions and storage grouping apply to all users on this card.
@@ -121,6 +137,8 @@ The hint row yields to folders, searches, dialogs, update notices and messages. 
 ## Themes, users and system tools
 
 **ZL → Themes** marks the active theme. Preview the grid in Light, Dark, Midnight or Retro 90s. The illustrated themes also offer **Preview game details**. Choose **Apply and restart menu** to save and reload both screens. Back cancels. Artwork is embedded in the menu. You can switch back at any time.
+
+**ZL → Themes → Typeface** changes text on both screens for all users after a menu restart. **Automatic** keeps your existing SD font if usable and falls back to **Classic**, the original rounded font. **Atkinson Hyperlegible** has distinct letter and number shapes. Try it from your normal TV viewing distance. For names in scripts the bundled fonts lack, choose Automatic with a compatible custom font. Recovery uses Classic and ignores the startup search for that session.
 
 | ZL menu | What it does |
 | --- | --- |
@@ -167,11 +185,11 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 
 | Purpose | Files |
 | --- | --- |
-| Preferences | `quick-settings.txt`, `profiles/<persistent-id>/quick-settings.txt`, `folders.txt`, `grid-order.txt`, `theme.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
-| Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, and any `.tmp` or `.prev` theme, quick-settings or grid-order files left during a save |
+| Preferences | `quick-settings.txt`, `profiles/<persistent-id>/quick-settings.txt`, `folders.txt`, `grid-order.txt`, `theme.txt`, `typeface.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
+| Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, and any `.tmp` or `.prev` theme, typeface, quick-settings or grid-order files left during a save |
 | Rebuildable data | `names.txt`, `icons.bin`, `updates.txt`, `gamedb8.txt`, `covers/*.lcv`, `covers/missing.txt` |
 | Optional catalogs | `wiiutdb.zip`, `wiitdb.zip` |
-| Custom font | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |
+| Custom font in Automatic | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |
 | Menu music | `music.ogg`, `music.mp3` or `music.wav`, up to 5 MiB |
 | Sound effects | Files under `sounds/` named `select`, `page`, `open`, `folder`, `back`, `launch`, `menu` or `error`, up to 2 MiB each. Prefer MP3 or Ogg. WAV and very short clips may play only once. |
 
@@ -203,7 +221,7 @@ The [optional Cemu test](docs/cemu.md) runs the built RPX against 317 numbered e
 
 ## Report a problem
 
-Include the build commit, firmware and Aroma version, exact steps, controller, grid screen, hint mode, selected theme, first and final USB counts, and whether the same game works in the original menu. A photo of the diagnostics screen helps. For a freeze, include the last log lines if available.
+Include the build commit, firmware and Aroma version, exact steps, controller, grid screen, hint mode, selected theme and typeface, first and final USB counts, and whether the same game works in the original menu. A photo of the diagnostics screen helps. For a freeze, include the last log lines if available.
 
 The launcher tries the Aroma logging module first. Its fallback can send UDP logs on port 4405. On macOS, use `nc -klu 4405` on the same trusted network and press Control-C to stop. A clean build with `make VERBOSE=1` adds per-title details and a render heartbeat. Redact account, title and device information before sharing logs. Keep private console dumps, exports and caches out of issues and pull requests.
 
@@ -211,4 +229,4 @@ The launcher tries the Aroma logging module first. Its fallback can send UDP log
 
 Based on [Maschell's original Launchiine](https://github.com/wiiu-env/launchiine) and the [community continuation by vbarros22](https://github.com/vbarros22/launchiine), which credits Claude for implementation assistance and its testers for hardware feedback. Thanks to Dimok for the GUI foundations, the Aroma and libgui contributors, and [GameTDB](https://www.gametdb.com/) for metadata and covers.
 
-The original vector art for Midnight and Retro 90s takes inspiration from the LaunchBox community's [Pulse](https://forums.launchbox-app.com/files/file/2978-pulse/) and [New Retro Big Box](https://forums.launchbox-app.com/files/file/224-new-retro-big-box/). See the [GNU General Public License](LICENSE) and individual source notices.
+The original vector art for Midnight and Retro 90s takes inspiration from the LaunchBox community's [Pulse](https://forums.launchbox-app.com/files/file/2978-pulse/) and [New Retro Big Box](https://forums.launchbox-app.com/files/file/224-new-retro-big-box/). The [Atkinson Hyperlegible font](licenses/Atkinson-Hyperlegible.md) by Braille Institute of America is bundled under the SIL Open Font License 1.1. See the [GNU General Public License](LICENSE) and individual source notices.

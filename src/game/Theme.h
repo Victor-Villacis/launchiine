@@ -14,6 +14,15 @@ namespace Theme {
         Retro90s
     };
 
+    enum class Typeface { Automatic,
+                          Classic,
+                          Atkinson };
+
+    // Automatic preserves the existing custom SD font preference.
+    Typeface typeface();
+    const char *typefaceName(Typeface face);
+    bool saveTypeface(Typeface face);
+
     void load();
     Id current();
     const char *name(Id id);

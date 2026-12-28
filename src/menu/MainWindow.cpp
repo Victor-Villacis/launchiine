@@ -362,11 +362,7 @@ void MainWindow::processKeyboard() {
         return;
     }
     DEBUG_FUNCTION_LINE_VERBOSE("Search submitted");
-    currentTvFrame->setFilter(result);
-    if (currentDrcFrame != currentTvFrame) {
-        currentDrcFrame->setFilter(result);
-    }
-    gameList.setFocusTitle(activeGrid()->getSelectedGame());
+    applySearch(result);
 }
 
 bool MainWindow::isKeyboardOpen() const {
@@ -405,9 +401,15 @@ void MainWindow::update(GuiController *controller) {
     //! buttons for every controller (Pro Controller / Wii Remote too, without a GamePad)
     bool idle = !dialogActive() && !isInputBlocked();
     if (idle && currentDrcFrame != nullptr && tvInfo != nullptr) {
+        if (activeGrid()->isSearching() && (controller->data.buttons_d || newTouch)) {
+            currentDrcFrame->anchorSearch();
+            currentTvFrame->anchorSearch();
+        }
         if (handleGridTap(*controller)) return;
         if (controller->data.buttons_d & GuiTrigger::BUTTON_ZR) {
-            openQuickMenu(false);
+            if (activeGrid()->isSearching()) openSearchTools();
+            else
+                openQuickMenu(false);
             return;
         }
         if (controller->data.buttons_d & GuiTrigger::BUTTON_ZL) {
@@ -565,6 +567,8 @@ void MainWindow::SetupMainView() {
     currentDrcFrame = makeGrid();
     appendTv(currentTvFrame);
     connectGridSignals();
+    const auto &pinned = QuickSettings::get().pinnedSearch;
+    if (!pinned.empty()) applySearch(pinned);
 
     appendDrc(currentDrcFrame);
 
@@ -726,13 +730,14 @@ void MainWindow::openTextKeyboard(int32_t maxTextLength) {
         keyboardInstance = new KeyboardHelper();
     }
     if (keyboardInstance->isReady() && !keyboardInstance->isOpen()) {
-        if (keyboardInstance->openKeyboard(maxTextLength, lastWpadChannel)) {
+        if (keyboardInstance->openKeyboard(maxTextLength, lastWpadChannel, onFolderName ? std::string() : activeGrid()->filterText())) {
             currentTvFrame->setState(GuiElement::STATE_DISABLED);
             currentDrcFrame->setState(GuiElement::STATE_DISABLED);
             return;
         }
     }
     onFolderName = {};
+    showNotice("Keyboard unavailable. Try Browse by platform.");
 }
 
 void MainWindow::OnOpenEffectFinish(GuiElement *element) {

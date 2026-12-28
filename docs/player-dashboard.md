@@ -5,7 +5,7 @@ Follow the [roadmap](../ROADMAP.md) in order. Use the same build of the menu and
 ## Libraries and layouts
 
 1. **Personal library**. Note a shared favorite. Choose **ZL → Library and layout → Dashboard and profiles → Use my own library**. The confirmation starts on Cancel. Personal settings initially inherit display, audio and privacy preferences with empty favorites and recent launches. Add one favorite, change the layout and restart. Switch Wii U users and verify both lists independently. Select **Switch to shared library** and check that the first favorite is still present. Returning to personal restores your saved list.
-2. **Search**. Press **+** or open **Browse by platform**. Try a game inside a folder, its four-character product code, its 16-digit title ID, and a name with an accent. Try `nes` followed by `@nes` and compare `@snes`. Confirm a USB Virtual Console game is excluded by `@console`. Check that searching for a single digit or letter does not match a storage label. Open **Browse by platform** from each entry point and press Back to return to its parent. Leave a search open while USB games arrive. **B** should restore the previous selection.
+2. **Search**. Press **+** or open **Browse by platform**. Try a game inside a folder, its four-character product code, its 16-digit title ID, and a name with an accent. Try `nes` followed by `@nes` and compare `@snes`. Confirm a USB Virtual Console game is excluded by `@console`. Check that searching for a single digit or letter does not match a storage label. Open **Browse by platform** from each entry point and press Back to return to its parent. Leave a search open while USB games arrive. **B** should keep the selected game when it belongs to the original view, otherwise restore the previous selection.
 3. **Classic and Covers**. Select a game, change the layout and swap displays with **X**. Check the first and final page, a partially filled page and a title with no artwork. Posters load on the current page, replacing the icon when ready. Visit pages 1, 2, 3, then return to page 2 and wait for neighboring covers to load. Check that visible posters stay in place. Test rapid paging while missing covers are still loading. Verify the selected title before starting a known-working game.
 4. **Rows**. Add two favorites and launch one other game. Move horizontally through each row and vertically between rows. Verify that each row remembers its position. With six or more titles in one row, use the arrows or L/R to reach the sixth entry without changing collections. Page dots still jump through the full ordering in groups of 15. Set **First row** to Recent and turn history off. Favorites should become the first row. Check empty rows. Favorites take priority over Recent, then Library shows remaining top-level entries and folders. Try touch, pointer, an existing folder and page jumps. Check that no game is started by moving focus.
 
@@ -18,6 +18,15 @@ A profile stores quick settings under `sd:/wiiu/launchiine/profiles/<eight-digit
 | `@vc`, `@nes`, `@snes`, `@n64`, `@nds`, `@gba`, `@tg16` | Virtual Console and recognized systems |
 
 Use one leading filter with optional words, such as `@usb mario`. The platform hints come from the title type and product code. Injects can look like the donor title, including GameCube games that use a Wii-mode wrapper. This index covers entries visible to Launchiine. A loose ROM or disc image requires its own launcher.
+
+### Search and readability checks
+
+- On a cold boot, pin a broad search such as `@usb`. Confirm the first ranked result settles at 1 as metadata arrives. Move to another entry, swap screens and wait for the remaining USB games. Check that the chosen ID stays selected.
+- Press **+** twice across two searches. Check prefilled text, cursor position, accents, a case-only edit and Cancel. Enter a term with no matches. Try all three controls using GamePad touch and a Wii Remote on the TV. Pressing the old folder tab area should do nothing.
+- Try each sort with two favorites. Turn history off and check that **Recent first** disappears. Change the filter twice, clear it, then clear the search. Check the saved icon order and folder membership.
+- Test the confirmation for replacing a pin, Cancel, unpin and restart. Switch between personal and shared settings. A new personal library should have no inherited pin. Unpin before testing with an older build that cannot read quick-v3.
+- Try Automatic, Classic and Atkinson Hyperlegible across the four themes. Check long names and controller prompts on both screens from normal seating distance. Switch between GamePad, Xbox, PlayStation and Wii Remote. Verify that remapped controls agree with Controller Center.
+- Use the isolated [Cemu profile](cemu.md#search-and-typefaces) for interrupted-start checks. Confirm recovery ignores the pin and custom font. Reboot normally and check that both return.
 
 ## System dashboard
 

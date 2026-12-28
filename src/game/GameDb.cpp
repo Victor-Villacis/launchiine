@@ -825,6 +825,7 @@ void GameDb::stop() {
         coverNotOnServer.clear();
         covers = CoverQueue{};
         infos.clear();
+        ++changeCounter;
     }
 }
 

@@ -11,9 +11,26 @@
 namespace Theme {
     namespace {
         constexpr const char *SETTINGS_DIR = "fs:/vol/external01/wiiu/launchiine";
-        constexpr const char *THEME_FILE   = "fs:/vol/external01/wiiu/launchiine/theme.txt";
-        constexpr const char *STAGED       = "fs:/vol/external01/wiiu/launchiine/theme.tmp";
-        constexpr const char *PREVIOUS     = "fs:/vol/external01/wiiu/launchiine/theme.prev";
+        struct Preference {
+            const char *file;
+            const char *stage;
+            const char *previous;
+        };
+        constexpr Preference THEME{"fs:/vol/external01/wiiu/launchiine/theme.txt",
+                                   "fs:/vol/external01/wiiu/launchiine/theme.tmp",
+                                   "fs:/vol/external01/wiiu/launchiine/theme.prev"};
+        constexpr Preference FONT{"fs:/vol/external01/wiiu/launchiine/typeface.txt",
+                                  "fs:/vol/external01/wiiu/launchiine/typeface.tmp",
+                                  "fs:/vol/external01/wiiu/launchiine/typeface.prev"};
+        struct Face {
+            Typeface id;
+            const char *key;
+            const char *name;
+        };
+        constexpr Face faces[] = {{Typeface::Automatic, "automatic", "Automatic"},
+                                  {Typeface::Classic, "classic", "Classic"},
+                                  {Typeface::Atkinson, "atkinson", "Atkinson Hyperlegible"}};
+        const Face *activeFace = &faces[0];
 
         glm::vec4 rgb(uint32_t color) {
             return glm::vec4(((color >> 16) & 255) / 255.0f, ((color >> 8) & 255) / 255.0f, (color & 255) / 255.0f, 1.0f);
@@ -45,28 +62,29 @@ namespace Theme {
             return nullptr;
         }
 
-        const Style &parse(std::string_view value) {
+        template<typename T, size_t N>
+        const T &parse(std::string_view value, const T (&choices)[N]) {
             const auto first = value.find_first_not_of(" \t\r\n");
             if (first != std::string_view::npos) {
                 value = value.substr(first, value.find_last_not_of(" \t\r\n") - first + 1);
-                for (const auto &style : styles) {
-                    if (value == style.key) {
-                        return style;
+                for (const auto &item : choices) {
+                    if (value == item.key) {
+                        return item;
                     }
                 }
             }
-            return styles[0];
+            return choices[0];
         }
 
         enum class Read { Missing,
                           Present,
                           Failed };
 
-        Read readTheme(const char *path, std::string &text) {
+        Read readPreference(const char *path, std::string &text) {
             uint8_t *buffer   = nullptr;
             uint32_t size     = 0;
             errno             = 0;
-            const auto result = FSUtils::LoadFileToMem(path, &buffer, &size);
+            const auto result = FSUtils::LoadFileToMem(path, &buffer, &size, 128);
             if (result < 0 || !buffer) {
                 return result == -1 && errno == ENOENT ? Read::Missing : Read::Failed;
             }
@@ -77,22 +95,47 @@ namespace Theme {
 
         // A FAT driver may reject rename-overwrite. Keep the old setting
         // reachable under either name until the verified new file is in place.
-        bool replaceTheme(bool hasCurrent) {
+        bool replacePreference(const Preference &pref, bool hasCurrent) {
             if (hasCurrent) {
-                if (remove(PREVIOUS) != 0 && errno != ENOENT) {
+                if (remove(pref.previous) != 0 && errno != ENOENT) {
                     return false;
                 }
-                if (rename(THEME_FILE, PREVIOUS) != 0) {
+                if (rename(pref.file, pref.previous) != 0) {
                     return false;
                 }
             }
-            if (rename(STAGED, THEME_FILE) != 0) {
+            if (rename(pref.stage, pref.file) != 0) {
                 if (hasCurrent) {
-                    rename(PREVIOUS, THEME_FILE);
+                    rename(pref.previous, pref.file);
                 }
                 return false;
             }
-            remove(PREVIOUS);
+            remove(pref.previous);
+            return true;
+        }
+
+        std::string loadPreference(const Preference &pref) {
+            std::string value;
+            if (readPreference(pref.file, value) == Read::Missing) readPreference(pref.previous, value);
+            return value;
+        }
+
+        bool savePreference(const Preference &pref, const char *key) {
+            if (!FSUtils::CreateSubfolder(SETTINGS_DIR)) return false;
+            std::string check;
+            const auto currentFile = readPreference(pref.file, check);
+            if (currentFile == Read::Failed) {
+                return false;
+            }
+            std::string value = std::string(key) + "\n";
+            if (currentFile == Read::Present && check == value) {
+                return true;
+            }
+            if (FSUtils::saveBufferToFile(pref.stage, value.data(), value.size()) != (int32_t) value.size() ||
+                readPreference(pref.stage, check) != Read::Present || check != value || !replacePreference(pref, currentFile == Read::Present)) {
+                remove(pref.stage);
+                return false;
+            }
             return true;
         }
 
@@ -106,11 +149,8 @@ namespace Theme {
     } // namespace
 
     void load() {
-        std::string value;
-        if (readTheme(THEME_FILE, value) == Read::Missing) {
-            readTheme(PREVIOUS, value);
-        }
-        active = &parse(value);
+        active     = &parse(loadPreference(THEME), styles);
+        activeFace = &parse(loadPreference(FONT), faces);
         DEBUG_FUNCTION_LINE("Theme: %s", active->key);
     }
 
@@ -133,24 +173,23 @@ namespace Theme {
 
     bool save(Id id) {
         const auto *style = findStyle(id);
-        if (!style || !FSUtils::CreateSubfolder(SETTINGS_DIR)) {
-            return false;
-        }
-        std::string check;
-        const auto currentFile = readTheme(THEME_FILE, check);
-        if (currentFile == Read::Failed) {
-            return false;
-        }
-        std::string value = std::string(style->key) + "\n";
-        if (currentFile == Read::Present && check == value) {
-            return true;
-        }
-        if (FSUtils::saveBufferToFile(STAGED, value.data(), value.size()) != (int32_t) value.size() ||
-            readTheme(STAGED, check) != Read::Present || check != value || !replaceTheme(currentFile == Read::Present)) {
-            remove(STAGED);
-            return false;
-        }
-        return true;
+        return style && savePreference(THEME, style->key);
+    }
+
+    Typeface typeface() {
+        return activeFace->id;
+    }
+
+    const char *typefaceName(Typeface face) {
+        for (const auto &item : faces)
+            if (item.id == face) return item.name;
+        return faces[0].name;
+    }
+
+    bool saveTypeface(Typeface face) {
+        for (const auto &item : faces)
+            if (item.id == face) return savePreference(FONT, item.key);
+        return false;
     }
 
     std::string resourceName(const char *file) {

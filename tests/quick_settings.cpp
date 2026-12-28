@@ -155,7 +155,7 @@ namespace {
     void defaults() {
         const auto &state = get();
         assert(state.hints == Hints::Auto && state.music && state.effects && state.motion && state.history);
-        assert(state.favorites.empty() && state.recent.empty());
+        assert(state.favorites.empty() && state.recent.empty() && state.pinnedSearch.empty());
     }
 
     void persistence() {
@@ -310,6 +310,51 @@ namespace {
         assert(!get().music && get().recent.empty());
     }
 
+    void pinnedSearch() {
+        files.clear();
+        restart();
+        assert(setHints(Hints::Always));
+        const auto v1 = files.at(path);
+        const std::string query = "@usb Café = 東京 🏁";
+        assert(setPinnedSearch(query));
+        const auto v3 = files.at(path);
+        assert(v3.find("quick-v3\nlayout=classic\nfirst=favorites\npin=" + query + "\nhints=always\n") == 0);
+        restart();
+        const auto saved = writes;
+        assert(get().pinnedSearch == query && setPinnedSearch(query) && writes == saved);
+        fault = Fault::Commit;
+        assert(!setPinnedSearch("@snes") && files.at(path) == v3 && get().pinnedSearch == query);
+        fault = Fault::None;
+        assert(setPinnedSearch("") && files.at(path) == v1);
+        assert(setLayout(Layout::Rows));
+        const auto v2 = files.at(path);
+        const std::string maxPin = std::string(MAX_PIN_BYTES - 4, 'x') + "🏁";
+        assert(setPinnedSearch(maxPin));
+        restart();
+        assert(get().pinnedSearch == maxPin && get().layout == Layout::Rows);
+        assert(setPinnedSearch("") && files.at(path) == v2);
+
+        const auto before = writes;
+        const std::vector<std::string> invalid{
+            maxPin + "x", std::string("a\0b", 3), "a\nb", "\t", "\r", "\x7F", "\xC2\x81", "\u2028", "\u2029",
+            "\x80", "\xC0\xAF", "\xC2", "\xDF-", "\xE0\x80\x80", "\xED\xA0\x80", "\xE2\x82",
+            "\xF0\x80\x80\x80", "\xF4\x90\x80\x80", "\xF5\x80\x80\x80", "\xFF"
+        };
+        for (const auto &bad : invalid) assert(!setPinnedSearch(bad));
+        assert(files.at(path) == v2 && writes == before);
+        auto broken = invalid;
+        broken.emplace_back();
+        broken.emplace_back("valid\npin=duplicate");
+        for (const auto &bad : broken) {
+            auto data = v3;
+            data.replace(data.find(query), query.size(), bad);
+            files[path] = data;
+            restart();
+            defaults();
+            assert(!remember(GAME) && !setPinnedSearch(query) && files.at(path) == data && writes == before);
+        }
+    }
+
     void players() {
         files.clear();
         restart();
@@ -318,6 +363,7 @@ namespace {
         assert(setLayout(Layout::Rows) && setFirstRow(FirstRow::Library));
         assert(!setLayout(static_cast<Layout>(12)) && !setFirstRow(static_cast<FirstRow>(17)));
         assert(toggleFavorite(DEMO) && remember(GAME) && setMusic(false));
+        assert(setPinnedSearch("@snes"));
         const auto shared = files.at(path);
         restart();
         selectUser(0x80000001);
@@ -325,22 +371,30 @@ namespace {
         fault = Fault::Write;
         assert(!setPersonal(true) && !personal() && files.size() == 1);
         fault = Fault::None;
-        assert(setPersonal(true) && personal() && get().recent.empty() && get().favorites.empty());
+        assert(get().pinnedSearch == "@snes");
+        assert(setPersonal(true) && personal() && get().recent.empty() && get().favorites.empty() && get().pinnedSearch.empty());
+        const std::string firstPin(MAX_PIN_BYTES, 'a');
+        assert(setPinnedSearch(firstPin));
         assert(get().layout == Layout::Rows && get().firstRow == FirstRow::Library && !get().music);
         assert(setLayout(Layout::Covers) && setFirstRow(FirstRow::Recent) && setMusic(true));
         for (unsigned i = 0; i < MAX_FAVORITES; ++i) {
             assert(toggleFavorite(GAME + i) && remember(GAME + i));
         }
+        assert(setLayout(Layout::Classic) && setFirstRow(FirstRow::Favorites) && setHints(Hints::Always));
+        assert(setLayout(Layout::Covers) && setFirstRow(FirstRow::Recent));
         selectUser(0x80000002);
         assert(!personal() && get().favorites == std::vector<uint64_t>{DEMO});
         assert(setPersonal(true) && !get().music && get().recent.empty() && get().favorites.empty());
+        assert(get().pinnedSearch.empty() && setPinnedSearch("@gba"));
         assert(toggleFavorite(APP) && setMotion(false) && remember(DEMO));
         selectUser(0x80000001);
         assert(personal() && get().music && get().motion && get().layout == Layout::Covers && get().firstRow == FirstRow::Recent);
         assert(get().favorites.size() == MAX_FAVORITES && get().recent.size() == MAX_RECENT);
+        assert(get().pinnedSearch == firstPin);
         assert(setPersonal(false) && !personal() && get().favorites == std::vector<uint64_t>{DEMO});
         selectUser(0x80000001);
         assert(!personal() && setPersonal(true) && get().favorites.size() == MAX_FAVORITES);
+        assert(get().pinnedSearch == firstPin);
         assert(files.size() == 3 && files.at(path) == shared);
         selectUser(0x80000002);
         assert(personal() && !get().motion && get().favorites == std::vector<uint64_t>{APP});
@@ -351,7 +405,7 @@ namespace {
         files[backup] = old;
         files.erase(playerFile);
         selectUser(0x80000002);
-        assert(personal() && get().recent.front() == DEMO);
+        assert(personal() && get().recent.front() == DEMO && get().pinnedSearch == "@gba");
         assert(setEffects(false) && files.count(playerFile) && !files.count(backup));
         files[playerFile] = "personal=1\nquick-v2\nlayout=invalid\n";
         selectUser(0x80000002);
@@ -362,6 +416,7 @@ namespace {
         useRecoveryDefaults();
         assert(!canPersonalize() && !personal() && !get().history && !get().motion && !get().music && !get().effects);
         assert(get().layout == Layout::Classic && get().favorites.empty() && get().recent.empty());
+        assert(get().pinnedSearch.empty() && !setPinnedSearch("temporary"));
         assert(!setPersonal(true) && !setMusic(true) && !toggleFavorite(DEMO) && remember(GAME));
         assert(readsBefore == reads && files == snapshot);
         selectUser(0x80000002);
@@ -444,7 +499,8 @@ int main() {
     boundedReads();
     invalidFiles();
     interruptedSwap();
+    pinnedSearch();
     players();
     activity();
-    std::puts("Quick settings PASS (account isolation, layouts, recovery, read-only activity, history, failures and interrupted swaps)");
+    std::puts("Quick settings PASS (account isolation, pinned UTF-8 searches, layouts, recovery, read-only activity, history, failures and interrupted swaps)");
 }

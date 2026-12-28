@@ -51,6 +51,7 @@ struct Grid {
     uint32_t getDisplayOrderVersion() const { return version; }
     uint32_t pageCount() const { return QuickMenu::pages(order.size()); }
     std::vector<uint64_t> order{first, first + 1};
+    bool isSearching() const { return false; }
     bool canShowHints() const { return selected != 0; }
     uint64_t getSelectedGame() const { return selected; }
     const auto &getDisplayOrder() const { return order; }
@@ -86,6 +87,10 @@ struct MainWindow {
     void setGridOnTv(bool value) { gridOnTv = value; }
     void OnFolderMenuRequested(Grid *, uint64_t id) { organized = id; }
     void OnGameLaunchSplashScreen(Grid *, uint64_t id) { launch = id; }
+    void openSearchTools() {}
+    void drawSearchBar(CVideo *) {}
+    bool handleSearchTap(int, int) { return false; }
+    void applySearch(const std::string &) {}
     void openSettings() { title = "Settings"; }
     void search() { title = "Search"; }
     void showNotice(std::string text) { notice = std::move(text); }

@@ -1,4 +1,6 @@
 #include "gui/Dashboard.h"
+#include "gui/DashboardViewCache.h"
+#include <map>
 #include "game/CoverQueue.h"
 #include <cassert>
 #include <cstdio>
@@ -141,10 +143,85 @@ void covers() {
     assert(!Dashboard::thumbnail(*source, preview));
 }
 
+namespace GameDb {
+    uint32_t revision = 0;
+    size_t peeks = 0;
+    std::map<std::string, std::shared_ptr<const Cover>> images;
+    uint32_t generation() { return revision; }
+    std::shared_ptr<const Cover> peekCover(const std::string &id) {
+        ++peeks;
+        auto it = images.find(id);
+        return it == images.end() ? nullptr : it->second;
+    }
+}
+
+static void posterCache() {
+    using namespace GameDb;
+    struct Catalog {
+        uint32_t rev = 1;
+        mutable int lookups = 0;
+        uint32_t keyRevision() const { return rev; }
+        std::string keyFor(uint64_t id) const {
+            ++lookups;
+            return rev == 2 && id == 1 ? "late" : "T00050000100000" + std::to_string(id);
+        }
+    } catalog;
+
+    Dashboard::PosterPage<int, std::default_delete<int>> page;
+    int uploads = 0;
+    std::vector<uint64_t> ids(16);
+    std::iota(ids.begin(), ids.end(), 1);
+    auto refresh = [&](int number = 0) {
+        int before = uploads;
+        page.refresh(catalog, ids, number, [&](const Cover &) { return new int(++uploads); });
+        assert(uploads - before <= 1);
+    };
+    for (uint64_t id : ids) {
+        if (id != 4) images[catalog.keyFor(id)] = std::make_shared<Cover>();
+    }
+    catalog.lookups = 0;
+    for (int i = 0; i < 15; ++i) refresh();
+    assert(!page.cover(4) && uploads == 14 && catalog.lookups == 15 && peeks == 15);
+    for (int i = 0; i < 600; ++i) refresh();
+    assert(uploads == 14 && catalog.lookups == 15 && peeks == 15);
+    auto *original = page.cover(1);
+    std::rotate(ids.begin(), ids.begin()+1, ids.begin()+15);
+    refresh();
+    assert(page.cover(1) == original && uploads == 14 && catalog.lookups == 15);
+    images[catalog.keyFor(4)] = std::make_shared<Cover>();
+    ++revision;
+    refresh();
+    assert(page.cover(4) && uploads == 15);
+    // The same title gets a new key after another game's metadata arrives.
+    ++catalog.rev;
+    refresh();
+    assert(!page.cover(1) && uploads == 15);
+    images["late"] = std::make_shared<Cover>();
+    ++revision;
+    refresh();
+    assert(page.cover(1) && *page.cover(1) == 16);
+    images.erase("late");
+    ++revision;
+    refresh();
+    assert(!page.cover(1));
+    refresh(1);
+    assert(page.cover(16) && !page.cover(15));
+    page.clear();
+    assert(!page.cover(16));
+    refresh(1);
+    assert(page.cover(16));
+    ids.clear();
+    refresh();
+    assert(!page.cover(16));
+    images.clear();
+    puts("PASS idle Covers page over 600 frames: 0 repeat key lookups, 0 cover probes, 0 uploads");
+}
+
 int main() {
     collections();
     reachability();
     pageBack();
+    posterCache();
     covers();
     puts("Dashboard PASS (custom rows, navigation, late titles, bounded cover previews and cache priority)");
 }

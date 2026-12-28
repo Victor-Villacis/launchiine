@@ -22,6 +22,7 @@ void MainWindow::drawHints(CVideo *video) {
     // layout was actually presented before the next USB scan can change it.
     visibleHints.tv             = gridOnTv;
     visibleHints.displayVersion = grid->getDisplayOrderVersion();
+    if (grid->isSearching()) return drawSearchBar(video);
     if (!grid->canShowHints() || !hints.available()) return;
     const auto &prefs = QuickSettings::get();
     const int alpha   = hintTimer.alpha(prefs.hints, prefs.motion);
@@ -50,6 +51,7 @@ bool MainWindow::handleGridTap(const GuiController &controller) {
         if (index < order.size()) jumpToId(order[index]);
         return true;
     }
+    if (grid->isSearching() && visibleHints.currentGrid(gridOnTv, grid->getDisplayOrderVersion()) && handleSearchTap(x, y)) return true;
     if (!grid->canShowHints()) return false;
     const auto id = grid->getSelectedGame();
     using HintTargets::Action;
@@ -104,6 +106,9 @@ void MainWindow::openQuickMenu(bool fromSettings) {
         onFolderName          = {};
         pendingKeyboardFrames = 10;
     });
+    if (activeGrid()->isSearching()) menu.add("Refine results", [this] { openSearchTools(); });
+    else if (!prefs.pinnedSearch.empty())
+        menu.add("Pinned search   ·   " + prefs.pinnedSearch, [this] { applySearch(QuickSettings::get().pinnedSearch); });
     menu.add("Menu preferences", [this] { openPreferences(); });
     openListMenu("Quick menu", std::move(menu));
 }

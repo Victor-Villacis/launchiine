@@ -22,6 +22,20 @@ trial="$HOME/Launchiine-test-317"
 
 The wrapper gives the original RPX a synthetic title ID and a [Cemu profile](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/GameProfile/GameProfile.cpp) with the single-core recompiler. The wrapper is excluded from the grid. The test also enables the hint strip and seeds the last selection. The default test starts without the audio engine. Normal Wii U builds start with menu music and effects on.
 
+## Search and typefaces
+
+Pass the same options to prepare and verify. This example starts a filtered Covers view with a set of numbered posters. Use the separate Cemu copy and launch steps above in the new directory.
+
+```sh
+trial="$HOME/Launchiine-search-315"
+options=(--layout covers --theme midnight --count 315 --audio both --pin "@wiiu Fixture 3" --typeface atkinson)
+python3 -B tests/cemu.py prepare "$trial" --rpx ./men.rpx "${options[@]}"
+# Run the wrapped menu, inspect both displays and close Cemu after at least three scans.
+python3 -B tests/cemu.py verify "$trial" "${options[@]}"
+```
+
+The verifier checks the saved preferences, selected font in the log, scans and icon bytes. Inspect the actual controls, focus and posters visually. Expect Fixture 300 as the first match once names load. For an empty state use a fresh folder with `--pin NoSuchTitle`. The other typeface options are `automatic` and `classic`. With `--recovery` expect the original font, a Classic grid and no search strip until the next normal start.
+
 ## Exercise the audio callback
 
 Use a fresh folder for each mode. Pass the same `--audio` option to both commands. Use `both` for the standard launcher settings, `music` or `effects` to isolate one path, or `off` to skip audio initialization.

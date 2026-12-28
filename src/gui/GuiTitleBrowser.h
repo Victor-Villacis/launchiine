@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SearchUi.h"
 #include "game/GameList.h"
 #include <gui/Gui.h>
 #include <gui/sigslot.h>
@@ -29,6 +30,14 @@ public:
 
     //! show only titles whose name contains the filter (case insensitive), empty shows all
     virtual void setFilter(const std::string &filter) {}
+
+    virtual const std::string &filterText() const      = 0;
+    virtual const std::string &searchNotice() const    = 0;
+    virtual size_t resultCount() const                 = 0;
+    virtual int resultPosition() const                 = 0;
+    virtual SearchUi::Order resultOrder() const        = 0;
+    virtual void setResultOrder(SearchUi::Order value) = 0;
+    virtual void anchorSearch()                        = 0;
 
     virtual bool isSearching() {
         return false;
@@ -67,7 +76,7 @@ public:
 
     sigslot::signal2<GuiTitleBrowser *, uint64_t> folderOpened;
     sigslot::signal1<GuiTitleBrowser *> folderMembershipChanged;
-    //! the search was left (B or the back tab): the other grid leaves it too
+    //! Pressing B exits search on both grids.
     sigslot::signal1<GuiTitleBrowser *> searchCleared;
 
     sigslot::signal2<GuiTitleBrowser *, uint64_t> gameLaunchClicked;

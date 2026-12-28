@@ -1,5 +1,12 @@
 **Launchiine beta for Aroma** builds on [Maschell’s original project](https://github.com/wiiu-env/launchiine) and the [vbarros22 continuation](https://github.com/vbarros22/launchiine).
 
+## Search and readability beta
+
+- Press **+** to search by name or initials and again to edit. Use **ZR** in results to change platform, storage or sort order. Tap **Clear** or press **B** to leave.
+- Pin one search per library for startup. Unpin before returning to an older build if it needs to read the same preferences.
+- Choose **ZL → Themes → Typeface** for Automatic, Classic or Atkinson Hyperlegible. The setting applies to every theme and user after the menu restarts.
+- Reuse poster keys on unchanged pages and defer search artwork until needed. Console frame times and controller input still need hardware checks.
+
 ## Player dashboard beta
 
 - Choose Classic, Rows or Covers and optionally keep separate preferences per Wii U user.

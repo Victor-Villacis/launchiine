@@ -15,6 +15,8 @@ public:
     // Returns true when the title-to-catalog keys were rebuilt.
     bool sync(GameList &list, bool force = false);
     std::string keyFor(uint64_t titleId) const;
+    // A late duplicate product can change a key without moving any icon.
+    uint32_t keyRevision() const { return revision; }
     size_t matched() const;
     size_t size() const {
         return keys.size();
@@ -25,6 +27,7 @@ public:
 
 private:
     std::map<uint64_t, std::string> keys;
+    uint32_t revision      = 0;
     size_t readyCount      = 0;
     uint32_t nameRevision  = 0;
     uint32_t changedFrames = 0;

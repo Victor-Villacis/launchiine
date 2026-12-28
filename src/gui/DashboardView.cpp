@@ -38,10 +38,6 @@ namespace Dashboard {
         }
     }
 
-    View::~View() {
-        clearCovers();
-    }
-
     void View::drawRows(CVideo *video, const Rows &rows, int selected) {
         for (int i = 0; i < ROWS; ++i) {
             const auto &row = rows[i];
@@ -79,61 +75,25 @@ namespace Dashboard {
         heading.draw(video);
     }
 
-    void View::Poster::clear() {
-        if (image) AsyncExecutor::pushForDelete(image);
-        image = nullptr;
-        source.reset();
-        key.clear();
-        id = 0;
+    void View::Retire::operator()(RawImage *image) const {
+        AsyncExecutor::pushForDelete(image);
     }
 
     void View::clearCovers() {
-        for (auto &p : posters) p.clear();
-        pending = true;
+        posters.clear();
     }
 
     void View::refreshCovers(const TitleCatalog *catalog, const std::vector<uint64_t> &ids, int page) {
-        if (!catalog || page < 0) return;
-        // Keep only this page. A key can change after a delayed USB match.
-        size_t first        = size_t(page) * posters.size();
-        const auto revision = GameDb::generation();
-        bool check          = pending || revision != generation;
-        generation          = revision;
-        pending             = false;
-        bool uploaded       = false;
-        for (size_t i = 0; i < posters.size(); ++i) {
-            auto &p  = posters[i];
-            auto id  = first + i < ids.size() ? ids[first + i] : 0;
-            auto key = id ? catalog->keyFor(id) : std::string();
-            if (id != p.id || key != p.key || (p.image && p.source.expired())) {
-                p.clear();
-                p.id  = id;
-                p.key = std::move(key);
-                check = true;
-            }
-            if (p.image || p.key.empty() || !check) continue;
-            if (uploaded) {
-                pending = true;
-                continue;
-            }
-            auto pixels = GameDb::peekCover(p.key);
-            if (!pixels || !thumbnail(*pixels, scaled)) continue;
-            uploaded    = true;
-            auto *image = new RawImage(scaled.width, scaled.height, scaled.pixels.data());
-            if (image->isValid()) {
-                p.image  = image;
-                p.source = pixels;
-            } else {
-                delete image;
-            }
-        }
+        if (!catalog) return;
+        posters.refresh(*catalog, ids, page, [this](const GameDb::Cover &pixels) -> RawImage * {
+            if (!thumbnail(pixels, scaled)) return nullptr;
+            auto image = std::make_unique<RawImage>(scaled.width, scaled.height, scaled.pixels.data());
+            return image->isValid() ? image.release() : nullptr;
+        });
     }
 
     RawImage *View::cover(uint64_t id) {
-        for (auto &p : posters) {
-            if (p.id == id) return p.image;
-        }
-        return nullptr;
+        return posters.cover(id);
     }
 
     void View::drawPoster(CVideo *video, RawImage *image, float x, float y, bool focused) {

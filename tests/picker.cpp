@@ -38,6 +38,73 @@ static void search() {
     assert(!Query("@snes super").matches(" world ", id, code, " snes super nintendo "));
 }
 
+static void relevance() {
+    const Query q("@usb café run");
+    constexpr uint64_t game = 0x000500001010EC00ULL;
+    assert(q.rank(" cafe run ", game, "", " usb ") == Rank::Exact);
+    assert(q.rank(" cafe runner ", game, "", " usb ") == Rank::Prefix);
+    assert(q.rank(" a cafe runner ", game, "", " usb ") == Rank::Word);
+    assert(q.rank(" run at cafe ", game, "", " usb ") == Rank::Word);
+    assert(q.rank(" outrun cafe ", game, "", " usb ") == Rank::Substring);
+    assert(q.rank(" cafe run ", game, "", " console ") == Rank::None);
+    assert(q.rank(" cafe run deluxe ", game, "", " usb ", " cafe run ") == Rank::Exact);
+    assert(q.rank(" runner ", game, "", " usb ", " cafe ") == Rank::Word);
+    assert(Query("run").rank(" outrun runner ", game, "") == Rank::Word);
+    assert(Query("00050000-1010ec00").rank(" cafe ", game, "") == Rank::Identity);
+    assert(Query("AmKe").rank(" cafe ", game, "WUP-P-AMkE/0001") == Rank::Identity);
+    assert(Query("gba").rank(" cafe ", game, "", " gba ") == Rank::Metadata);
+    assert(Query("@usb").rank(" cafe ", game, "", " usb ") == Rank::Metadata);
+
+    const auto name = normalizeForSearch("Racing: Mountain Kart 8 Deluxe");
+    assert(Query("MK8").rank(name, game, "") == Rank::Initials);
+    assert(Query("rmk8").matches(name, game, ""));
+    assert(Query(" @USB mk8").matches(" deluxe ", game, "", " usb ", name));
+    assert(!Query("@console mk8").matches(name, game, "", " usb "));
+    assert(!Query("mk").matches(name, game, ""));
+    assert(!Query("mkd").matches(name, game, ""));
+    assert(!Query("123").matches(" 1 2 3 ", game, ""));
+    assert(!Query("rmk").matches(" racing mountain ", game, "", "", " kart "));
+    assert(Query("abc").rank(" alpha alpha beta cup ", game, "") == Rank::Initials);
+    assert(Query("abc").rank(" abc deluxe ", game, "") == Rank::Prefix);
+}
+
+// Check every result and tie, including one title arriving with a new
+// product code. Keep the large library test independent of wall time.
+static void rankedLibrary() {
+    constexpr size_t count = 4096;
+    constexpr uint64_t first = 0x0005000010000000ULL;
+    const std::string names[] = {" quick dark hill ", " hill ", " a hill ", " downhill ", " hill race ", " empty ", " high ice lake loop ", " z "};
+    Index library;
+    std::vector<Index::Entry> entries{{Folders::FOLDER_HOMEBREW, 0, false, " homebrew "}};
+    for (size_t i = count; i-- > 0;) {
+        entries.push_back({first + i, i % 3 ? 0 : Folders::FOLDER_HOMEBREW, false, names[i % 8]});
+    }
+    library.rebuild(std::move(entries));
+    const auto original = library.browse(0);
+    const Query query("hill");
+    for (bool arrived : {false, true}) {
+        size_t calls = 0;
+        auto results = rankedSearch(library, [&](uint64_t id) {
+            assert(id >= first && id < first + count);
+            ++calls;
+            const auto i = id - first;
+            return query.rank(names[i % 8], id, arrived && !i ? "WUP-P-HILL" : "", i % 8 == 7 ? " hill " : "");
+        });
+        assert(calls == count);
+        std::vector<uint64_t> expected;
+        if (arrived) expected.push_back(first);
+        for (auto group : {1, 4, 2, 0, 3, 6, 7}) {
+            for (size_t i = group; i < count; i += 8) {
+                if (i || !arrived) expected.push_back(first + i);
+            }
+        }
+        assert(results == expected);
+        assert(library.browse(0) == original);
+    }
+    assert(rankedSearch(library, [](uint64_t) { return Rank::None; }).empty());
+    assert(rankedSearch(library, [](uint64_t) { return Rank::Metadata; }) == library.search([](uint64_t) { return true; }));
+}
+
 static void libraryOrder() {
     constexpr auto system   = Folders::FOLDER_SYSTEM;
     constexpr auto homebrew = Folders::FOLDER_HOMEBREW;
@@ -215,6 +282,8 @@ static void reachability(int count) {
 
 int main() {
     search();
+    relevance();
+    rankedLibrary();
     libraryOrder();
     storageGroups();
     focusAfterMove();
@@ -223,5 +292,5 @@ int main() {
     for (int size : {1, 2, 5, 6, 10, 14, 15, 16, 17, 29, 30, 31, 181, 299, 300, 301, 317, 409, 700}) {
         reachability(size);
     }
-    std::puts("Picker PASS (folder order and moves, search, delayed matches, navigation and reachability through 700 titles)");
+    std::puts("Picker PASS (4,096-title ranking, initials, folders, delayed matches, navigation and reachability through 700 titles)");
 }

@@ -31,6 +31,9 @@ namespace {
     std::set<std::string> resources;
     const std::string path     = "fs:/vol/external01/wiiu/launchiine/theme.txt";
     const std::string stage    = "fs:/vol/external01/wiiu/launchiine/theme.tmp";
+    const std::string font = "fs:/vol/external01/wiiu/launchiine/typeface.txt";
+    const std::string fontStage = "fs:/vol/external01/wiiu/launchiine/typeface.tmp";
+    const std::string fontPrevious = "fs:/vol/external01/wiiu/launchiine/typeface.prev";
     const std::string previous = "fs:/vol/external01/wiiu/launchiine/theme.prev";
 } // namespace
 
@@ -42,7 +45,8 @@ namespace FSUtils {
     bool CreateSubfolder(const char *) {
         return fault != Fault::Directory;
     }
-    int LoadFileToMem(const char *name, uint8_t **bytes, uint32_t *size) {
+    int LoadFileToMem(const char *name, uint8_t **bytes, uint32_t *size, uint32_t limit) {
+        assert(limit == 128);
         if (fault == Fault::Read || (fault == Fault::Verify && name == stage)) {
             errno = EIO;
             return -1;
@@ -52,7 +56,7 @@ namespace FSUtils {
             errno = ENOENT;
             return -1;
         }
-        if (item->second.empty()) {
+        if (item->second.empty() || item->second.size() > limit) {
             return -2;
         }
         *size  = item->second.size();
@@ -61,7 +65,7 @@ namespace FSUtils {
         return *size;
     }
     int saveBufferToFile(const char *name, void *bytes, size_t size) {
-        assert(name == stage && size > 0);
+        assert((name == stage || name == fontStage) && size > 0);
         if (fault == Fault::Write) --size;
         files[name].assign(static_cast<const char *>(bytes), size);
         if (fault == Fault::Corrupt) files[name].back() = ' ';
@@ -164,6 +168,37 @@ namespace {
         checkTheme(Id::Retro90s);
     }
 
+    void typefaces() {
+        using Theme::Typeface;
+        files.clear();
+        files[path] = "midnight\n";
+        checkTheme(Id::Midnight);
+        assert(Theme::typeface() == Typeface::Automatic);
+        for (auto face : {Typeface::Classic, Typeface::Atkinson, Typeface::Automatic}) {
+            auto before = Theme::typeface();
+            assert(Theme::saveTypeface(face) && Theme::typeface() == before);
+            checkTheme(Id::Midnight);
+            assert(Theme::typeface() == face && files.size() == 2);
+        }
+        assert(!Theme::saveTypeface(static_cast<Typeface>(0xfe)));
+        files.erase(font);
+        files[fontPrevious] = "atkinson\r\n";
+        files[fontStage] = "automatic\n";
+        checkTheme(Id::Midnight);
+        assert(Theme::typeface() == Typeface::Atkinson);
+        assert(Theme::saveTypeface(Typeface::Classic));
+        assert(files.size() == 2 && files.at(font) == "classic\n");
+        fault = Fault::Corrupt;
+        assert(!Theme::saveTypeface(Typeface::Atkinson));
+        fault = Fault::None;
+        checkTheme(Id::Midnight);
+        assert(Theme::typeface() == Typeface::Classic);
+        files[font] = std::string(1024, 'a');
+        checkTheme(Id::Midnight);
+        assert(Theme::typeface() == Typeface::Automatic && !Theme::saveTypeface(Typeface::Atkinson));
+        files.clear();
+    }
+
     void artwork() {
         resources   = {"dark_tile.png", "midnight_tile.png", "retro90s_tile.png", "dark_dot.png",
                      "dark_infoBackground.png", "midnight_infoBackground.png"};
@@ -225,7 +260,8 @@ int main() {
     parsing();
     persistence();
     interruptedSwap();
+    typefaces();
     artwork();
     palettes();
-    std::puts("Theme PASS (four palettes, resource fallback, restart, write failures and interrupted swaps)");
+    std::puts("Theme PASS (four palettes, three typefaces, resource fallback, restart, write failures and interrupted swaps)");
 }

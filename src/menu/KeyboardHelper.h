@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SearchInput.h"
 #include <coreinit/filesystem.h>
 #include <string>
 
@@ -22,7 +23,7 @@ public:
 
     //! maxTextLength: -1 for unlimited
     //! wpadChannel: 0-3 for the wireless controller that opened it, -1 for the GamePad
-    bool openKeyboard(int32_t maxTextLength = -1, int32_t wpadChannel = -1);
+    bool openKeyboard(int32_t maxTextLength = -1, int32_t wpadChannel = -1, const std::string &initial = {});
 
     bool isReady() const {
         return keyboardCreated;
@@ -47,4 +48,5 @@ private:
     bool confirmed        = false;
     std::string resultStr = "";
     bool wirelessCancel   = false;
+    SearchInput::Buffer initialText{};
 };

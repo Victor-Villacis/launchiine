@@ -63,12 +63,17 @@ def title(root, title_id, index=None):
 def preferences(args):
     music, effects = AUDIO_MODES[args.audio]
     text = "quick-v1\n" if args.layout == "classic" else f"quick-v2\nlayout={args.layout}\nfirst=favorites\n"
+    pin = getattr(args, "pin", "")
+    if pin:
+        if len(pin.encode("utf-8")) > 64 or not pin.isprintable() or not pin.strip():
+            raise ValueError("A pinned search needs 1–64 printable UTF-8 bytes")
+        text = f"quick-v3\nlayout={args.layout}\nfirst=favorites\npin={pin}\n"
     text += f"hints=always\nmusic={music}\neffects={effects}\nmotion=0\nhistory={int(args.layout == 'rows')}\n"
     if args.layout == "rows":
         for i in range(min(args.count, 10)):
             key = "favorite" if i < 5 else "recent"
             text += f"{key}={FIRST + i:016X}\n"
-    return (text + "end\n").encode("ascii")
+    return (text + "end\n").encode("utf-8")
 
 
 def poster(index):
@@ -138,6 +143,8 @@ def prepare(args):
     prefs = portable / "sdcard/wiiu/launchiine"
     prefs.mkdir(parents=True)
     (prefs / "theme.txt").write_text(args.theme + "\n")
+    if getattr(args, "typeface", None):
+        (prefs / "typeface.txt").write_text(args.typeface + "\n")
     (prefs / "lastTitle.txt").write_text(f"{FIRST + args.count - 1:016X}\n")
     (prefs / "quick-settings.txt").write_bytes(preferences(args))
     if args.recovery:
@@ -171,6 +178,11 @@ def verify(args):
         expected += (f"Theme: {args.theme}", f"Last title: {FIRST + args.count - 1:016X}")
         if "Recovery mode after two incomplete starts" in log:
             raise ValueError("Unexpected recovery boot")
+    if getattr(args, "typeface", None):
+        if (prefs / "typeface.txt").read_text() != args.typeface + "\n":
+            raise ValueError("Typeface preference changed")
+        font = "atkinson.ttf" if not args.recovery and args.typeface == "atkinson" else "font.ttf"
+        expected += ("Bundled typeface: " + font,)
     for message in expected:
         if message not in log:
             raise ValueError("Missing startup evidence for " + message)
@@ -227,6 +239,9 @@ def verify(args):
     if args.recovery:
         print("Recovery PASS. Restart in the same profile and verify again without --recovery.")
         return
+    if getattr(args, "pin", ""):
+        print("Check the search controls, selected hit and count or empty state on both displays.")
+        return
     print(f"Confirm the {args.layout} layout and Fixture {args.count:03d} on both displays.")
     if args.layout == "covers":
         print("Check the numbered posters visually. Cache validation cannot confirm drawing.")
@@ -243,6 +258,8 @@ if __name__ == "__main__":
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
     parser.add_argument("--recovery", action="store_true",
                         help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
+    parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
+    parser.add_argument("--typeface", choices=("automatic", "classic", "atkinson"))
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
     if not 1 <= options.count <= 999:

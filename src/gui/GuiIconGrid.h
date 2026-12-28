@@ -64,6 +64,14 @@ public:
 
     void setFilter(const std::string &filter) override;
 
+    const std::string &filterText() const override { return filterLabel; }
+    const std::string &searchNotice() const override { return messageText; }
+    size_t resultCount() const override { return layout.ids().size(); }
+    int resultPosition() const override { return selectedSlot; }
+    SearchUi::Order resultOrder() const override { return order; }
+    void setResultOrder(SearchUi::Order value) override;
+    void anchorSearch() override { searchFocus.followFirst = false; }
+
     bool isSearching() override {
         return !query.text.empty();
     }
@@ -128,6 +136,8 @@ private:
     void OnFolderMenuClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
 
     GamePicker::Query query;
+    SearchUi::Focus searchFocus;
+    SearchUi::Order order = SearchUi::Order::Best;
     std::string filterLabel;
     uint64_t beforeSearch = 0;
 
@@ -230,6 +240,10 @@ private:
         }
 
         bool refreshNames();
+        GamePicker::Rank rank = GamePicker::Rank::None;
+        GamePicker::Rank score(const GamePicker::Query &q) const {
+            return q.rank(sortName, info->titleId, info->productCode, tags, searchName);
+        }
 
         void updateImageData() {
             if (image != nullptr && info != nullptr && info->imageData != nullptr) {

@@ -381,7 +381,8 @@ uint64_t GuiIconGrid::neighborOf(uint64_t titleId) {
 
 void GuiIconGrid::OnBackClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
     if (isSearching()) {
-        //! leave the search first (B or the back tab), keeping the selected title
+        // The folder tab is hidden in search but can still receive touches.
+        if (button == folderBackButton) return;
         Sounds::play(Sounds::Id::Back);
         setFilter("");
         searchCleared(this);
@@ -437,6 +438,7 @@ void GuiIconGrid::setTitleText(const std::string &text) {
     constexpr int32_t MAX_SIZE  = 40;
     constexpr int32_t MIN_SIZE  = 26;
 
+    if (messageText == text) return;
     messageShown = !text.empty();
     messageText  = text;
     gameTitle.setMaxWidth(0, GuiText::DOTTED); // measure without clamping
@@ -458,7 +460,7 @@ void GuiIconGrid::setTitleText(const std::string &text) {
 
 bool GuiIconGrid::GameInfoContainer::refreshNames() {
     tags       = GamePicker::normalizeForSearch(SearchTags::forGame(*info));
-    searchName = GamePicker::normalizeForSearch(info->name + " " + info->longName);
+    searchName = GamePicker::normalizeForSearch(info->name);
     auto key   = GamePicker::normalizeForSearch(displayName(info));
     if (key == sortName) {
         return false;
@@ -485,12 +487,26 @@ bool GuiIconGrid::rebuildLayout() {
     if (indexDirty) {
         rebuildIndex();
     }
-    auto matches = [this](uint64_t id) {
-        auto it = gameInfoContainers.find(id);
-        return it != gameInfoContainers.end() && query.matches(it->second->searchName, id, it->second->info->productCode, it->second->tags);
-    };
-    auto result = isSearching() ? library.search(matches) : library.browse(currentFolder);
-    if (!isSearching()) {
+    std::vector<uint64_t> result;
+    if (isSearching()) {
+        result            = GamePicker::rankedSearch(library, [this](uint64_t id) {
+            auto it = gameInfoContainers.find(id);
+            if (it == gameInfoContainers.end()) return GamePicker::Rank::None;
+            auto &entry = *it->second;
+            entry.rank  = entry.score(query);
+            return entry.rank;
+                   });
+        const auto &prefs = QuickSettings::get();
+        if (order == SearchUi::Order::Alphabetical) {
+            std::stable_sort(result.begin(), result.end(), [this](uint64_t a, uint64_t b) {
+                return gameInfoContainers.at(a)->sortName < gameInfoContainers.at(b)->sortName;
+            });
+        } else if (order == SearchUi::Order::Favorites)
+            SearchUi::promote(result, prefs.favorites);
+        else if (order == SearchUi::Order::Recent)
+            SearchUi::promote(result, prefs.recent);
+    } else {
+        result = library.browse(currentFolder);
         GridOrder::apply(currentFolder, result);
     }
     if (inRows()) {
@@ -505,8 +521,19 @@ bool GuiIconGrid::rebuildLayout() {
     return true;
 }
 
+void GuiIconGrid::setResultOrder(SearchUi::Order value) {
+    if (!isSearching() || order == value) return;
+    order                   = value;
+    searchFocus.followFirst = true;
+    rebuildLayout();
+    setSelectedGame(layout.choose(0));
+    bUpdatePositions = true;
+}
+
 void GuiIconGrid::setFilter(const std::string &filter) {
     GamePicker::Query next(filter);
+    // Even a case- or accent-only edit changes the user's visible spelling.
+    filterLabel = next.text.empty() ? "" : SearchUi::label(filter);
     if (next.sameAs(query)) {
         return;
     }
@@ -514,15 +541,8 @@ void GuiIconGrid::setFilter(const std::string &filter) {
         beforeSearch = selectedGame;
     }
     query = std::move(next);
-    //! what was typed, for the search bar
-    filterLabel = !isSearching() ? "" : filter;
-    filterLabel.erase(0, filterLabel.find_first_not_of(" \t\r\n"));
-    filterLabel.erase(filterLabel.find_last_not_of(" \t\r\n") + 1);
-    for (char &c : filterLabel) {
-        if (c == '\t' || c == '\r' || c == '\n') {
-            c = ' ';
-        }
-    }
+    if (!isSearching()) order = SearchUi::Order::Best;
+    searchFocus.followFirst = isSearching();
     rebuildLayout();
     bUpdatePositions = true;
     //! If the result lives outside the original folder (or no titles matched),
@@ -550,7 +570,7 @@ void GuiIconGrid::setSelectedGame(uint64_t idx) {
         rows.focus(selectedSlot);
         bUpdatePositions = true;
     }
-    setTitleText(idx == 0 && isSearching() ? "No matches for \"" + filterLabel + "\"" : "");
+    setTitleText("");
     auto current = gameInfoContainers.find(idx);
     if (current != gameInfoContainers.end()) {
         current->second->image->setSelected(true);
@@ -756,8 +776,8 @@ void GuiIconGrid::OnGameTitleUpdated(gameInfo *info) {
     container->updateImageData();
     if (container->refreshNames()) {
         indexDirty = true;
-    } else if (isSearching() && query.matches(container->searchName, info->titleId, info->productCode, container->tags) != (layout.offset(info->titleId) >= 0)) {
-        //! A new product code or short name only affects matching.
+    } else if (isSearching() && container->rank != container->score(query)) {
+        //! A late exact match can outrank a prefix without changing membership.
         matchesDirty = true;
     }
     if (info->titleId == selectedGame) {
@@ -770,6 +790,15 @@ void GuiIconGrid::process() {
     const bool changed = prefs.layout != previousPrefs.layout ||
                          (prefs.layout == QuickSettings::Layout::Rows && (prefs.firstRow != previousPrefs.firstRow ||
                                                                           prefs.favorites != previousPrefs.favorites || prefs.recent != previousPrefs.recent || prefs.history != previousPrefs.history));
+    if (isSearching() && ((order == SearchUi::Order::Favorites && prefs.favorites != previousPrefs.favorites) ||
+                          (order == SearchUi::Order::Recent && prefs.recent != previousPrefs.recent))) {
+        matchesDirty  = true;
+        previousPrefs = prefs;
+    }
+    if (order == SearchUi::Order::Recent && !prefs.history) {
+        order        = SearchUi::Order::Best;
+        matchesDirty = true;
+    }
     if (changed) {
         previousPrefs    = prefs;
         bUpdatePositions = true;
@@ -779,7 +808,7 @@ void GuiIconGrid::process() {
     if (indexDirty || matchesDirty || changed) {
         if (rebuildLayout() || changed) {
             uint64_t previous = selectedGame;
-            setSelectedGame(layout.choose(previous, Folders::folderOf(previous)));
+            setSelectedGame(searchFocus.select(layout, previous, Folders::folderOf(previous)));
             if (selectedGame != previous) {
                 gameSelectionChanged(this, selectedGame);
             }
@@ -833,8 +862,8 @@ void GuiIconGrid::process() {
     if (inFolder != folderBarVisible || searching != searchBarShown) {
         applyFolderBar(currentFolder != 0, searching);
     }
-    if (inFolder) {
-        std::string label = searching ? "\"" + filterLabel + "\"" : Folders::folderName(currentFolder);
+    if (inFolder && !searching) {
+        std::string label = Folders::folderName(currentFolder);
         if (selectedSlot >= 0) {
             label = std::to_string(selectedSlot + 1) + " / " + std::to_string(layout.ids().size()) + "   " + label;
         }
@@ -857,15 +886,14 @@ void GuiIconGrid::process() {
     GuiFrame::process();
 }
 
-//! the bar at the bottom: folder name with the wrench and the back tab, or in a search the
-//! searched words in quotes with the back tab (no wrench, a search has no settings)
+//! Search has a separate toolbar shared by both displays.
 void GuiIconGrid::applyFolderBar(bool inFolder, bool searching) {
     bool bar         = inFolder || searching;
     bool wrench      = inFolder && !searching;
     folderBarVisible = bar;
     searchBarShown   = searching;
     for (GuiElement *e : std::initializer_list<GuiElement *>{folderBarImage, &folderBarText, folderBackButton}) {
-        e->setVisible(bar);
+        e->setVisible(wrench);
     }
     folderWrenchButton->setVisible(wrench);
     //! setState only adds state bits, enabling needs clearState. The back tab is only hidden,
@@ -996,7 +1024,7 @@ void GuiIconGrid::updateButtonPositions() {
                 auto it = gameInfoContainers.find(ids[i]);
                 if (it != gameInfoContainers.end()) {
                     element = it->second->button;
-                    if (inCovers()) it->second->image->setScale(0.86f);
+                    if (inCovers() || isSearching()) it->second->image->setScale(0.86f);
                     visibleTitles.push_back(ids[i]);
                 }
             }
@@ -1008,6 +1036,7 @@ void GuiIconGrid::updateButtonPositions() {
             }
             float posX = pageX + (col - (MAX_COLS * 0.5f - 0.5f)) * colStride;
             float posY = -row * rowStride + (MAX_ROWS * 0.5f - 0.5f) * rowStride + 30.0f;
+            if (isSearching()) posY = 164.0f - 170.0f * row;
             if (inCovers()) {
                 posX = (col - 2) * 182.0f;
                 posY = 164.0f - 170.0f * row;
@@ -1064,7 +1093,7 @@ void GuiIconGrid::draw(CVideo *pVideo) {
     GuiFrame::draw(pVideo);
     drawIconOverlays(pVideo);
     drawPageDots(pVideo);
-    if (inRows() || inCovers()) dashboard.drawHeading(pVideo, bubbleName);
+    if (inRows() || inCovers() || isSearching()) dashboard.drawHeading(pVideo, bubbleName);
     else
         drawNameBubble(pVideo);
 }

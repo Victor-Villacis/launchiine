@@ -12,7 +12,7 @@ public:
     ThemeMenu(Show show, MenuActions::Action back, MenuActions::Action restart)
         : show(std::move(show)), back(std::move(back)), restart(std::move(restart)) {}
 
-    void open(Theme::Id focus = Theme::current()) const {
+    void open(Theme::Id focus = Theme::current(), bool focusTypeface = false) const {
         MenuActions menu;
         menu.back         = back;
         menu.detail       = "Select a theme to preview it";
@@ -24,6 +24,8 @@ public:
             menu.add(
                     label(choice.id), [self = *this, choice] { self.preview(choice, false); }, choice.thumbnail);
         }
+        if (focusTypeface) selection = static_cast<int32_t>(menu.size());
+        menu.add(std::string("Typeface   ·   ") + Theme::typefaceName(Theme::typeface()), [self = *this] { self.typefaces(); });
         show("Themes", std::move(menu), selection);
     }
 
@@ -43,6 +45,46 @@ private:
 
     static std::string label(Theme::Id id) {
         return std::string(Theme::name(id)) + (id == Theme::current() ? "   ·   Active" : "");
+    }
+
+    void typefaces() const {
+        MenuActions menu;
+        menu.back         = [self = *this] { self.open(Theme::current(), true); };
+        menu.detail       = "Shared by all users and themes";
+        menu.hint         = "Automatic uses your SD font when available";
+        int32_t selection = 0;
+        for (auto face : {Theme::Typeface::Automatic, Theme::Typeface::Classic, Theme::Typeface::Atkinson}) {
+            const bool active = face == Theme::typeface();
+            if (active) selection = static_cast<int32_t>(menu.size());
+            menu.add(std::string(Theme::typefaceName(face)) + (active ? "   ·   Active" : ""), [self = *this, face] { self.confirmTypeface(face); });
+        }
+        show("Typeface", std::move(menu), selection);
+    }
+
+    void confirmTypeface(Theme::Typeface face) const {
+        MenuActions menu;
+        menu.back = [self = *this] { self.typefaces(); };
+        if (face == Theme::Typeface::Atkinson) {
+            menu.detail = "Distinct letterforms for easier reading";
+            menu.hint   = "Braille Institute of America   ·   OFL 1.1";
+        } else {
+            menu.detail = face == Theme::Typeface::Classic ? "Use the original rounded menu font" : "Use your SD font or fall back to Classic";
+        }
+        const bool active = face == Theme::typeface();
+        if (!active) {
+            menu.add("Apply and restart menu", [self = *this, face] {
+                if (Theme::saveTypeface(face)) {
+                    self.restart();
+                    return;
+                }
+                MenuActions error;
+                error.detail = "Check that the SD card is writable.";
+                error.back   = [self, face] { self.confirmTypeface(face); };
+                self.show("Could not save the typeface", std::move(error), 0);
+            });
+        }
+        menu.add(active ? "Back to typefaces" : "Cancel", menu.back);
+        show(Theme::typefaceName(face), std::move(menu), active ? 0 : 1);
     }
 
     void preview(Choice choice, bool details) const {
