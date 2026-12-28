@@ -284,54 +284,6 @@ void MainWindow::updateEffects() {
     }
 }
 
-// New titles may share product codes with earlier entries, so rebuild the
-// lookup keys from the entire ready prefix. The download worker starts once.
-void MainWindow::refreshGameDbKeys(bool force) {
-    gameDbKeys.clear();
-    gameDbNameRevision   = gameList.nameRevision();
-    metadataSettleFrames = 0;
-    gameDbTitleCount     = gameList.readyTitleCount();
-    prefetchKey          = -1;
-    //! games only (00050000, demos 00050002): homebrew and system apps never have GameTDB
-    //! data, the TV shows their icon right away. Titles sharing a product code (injects
-    //! built from the same base) get their own key and are found by name.
-    std::map<std::string, int> uses;
-    std::vector<std::pair<uint64_t, std::string>> candidates;
-    std::map<uint64_t, std::string> names;
-    const auto titles = gameList.snapshot();
-    for (size_t i = 0; i < gameDbTitleCount; ++i) {
-        const auto *info = titles[i];
-        uint32_t type    = (uint32_t) (info->titleId >> 32);
-        if (type != 0x00050000 && type != 0x00050002) {
-            continue;
-        }
-        std::string id = GameDb::idFromProductCode(info->productCode);
-        candidates.emplace_back(info->titleId, id);
-        names[info->titleId] = info->longName.empty() ? info->name : info->longName;
-        if (!id.empty()) {
-            uses[id]++;
-        }
-    }
-    std::vector<std::pair<std::string, std::string>> games;
-    char key[24];
-    for (auto &c : candidates) {
-        if (c.second.empty() || uses[c.second] > 1) {
-            snprintf(key, sizeof(key), "T%016llX", (unsigned long long) c.first);
-            c.second = key;
-        }
-        if (names[c.first].empty() || names[c.first] == "<unknown>") {
-            continue; // metadata will trigger a second pass once it becomes readable
-        }
-        gameDbKeys[c.first] = c.second;
-        games.emplace_back(c.second, names[c.first]);
-    }
-    DEBUG_FUNCTION_LINE("GameTDB: %d games", (int) games.size());
-    gameDbStarted = !games.empty();
-    if (gameDbStarted) {
-        GameDb::submit(games, force);
-    }
-}
-
 void MainWindow::process() {
     //! apply results of the background title loader on this (the render) thread
     gameList.pollEvents();
@@ -339,26 +291,21 @@ void MainWindow::process() {
     auto *grid = gridOnTv ? currentTvFrame : currentDrcFrame;
     if (grid && grid->getDisplayOrderVersion() != displayOrderVersionSent) {
         displayOrderVersionSent = grid->getDisplayOrderVersion();
-        displayedTitles         = grid->getDisplayOrder();
-        gameList.setDisplayOrder(displayedTitles);
-        prefetchKey = -1;
+        auto order              = grid->getDisplayOrder();
+        gameList.setDisplayOrder(order);
+        catalog.setDisplayOrder(std::move(order));
     }
 
     if (inputCooldown > 0) {
         inputCooldown--;
     }
 
-    if (!launchInProgress && gameList.readyTitleCount() > 0) {
-        if (gameList.readyTitleCount() > gameDbTitleCount) {
-            refreshGameDbKeys();
-        } else if (gameList.nameRevision() != gameDbNameRevision && ++metadataSettleFrames >= 60) {
-            // A failed name or product code read may succeed without growing the list.
-            refreshGameDbKeys();
+    if (!launchInProgress) {
+        catalog.sync(gameList);
+        if (reportRefresh && !GameDb::busy()) {
+            reportRefresh = false;
+            showNotice(GameDb::lookupIncomplete() ? "GameTDB incomplete. Kept cached details." : "GameTDB matched " + std::to_string(catalog.matched()) + " of " + std::to_string(catalog.size()));
         }
-    }
-    if (reportRefresh && !launchInProgress && !GameDb::busy()) {
-        reportRefresh = false;
-        showNotice(GameDb::lookupIncomplete() ? "GameTDB incomplete. Kept cached details." : "GameTDB matched " + std::to_string(matchedGames()) + " of " + std::to_string(gameDbKeys.size()));
     }
     if (tvInfo != nullptr && currentTvFrame != nullptr) {
         //! grid on the TV: the info is on the GamePad
@@ -771,7 +718,6 @@ void MainWindow::setGridOnTv(bool onTv) {
     auto selected           = (gridOnTv ? currentTvFrame : currentDrcFrame)->getSelectedGame();
     gridOnTv                = onTv;
     displayOrderVersionSent = 0xFFFFFFFF;
-    prefetchKey             = -1;
     if (onTv) {
         //! TV: the grid and the corner hint. GamePad: the game info under its buttons
         removeTv(tvInfo);
@@ -821,38 +767,15 @@ void MainWindow::updateTvInfo(uint64_t titleId) {
     } else {
         gameInfo *info = gameList.getGameInfo(titleId);
         if (info != nullptr) {
-            name     = info->longName.empty() ? info->name : info->longName;
-            auto key = gameDbKeys.find(titleId);
-            dbId     = key != gameDbKeys.end() ? key->second : "";
-            icon     = info->imageData;
-            storage  = storageLabel(*info);
+            name    = info->longName.empty() ? info->name : info->longName;
+            dbId    = catalog.keyFor(titleId);
+            icon    = info->imageData;
+            storage = storageLabel(*info);
         }
     }
     tvInfo->showTitle(titleId, name, dbId, icon, storage); // cheap when nothing changed
 
-    //! load the covers of this page and the ones next to it, so paging with L/R shows them at once
-    if (gameDbStarted && (prefetchKey < 0 || titleId != lastPrefetchTitle)) {
-        lastPrefetchTitle          = titleId;
-        constexpr int32_t PER_PAGE = GamePicker::PER_PAGE;
-        const auto &order          = displayedTitles;
-        auto it                    = std::find(order.begin(), order.end(), titleId);
-        int32_t page               = it == order.end() ? 0 : (int32_t) (it - order.begin()) / PER_PAGE;
-        int64_t key                = ((int64_t) displayOrderVersionSent << 16) | page;
-        if (key != prefetchKey) {
-            prefetchKey = key;
-            std::vector<std::string> ids;
-            for (int32_t p : {page, page + 1, page - 1}) {
-                for (int32_t i = p * PER_PAGE; i >= 0 && i < (p + 1) * PER_PAGE && i < (int32_t) order.size(); i++) {
-                    auto key       = gameDbKeys.find(order[i]);
-                    std::string id = key != gameDbKeys.end() ? key->second : "";
-                    if (!id.empty()) {
-                        ids.push_back(id);
-                    }
-                }
-            }
-            GameDb::prefetchCovers(ids);
-        }
-    }
+    catalog.prefetch(titleId);
 }
 
 void MainWindow::OnLayoutSwitchClicked(GuiElement *element) {
@@ -963,10 +886,6 @@ void MainWindow::OnCloseEffectFinish(GuiElement *element) {
     AsyncExecutor::pushForDelete(element);
 }
 
-size_t MainWindow::matchedGames() const {
-    return std::count_if(gameDbKeys.begin(), gameDbKeys.end(), [](const auto &item) { return GameDb::hasInfo(item.second); });
-}
-
 void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     if (listMenu != nullptr || accountFrame != nullptr || launchInProgress || isKeyboardOpen() || pendingKeyboardFrames > 0) {
         return;
@@ -978,15 +897,14 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     std::string theme     = Theme::isDark() ? "Light theme" : "Dark theme";
     size_t games = 0, usb = 0;
     for (const auto *info : gameList.snapshot()) {
-        uint32_t type = info->titleId >> 32;
-        if (type == 0x00050000 || type == 0x00050002) {
+        if (TitleCatalog::eligible(info->titleId)) {
             ++games;
             usb += isUsbTitle(*info);
         }
     }
     std::string header = std::to_string(games) + " games   ·   " + std::to_string(usb) + " USB";
     std::string db     = GameDb::busy() ? "Checking GameTDB" : "Refresh GameTDB";
-    db += "  (" + std::to_string(matchedGames()) + "/" + std::to_string(games) + ")";
+    db += "  (" + std::to_string(catalog.matched()) + "/" + std::to_string(games) + ")";
     std::vector<std::string> options = {"System Settings", "Original Wii U Menu", theme, db};
     if (menuFolder != 0) {
         options.insert(options.begin(), "Folder settings");
@@ -1275,9 +1193,9 @@ void MainWindow::OnListMenuChosen(ListMenuFrame *menu, int32_t index) {
                 if (GameDb::busy()) {
                     showNotice("GameTDB lookup in progress");
                 } else {
-                    refreshGameDbKeys(true);
-                    reportRefresh = gameDbStarted;
-                    showNotice(gameDbStarted ? "Refreshing game details and missing covers" : "Waiting for game details");
+                    catalog.sync(gameList, true);
+                    reportRefresh = catalog.size() > 0;
+                    showNotice(reportRefresh ? "Refreshing game details and missing covers" : "Waiting for game details");
                 }
             }
             break;

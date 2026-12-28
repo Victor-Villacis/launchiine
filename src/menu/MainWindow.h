@@ -21,13 +21,12 @@
 #include "KeyboardHelper.h"
 #include "ListMenuFrame.h"
 #include "MainDrcButtonsFrame.h"
+#include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
 #include "gui/GuiTitleBrowser.h"
 #include <future>
 #include <gui/Gui.h>
-#include <map>
-#include <queue>
 #include <vector>
 
 class CVideo;
@@ -270,17 +269,8 @@ private:
     //! TV: cover and description of the selected game (X puts the icon grid on the TV instead)
     class TvInfoFrame *tvInfo = nullptr;
     bool tvInfoEnabled        = true;
-    bool gameDbStarted        = false;
     bool reportRefresh        = false;
-    size_t matchedGames() const;
-    std::map<uint64_t, std::string> gameDbKeys; // title -> GameTDB key (games only)
-    size_t gameDbTitleCount       = 0;
-    uint32_t gameDbNameRevision   = 0;
-    uint32_t metadataSettleFrames = 0;
-    std::vector<uint64_t> displayedTitles;
-    uint64_t lastPrefetchTitle = 0;
-    void refreshGameDbKeys(bool force = false);
-    int64_t prefetchKey = -1; // display order version and page of the last cover prefetch
+    TitleCatalog catalog;
     void updateTvInfo(uint64_t titleId);
     MenuKind menuKind     = MenuKind::None;
     uint64_t menuTarget   = 0; // the title or folder the menu is about
