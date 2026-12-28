@@ -44,7 +44,9 @@ namespace FSUtils {
     }
 
     int saveBufferToFile(const char *name, void *bytes, size_t size) {
-        assert(name == stage && size > 0);
+        const std::string file(name);
+        assert((file == stage || file == "fs:/vol/external01/wiiu/launchiine/profiles/80000001/quick-settings.tmp" ||
+                file == "fs:/vol/external01/wiiu/launchiine/profiles/80000002/quick-settings.tmp") && size > 0);
         ++writes;
         if (fault == Fault::Write) --size;
         files[name].assign(static_cast<const char *>(bytes), size);
@@ -77,6 +79,68 @@ namespace QuickSettings {
 
 #define DEBUG_FUNCTION_LINE(...) ((void) 0)
 #include "game/QuickSettings.cpp"
+
+namespace Accounts {
+    uint8_t selected = 1;
+    uint8_t currentSlot() { return selected; }
+}
+
+namespace nn::pdm {
+    struct PlayStats {
+        uint64_t title_id;
+        uint32_t playtime;
+        uint16_t times_played;
+    };
+    std::vector<PlayStats> records;
+    unsigned starts = 0, stops = 0, releases = 0, queries = 0;
+    bool unavailable = false, failInit = false, failRead = false;
+    int countDelta = 0;
+    uint32_t Initialize() { ++starts; return failInit; }
+    void Finalize() { ++stops; }
+    uint32_t GetPlayStatsOfTitleId(PlayStats *data, uint32_t slot, uint64_t) {
+        assert(slot == Accounts::selected);
+        *data = records.front();
+        return failRead;
+    }
+    uint32_t GetPlayStatsLength(uint32_t *count, uint32_t slot) {
+        assert(slot == Accounts::selected);
+        *count = records.size();
+        return 0;
+    }
+    uint32_t GetPlayStats(uint32_t *amount, PlayStats *data, uint32_t slot, uint32_t count) {
+        assert(slot == Accounts::selected && count == records.size());
+        ++queries;
+        std::copy(records.begin(), records.end(), data);
+        *amount = count + countDelta;
+        return failRead;
+    }
+}
+
+using OSDynLoad_Module = void *;
+constexpr int OS_DYNLOAD_OK = 0;
+int OSDynLoad_Acquire(const char *name, OSDynLoad_Module *module) {
+    assert(std::string(name) == "nn_pdm");
+    *module = &nn::pdm::records;
+    return 0;
+}
+void OSDynLoad_Release(OSDynLoad_Module handle) {
+    assert(handle == &nn::pdm::records);
+    ++nn::pdm::releases;
+}
+int OSDynLoad_FindExport(OSDynLoad_Module handle, bool data, const char *name, void **out) {
+    using namespace nn::pdm;
+    assert(handle == &records && !data);
+    const std::string symbol = name;
+    if (symbol == "Initialize__Q2_2nn3pdmFv") *out = reinterpret_cast<void *>(Initialize);
+    else if (symbol == "Finalize__Q2_2nn3pdmFv") *out = reinterpret_cast<void *>(Finalize);
+    else if (unavailable) return -1;
+    else if (symbol == "GetPlayStatsOfTitleId__Q2_2nn3pdmFPQ3_2nn3pdm9PlayStatsiUL") *out = reinterpret_cast<void *>(GetPlayStatsOfTitleId);
+    else if (symbol == "GetPlayStatsLength__Q2_2nn3pdmFPii") *out = reinterpret_cast<void *>(GetPlayStatsLength);
+    else if (symbol == "GetPlayStats__Q2_2nn3pdmFPiPQ3_2nn3pdm9PlayStatsiT3") *out = reinterpret_cast<void *>(GetPlayStats);
+    else return -1;
+    return 0;
+}
+#include "game/PlayStats.cpp"
 
 namespace {
     using namespace QuickSettings;
@@ -240,6 +304,102 @@ namespace {
         assert(!get().music && get().recent.empty());
     }
 
+    void players() {
+        files.clear();
+        restart();
+        selectUser(0);
+        assert(!canPersonalize() && !setPersonal(true));
+        assert(setLayout(Layout::Rows) && setFirstRow(FirstRow::Library));
+        assert(!setLayout(static_cast<Layout>(12)) && !setFirstRow(static_cast<FirstRow>(17)));
+        assert(toggleFavorite(DEMO) && remember(GAME) && setMusic(false));
+        const auto shared = files.at(path);
+        restart();
+        selectUser(0x80000001);
+        assert(canPersonalize() && !personal() && files.size() == 1);
+        fault = Fault::Write;
+        assert(!setPersonal(true) && !personal() && files.size() == 1);
+        fault = Fault::None;
+        assert(setPersonal(true) && personal() && get().recent.empty() && get().favorites.empty());
+        assert(get().layout == Layout::Rows && get().firstRow == FirstRow::Library && !get().music);
+        assert(setLayout(Layout::Covers) && setFirstRow(FirstRow::Recent) && setMusic(true));
+        for (unsigned i = 0; i < MAX_FAVORITES; ++i) {
+            assert(toggleFavorite(GAME + i) && remember(GAME + i));
+        }
+        selectUser(0x80000002);
+        assert(!personal() && get().favorites == std::vector<uint64_t>{DEMO});
+        assert(setPersonal(true) && !get().music && get().recent.empty() && get().favorites.empty());
+        assert(toggleFavorite(APP) && setMotion(false) && remember(DEMO));
+        selectUser(0x80000001);
+        assert(personal() && get().music && get().motion && get().layout == Layout::Covers && get().firstRow == FirstRow::Recent);
+        assert(get().favorites.size() == MAX_FAVORITES && get().recent.size() == MAX_RECENT);
+        assert(setPersonal(false) && !personal() && get().favorites == std::vector<uint64_t>{DEMO});
+        selectUser(0x80000001);
+        assert(!personal() && setPersonal(true) && get().favorites.size() == MAX_FAVORITES);
+        assert(files.size() == 3 && files.at(path) == shared);
+        selectUser(0x80000002);
+        assert(personal() && !get().motion && get().favorites == std::vector<uint64_t>{APP});
+        assert(get().recent == std::vector<uint64_t>{DEMO});
+        const std::string playerFile = "fs:/vol/external01/wiiu/launchiine/profiles/80000002/quick-settings.txt";
+        auto old = files.at(playerFile);
+        const auto backup = playerFile.substr(0, playerFile.size() - 3) + "prev";
+        files[backup] = old;
+        files.erase(playerFile);
+        selectUser(0x80000002);
+        assert(personal() && get().recent.front() == DEMO);
+        assert(setEffects(false) && files.count(playerFile) && !files.count(backup));
+        files[playerFile] = "personal=1\nquick-v2\nlayout=invalid\n";
+        selectUser(0x80000002);
+        assert(!canPersonalize() && !remember(GAME) && !toggleFavorite(GAME) && files.at(path) == shared);
+        files[playerFile] = old;
+        const auto snapshot = files;
+        const auto readsBefore = reads;
+        useRecoveryDefaults();
+        assert(!canPersonalize() && !personal() && !get().history && !get().motion && !get().music && !get().effects);
+        assert(get().layout == Layout::Classic && get().favorites.empty() && get().recent.empty());
+        assert(!setPersonal(true) && !setMusic(true) && !toggleFavorite(DEMO) && remember(GAME));
+        assert(readsBefore == reads && files == snapshot);
+        selectUser(0x80000002);
+        assert(personal() && get().favorites == std::vector<uint64_t>{APP});
+        selectUser(UINT32_MAX);
+        assert(!canPersonalize() && !personal() && files == snapshot);
+    }
+
+    void activity() {
+        using namespace nn::pdm;
+        const auto snapshot = files;
+        Accounts::selected = 0;
+        assert(!::PlayStats::forTitle(GAME) && !::PlayStats::mostPlayed() && !starts);
+        Accounts::selected = 12;
+        assert(!::PlayStats::forTitle(APP) && !starts);
+        assert(::PlayStats::mostPlayed()->empty() && !queries);
+        records = {{GAME, 240, 2}, {APP, 9999, 5}, {DEMO, 240, 3}, {GAME + 1, 0, 0}};
+        auto selected = ::PlayStats::forTitle(GAME);
+        assert(selected && selected->minutes == 240 && selected->timesPlayed == 2 && selected->id == GAME);
+        assert(!::PlayStats::forTitle(DEMO)); // OS returned a mismatched record
+        auto list = ::PlayStats::mostPlayed();
+        assert(list && list->size() == 2 && list->front().id == DEMO && list->back().id == GAME);
+        for (unsigned i = 2; i < 25; ++i) records.push_back({GAME + i, i, 1});
+        list = ::PlayStats::mostPlayed();
+        assert(list && list->size() == 10 && list->back().minutes == 17 && queries == 2);
+        unavailable = true;
+        assert(!::PlayStats::mostPlayed() && !::PlayStats::forTitle(GAME));
+        unavailable = false;
+        failRead = true;
+        assert(!::PlayStats::mostPlayed() && !::PlayStats::forTitle(GAME));
+        failRead = false;
+        for (int delta : {-1, 1}) {
+            countDelta = delta;
+            assert(!::PlayStats::mostPlayed());
+        }
+        countDelta = 0;
+        records.resize(4097);
+        assert(!::PlayStats::mostPlayed() && queries == 5);
+        assert(starts == stops && stops == releases);
+        failInit = true;
+        assert(!::PlayStats::mostPlayed() && starts == stops + 1 && starts == releases);
+        assert(snapshot == files);
+    }
+
     void interruptedSwap() {
         files.clear();
         restart();
@@ -278,5 +438,7 @@ int main() {
     boundedReads();
     invalidFiles();
     interruptedSwap();
-    std::puts("Quick settings PASS (lazy load, game lists, history opt-out, invalid data, write failures and interrupted swaps)");
+    players();
+    activity();
+    std::puts("Quick settings PASS (account isolation, layouts, recovery, read-only activity, history, failures and interrupted swaps)");
 }

@@ -13,7 +13,22 @@ Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is
 
 These design previews use sample icons and a fictional game. Launchiine displays your installed icons and available covers. [Light](docs/screenshots/grid-light.png) and [Dark](docs/screenshots/grid-dark.png) are also included.
 
-[Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
+[Player dashboard](#player-dashboard) · [Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
+
+## Player dashboard
+
+**ZL → Library and layout → Dashboard and profiles** switches between **Classic**, **Rows** and **Covers**. Classic is the default. Rows gives Favorites, Recent and Library separate horizontal lists. Choose which comes first. Covers shows cached posters with icon fallbacks. Use **Next** for more settings on long menus.
+
+| Midnight · Rows | Retro 90s · Covers |
+| --- | --- |
+| ![GamePad in Cemu with three horizontal collections](docs/themes/dashboard-rows.png) | ![GamePad in Cemu with covers 301 through 315](docs/themes/dashboard-covers.png) |
+
+These GamePad captures use synthetic titles in Cemu. Start with the [ordered roadmap](ROADMAP.md) and [hardware checklist](docs/player-dashboard.md).
+
+- Choose **Use my own library** to give the current Wii U user a fresh favorites list, history, layout and menu preferences. Switch back to shared at any time. Installed games, folders, icon order, theme and covers remain shared.
+- Choose **Browse by platform** under **Library and layout** or press **+** to search. Try `@usb mario`, `@snes` or `@homebrew`. Injects may inherit the original game's platform. Loose ROMs are outside this index.
+- Open **ZL → Controller Center** to pair, check battery levels and test physical buttons. Recognized Bloopair controllers get PlayStation or Xbox prompts. Select **Refresh connected devices** after changing mappings in Koopair.
+- Open **ZL → System dashboard** for USB and console counts, SD apps, plugin files, play activity and staged Launchiine updates. [Update and recovery instructions](docs/player-dashboard.md#update-a-test-installation) cover both files in a release.
 
 ## Install a test build
 
@@ -49,6 +64,8 @@ Each start scans the installed titles reported by the console. USB games can arr
 
 ## Controls
 
+The table gives Wii U button names. The hint strip follows the last controller used. [See how the physical names map to actions](docs/player-dashboard.md#controller-center).
+
 | Action | GamePad, Wii U Pro or Classic Controller | Wii Remote |
 | --- | --- | --- |
 | Select | D-pad, left stick or GamePad touch | D-pad, Nunchuk stick or TV pointer |
@@ -73,7 +90,7 @@ Press **ZR** from the grid, a folder or a search. With a Wii Remote, press **B**
 | --- | --- |
 | ![Preview of favorites, recent launches and page jump commands](docs/themes/midnight-quick.png) | ![Preview of button hints, sound, animation and history controls](docs/themes/retro90s-quick.png) |
 
-- **Favorites** holds up to 60 games, demos or homebrew apps. Highlight an icon and choose **Add to favorites**. To start a favorite, select it, check the title ID and storage location, then choose **Start**. A favorite is a shortcut in this list. It uses no extra grid slot and leaves the original icon in its folder.
+- **Favorites** holds up to 60 games, demos or homebrew apps. Highlight an icon and choose **Add to favorites**. To start a favorite, select it, check the title ID and storage location, then choose **Start**. A favorite is also a shortcut in Rows. It uses no extra grid slot and leaves the original icon in its folder.
 - **Recent launches** lists the last 12 distinct launch requests made through Launchiine, newest first. A request can still fail after the system takes over. System apps are excluded.
 - **Missing** means a saved ID is absent from the current scan. Wait for the USB drive and choose **Check again**. A favorite can also be removed here. Removing it leaves installed files and saves alone.
 - **Jump to page** shows the current page and the first icon on each destination page. Longer grids are grouped into ranges of six pages. For an instant jump, tap a dot at the top of the grid or point at it on the TV and press **A**. Both methods select the first icon on the page without starting it.
@@ -81,7 +98,7 @@ Press **ZR** from the grid, a folder or a search. With a Wii Remote, press **B**
 
 ### Menu preferences
 
-Open **Quick menu → Menu preferences**. Changes apply immediately and are shared by everyone using the card.
+Open **Quick menu → Menu preferences**. Changes apply immediately to the selected shared or personal library.
 
 | Setting | Behavior |
 | --- | --- |
@@ -97,7 +114,7 @@ The hint row yields to folders, searches, dialogs, update notices and messages. 
 - **Search** across folders by short or long name, four-character product code or full 16-digit title ID. Search ignores case, punctuation and common Latin accents. B closes the search. [Search example](docs/screenshots/search.png)
 - **Folders** include System and Homebrew. Press Y on a title to move it or create a folder. Press Y on a folder to change its color or manage a custom folder. Deleting a custom folder returns its games to the main grid. [Folder example](docs/screenshots/folder.png)
 - **Position an icon** outside search with **ZL → Library and layout → Arrange icons → Move selected icon**. Choose a page and position. Other icons shift to make room. If the library changes during the move, choose again. **Reset order here** clears that view's saved positions, including temporarily absent titles.
-- **Group games by storage** in **Arrange icons** creates USB and console groups for known locations. Manual moves take precedence. Turning groups off keeps those moves. Layout preferences are shared across users on the same SD card.
+- **Group games by storage** in **Arrange icons** creates USB and console groups for known locations. Manual moves take precedence. Turning groups off keeps those moves. Icon positions and storage grouping apply to all users on this card.
 - **Wii and GameCube injects** appear as installed Wii U titles. Wii-mode titles can offer TV only, TV and GamePad, or GamePad screen only. Using the GamePad as a controller also requires support reported by the title. The last choice is remembered per game. The launcher rechecks the title before applying it. This feature does not load loose Wii or GameCube disc images.
 - **Launch errors** detected before handoff offer a retry and relevant storage or menu options. If the system rejects a title after handoff, compare it in the original menu under the same user and record the exact error.
 
@@ -136,6 +153,8 @@ If titles are missing, compare the final scan with the original menu. The first 
 
 ## Return to the original menu
 
+After two incomplete starts, Launchiine tries a quiet Classic menu and offers a return to the original menu. See [startup recovery](docs/player-dashboard.md#startup-recovery) for the limits of this protection.
+
 **For one start**, choose **ZL → Original Wii U Menu**. Launchiine saves a marker and temporarily renames its own menu to `men.rpx.launchiine-off`. The helper puts it back after the original menu starts.
 
 **For rollback**, fully power off first. On the computer, move the test `men.rpx` and `launchiine_helper.wps` out of the active Aroma directories. Restore any previous versions you saved. Leave games, saves and the USB drive alone.
@@ -148,8 +167,8 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 
 | Purpose | Files |
 | --- | --- |
-| Preferences | `quick-settings.txt`, `folders.txt`, `grid-order.txt`, `theme.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
-| Recovery and session state | `restore-men.txt`, `accountChosen.txt`, and any `.tmp` or `.prev` theme, quick-settings or grid-order files left during a save |
+| Preferences | `quick-settings.txt`, `profiles/<persistent-id>/quick-settings.txt`, `folders.txt`, `grid-order.txt`, `theme.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
+| Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, and any `.tmp` or `.prev` theme, quick-settings or grid-order files left during a save |
 | Rebuildable data | `names.txt`, `icons.bin`, `updates.txt`, `gamedb8.txt`, `covers/*.lcv`, `covers/missing.txt` |
 | Optional catalogs | `wiiutdb.zip`, `wiitdb.zip` |
 | Custom font | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |

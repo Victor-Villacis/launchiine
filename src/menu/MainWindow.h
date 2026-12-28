@@ -110,6 +110,7 @@ public:
     }
 
     bool isKeyboardOpen() const;
+    bool hasScannedLibrary() const { return gameList.usbStatus().successfulScans != 0; }
 
     bool isInputBlocked() const {
         return launchInProgress || inputCooldown > 0;
@@ -181,6 +182,19 @@ private:
     void confirmDeleteFolder(uint64_t folder, uint64_t neighbor);
     void requestCatalogRefresh();
     void openLibraryTools();
+    void openDashboardSettings(int32_t focus = 0);
+    void confirmProfile();
+    void openPlatforms();
+    void openStatistics();
+    void openGameStatistics(uint64_t id);
+    void openSystemDashboard();
+    void openPluginFiles();
+    void openLauncherUpdates();
+    void openControllerCenter();
+    void openController(int channel);
+    bool testControllerInput(const GuiController &controller);
+    int testingChannel   = -2;
+    std::string badgeKey = "X";
     void openDiagnostics();
     void openCoverActivity();
     void openArrange();

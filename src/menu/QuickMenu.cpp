@@ -27,7 +27,7 @@ void MainWindow::drawHints(CVideo *video) {
     const int alpha   = hintTimer.alpha(prefs.hints, prefs.motion);
     if (!alpha) return;
     const auto id = grid->getSelectedGame();
-    hints.draw(video, badgeWiiRemote, Folders::isFolder(id), alpha);
+    hints.draw(video, badgeWiiRemote, Folders::isFolder(id), alpha, lastWpadChannel);
     if (alpha >= 96) {
         visibleHints.id     = id;
         visibleHints.remote = badgeWiiRemote;
@@ -200,7 +200,7 @@ void MainWindow::openPreferences(int32_t focus) {
     using QuickSettings::Hints;
     MenuActions menu;
     menu.back   = [this] { openQuickMenu(quickFromSettings); };
-    menu.detail = "Applies to all users of this SD card";
+    menu.detail = QuickSettings::personal() ? "My library · personal settings" : "Shared settings · all users";
     auto option = [&](std::string label, auto change) {
         menu.add(label, [this, index = menu.size(), change] {
             if (change()) openPreferences(index);
@@ -229,7 +229,7 @@ void MainWindow::openPreferences(int32_t focus) {
 
 void MainWindow::confirmHistoryChange(bool disable) {
     MenuActions menu;
-    menu.detail = "Clears this list for everyone on this card";
+    menu.detail = QuickSettings::personal() ? "Clears your personal list" : "Clears the shared list for all users";
     menu.hint   = "Favorites and game saves stay in place";
     menu.back   = [this, disable] { openPreferences(disable ? 4 : 5); };
     menu.add(disable ? "Clear and turn off" : "Clear list", [this, disable] {

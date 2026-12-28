@@ -849,6 +849,11 @@ GameDb::CoverState GameDb::getCover(const std::string &id, std::shared_ptr<const
     return request.state;
 }
 
+std::shared_ptr<const GameDb::Cover> GameDb::peekCover(const std::string &id) {
+    std::lock_guard<std::mutex> guard(lock);
+    return covers.peek(id);
+}
+
 void GameDb::prefetchCovers(const std::vector<std::string> &ids) {
     std::lock_guard<std::mutex> guard(lock);
     covers.prefetch(ids);

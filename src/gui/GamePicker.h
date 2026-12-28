@@ -84,10 +84,16 @@ namespace GamePicker {
         std::string text;
         std::vector<std::string> words;
         uint64_t titleId = 0;
+        std::string tag;
 
         explicit Query(const std::string &filter = "") : text(normalizeForSearch(filter)), words(splitWords(text)) {
             if (words.empty()) {
                 text.clear();
+                return;
+            }
+            if (!filter.empty() && filter.front() == '@') {
+                tag = words.front() == "console" ? " internal " : " " + words.front() + " ";
+                words.erase(words.begin());
                 return;
             }
             std::string key;
@@ -108,12 +114,15 @@ namespace GamePicker {
             }
         }
 
-        bool matches(const std::string &normalizedName, uint64_t id, const std::string &productCode) const {
+        bool sameAs(const Query &other) const { return text == other.text && tag == other.tag; }
+
+        bool matches(const std::string &normalizedName, uint64_t id, const std::string &productCode, const std::string &tags = {}) const {
+            if (!tag.empty() && tags.find(tag) == std::string::npos) return false;
             if (titleId != 0 && titleId == id) {
                 return true;
             }
             if (words.size() == 1 && words[0].size() == 4 && productCode.size() >= 10 && productCode.compare(0, 4, "WUP-") == 0 && productCode[5] == '-') {
-                if (normalizeForSearch(productCode.substr(6, 4)) == text) {
+                if (normalizeForSearch(productCode.substr(6, 4)) == " " + words[0] + " ") {
                     return true;
                 }
             }

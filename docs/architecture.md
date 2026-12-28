@@ -16,6 +16,10 @@ The loader discovers installed titles. The render thread owns visible state. A s
 | GameTDB matches, disk cache and worker | [GameDbMatch](../src/game/GameDbMatch.h), [GameDb](../src/game/GameDb.cpp) | `gamedb`, `catalog`, `threaded` |
 | Cover priority, eviction, decoding | [CoverQueue](../src/game/CoverQueue.h), [GameDb](../src/game/GameDb.cpp) | `catalog`, `covers` |
 | Dialog actions, GamePad and TV updates | [MenuActions](../src/menu/MenuActions.h), [ScreenElements](../src/menu/ScreenElements.h), [MainWindow](../src/menu/MainWindow.cpp), [LibraryMenus](../src/menu/LibraryMenus.cpp) | `menu` |
+| Physical button names and batteries | [Controller snapshots](../src/system/Controllers.cpp), [mapping decoder](../src/system/ControllerLabels.h) | `controllers` |
+| Horizontal rows and visible posters | [Dashboard](../src/gui/Dashboard.h), [DashboardView](../src/gui/DashboardView.cpp) | `dashboard`, Cemu visual checks |
+| Personal libraries and read-only play records | [Player menus](../src/menu/PlayerMenus.cpp), [PlayStats](../src/game/PlayStats.cpp) | `quick_settings` |
+| Platform filters, startup health and paired updates | [SearchTags](../src/game/SearchTags.h), [StartupHealth](../src/system/StartupHealth.h), [LauncherUpdate](../src/system/LauncherUpdate.h) | `player_tools`, `tests/test_prepare_update.py` |
 | Favorites, recents, quick actions and touch targets | [QuickMenu](../src/menu/QuickMenu.cpp), [QuickSettings](../src/game/QuickSettings.cpp), [HintTargets](../src/gui/HintTargets.h), [PageDots](../src/gui/PageDots.h) | `quick_menu`, `quick_actions`, `quick_settings` |
 | Theme selection, artwork and preference recovery | [Theme](../src/game/Theme.cpp), [ThemeMenu](../src/menu/ThemeMenu.h), [ListMenuFrame](../src/menu/ListMenuFrame.cpp) | `theme`, `menu`, `covers` |
 | Platform handoff and return to the menu | [TitleLauncher](../src/game/TitleLauncher.cpp), [LaunchCheck](../src/game/LaunchCheck.h), [WiiDisplay](../src/game/WiiDisplay.cpp) | `launch`, `boundary` |
@@ -27,7 +31,7 @@ Run a single check with `CXX=clang++ tests/run.sh picker`, substituting the desi
 
 The grid owns selection, folders and layout. [HintBar](../src/gui/HintBar.cpp) borrows the themed bubble and badge textures and reuses captions until the active controller or folder label changes. [MainWindow](../src/menu/MainWindow.cpp) dispatches button edges and taps on the active screen. The row's last visible controller mapping, selection and screen prevent a controller switch from reinterpreting a tap. A page dot uses the last rendered order version. The page chooser binds the first title ID per page, then checks the live page before jumping. All starts use the existing launch checks.
 
-Only the UI thread mutates quick settings. The reader limits each file to 2 KiB before allocation. A save compares the current bytes against the loaded file, writes and rereads the staging file, then swaps it into place with a previous-file fallback. On startup, a missing primary permits recovery from the previous file. Invalid versions block writes. Saving recent launches happens at the handoff boundary. It is best effort and never a requirement for launching. The history switch controls only that shared list.
+Only the UI thread mutates quick settings. The reader limits each file to 2 KiB before allocation. A save compares the current bytes against the loaded file, writes and rereads the staging file, then swaps it into place with a previous-file fallback. On startup, a missing primary permits recovery from the previous file. Invalid versions block writes. Saving recent launches happens at the handoff boundary. It is best effort and never a requirement for launching. The history switch controls the selected library's recent list. The current persistent account ID selects an opt-in store. A slot number is suitable only for the current activity query. Missing personal settings fall back to shared mode, while a damaged profile disables writes. Recovery uses temporary defaults.
 
 ## Rules that keep the menu responsive
 
@@ -64,7 +68,7 @@ The startup worker publishes USB counts under the list lock. Device enumeration 
 
 Keep manual folder decisions separate from generated storage groups. Apply saved order to browse results only. Store IDs, including slots temporarily absent from the library. Verify the destination against the displayed order before writing. The new layout file is independent of the older folder file.
 
-The pinned build exposes profile selection and system overlays. The menu uses them for navigation. Neither a version list nor a Download Management shortcut provides a verified transaction for installing software. This branch leaves installation and account changes to the system UI.
+The pinned build exposes profile selection and system overlays. The menu uses them for navigation. Neither a version list nor a Download Management shortcut provides a verified transaction for installing software. This branch leaves game installation and system account changes to the system UI.
 
 ## Theme artwork and switching
 
@@ -83,3 +87,11 @@ Extract a class when it can own a coherent set of data and operations, as the co
 Menu callbacks are a lightweight use of the Command pattern. Keep the list widget independent of folder storage, display decisions and launch services. [Command](https://refactoring.guru/design-patterns/command)
 
 Use synthetic fixtures in version control. Keep personal console exports, keys, title lists, artwork and generated cache files outside the repository.
+
+
+## Player dashboard boundaries
+
+- **Layouts** share the picker, selection ID and launch path. Rows reorders the root list for navigation and tracks each collection's cursor. Rows returns to the usual grid inside folders and search results. Covers uses the catalog worker and at most 15 visible posters. The UI uploads at most one 128 × 164 thumbnail per refresh and falls back to the title icon.
+- **Input** samples the GamePad battery inside the existing VPAD read. Wireless snapshots use WPAD and optional read-only Bloopair queries. Probe a Pro channel on first use or explicit refresh. Clear its snapshot on disconnect. The [Bloopair adapter](../src/system/Controllers.cpp) limits the firmware-specific lookup to the recognized interface version. Keep hardware checks in the [controller acceptance plan](player-dashboard.md#controller-center).
+- **Activity** resolves optional nn_pdm functions on demand, validates the active slot and bounds the record count. An incomplete reply cannot establish a ranking. Never increment system play counts from the recent-launch list.
+- **Startup and updates** are independent. The health monitor owns only two exact marker files. The updater has a fixed pair of destinations and an injected move operation for fault tests. It never interprets paths from the manifest. Computer staging checks the downloaded archive against the release asset digest. See [recovery and update testing](player-dashboard.md#startup-recovery).

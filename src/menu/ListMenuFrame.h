@@ -23,6 +23,9 @@ public:
 
     ~ListMenuFrame() override;
 
+    void setDetail(const char *text) { detailText.setText(text); }
+    void setBackKey(const char *key) { backText.setText((std::string(key) + "   Back").c_str()); }
+
     //! index of the chosen option
     sigslot::signal2<ListMenuFrame *, int32_t> optionChosen;
     sigslot::signal1<ListMenuFrame *> cancelled;

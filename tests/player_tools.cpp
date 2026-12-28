@@ -1,0 +1,148 @@
+#include "game/SearchTags.h"
+#include "gui/GamePicker.h"
+#include "system/LauncherUpdate.h"
+#include "system/StartupHealth.h"
+#include <cassert>
+#include <fstream>
+#include <iostream>
+
+struct SampleTitle {
+    uint64_t titleId;
+    uint32_t appType;
+    std::string productCode;
+    const char *location;
+};
+static const char *storageLabel(const SampleTitle &game) { return game.location; }
+
+static void put(const std::string &path, const std::string &text) {
+    std::ofstream file(path, std::ios::binary);
+    file << text;
+    file.close();
+    assert(file);
+}
+static std::string get(const std::string &path) {
+    std::ifstream file(path, std::ios::binary);
+    assert(file);
+    return {std::istreambuf_iterator<char>(file), {}};
+}
+
+static void boot(const std::string &root) {
+    using StartupHealth::Monitor;
+    Monitor a(root), b(root), c(root), d(root);
+    a.begin();
+    assert(!a.recovering() && a.pending());
+    b.begin();
+    assert(!b.recovering());
+    c.begin();
+    assert(c.recovering());
+    c.healthy();
+    assert(c.recovering() && !c.pending());
+    d.begin();
+    assert(!d.recovering());
+    put(root + "/startup-1.pending", "foreign");
+    d.healthy();
+    Monitor e(root);
+    e.begin();
+    assert(!e.recovering() && get(root + "/startup-1.pending") == "foreign");
+}
+
+static std::string executable(bool plugin, char fill) {
+    std::string bytes(2051, fill);
+    bytes.replace(0, 9, "\x7f" "ELF\x01\x02\x01\xca\xfe", 9);
+    bytes.replace(9, 2, plugin ? "PL" : "\0\0", 2);
+    bytes.replace(16, 4, "\xfe\x01\x00\x14", 4);
+    return bytes;
+}
+static std::string record(const std::string &bytes) {
+    char crc[32];
+    std::snprintf(crc, sizeof(crc), "%zu %08lx\n", bytes.size(), (unsigned long)crc32(0, (const Bytef *)bytes.data(), bytes.size()));
+    return crc;
+}
+
+static void update(const std::string &root) {
+    using namespace LauncherUpdate;
+    Installation app{root};
+    const auto aroma = root + "/environments/aroma/";
+    const auto menu = aroma + "men.rpx", plugin = aroma + "plugins/launchiine_helper.wps";
+    const auto stage = app.directory();
+    assert(FileIO::ensureDirectory(aroma + "plugins") && FileIO::ensureDirectory(stage));
+    auto fresh = executable(false, 'm'), helper = executable(true, 'p');
+    auto previous = executable(false, 'o'), prevHelper = executable(true, 'h');
+    auto manifest = "launchiine-v1\nv1.2.3\n" + record(fresh) + record(helper);
+    Package approved;
+    for (const auto &text : {manifest + "x", manifest.substr(0, manifest.size() - 1),
+            "launchiine-v1\nv1.2.03\n" + record(fresh) + record(helper),
+            "launchiine-v1\nv1.2.3\n999999999 12345678\n" + record(helper)}) assert(!parse(text, approved));
+    put(menu, previous);
+    put(plugin, prevHelper);
+    put(stage + "men.rpx", fresh);
+    put(stage + "launchiine_helper.wps", helper);
+    put(stage + "manifest.txt", manifest);
+    assert(app.read(approved) && approved.version == "v1.2.3");
+    put(stage + "manifest.txt", "broken");
+    assert(app.install(approved, std::rename) == Result::Changed);
+    put(stage + "manifest.txt", manifest);
+    put(stage + "men.rpx", previous);
+    assert(app.install(approved, std::rename) == Result::Invalid);
+    put(stage + "men.rpx", fresh);
+    put(menu + ".launchiine-off", "existing");
+    assert(app.install(approved, std::rename) == Result::Blocked);
+    assert(!std::remove((menu + ".launchiine-off").c_str()));
+    for (int fail = 1; fail <= 5; ++fail) {
+        int n = 0;
+        auto move = [&](const char *from, const char *to) {
+            ++n;
+            if (n == fail && fail != 5) return -1;
+            if (n == 2 && fail == 5) put(stage + "men.rpx", previous);
+            return std::rename(from, to);
+        };
+        assert(app.install(approved, move) == Result::Restored);
+        assert(get(menu) == previous && get(plugin) == prevHelper);
+        put(stage + "men.rpx", fresh);
+    }
+    // Fail both menu activation and the first reversal. Neither previous
+    // file may be lost, even though the caller must now restore them by hand.
+    int moves = 0;
+    auto interrupted = [&](const char *from, const char *to) {
+        return ++moves >= 4 ? -1 : std::rename(from, to);
+    };
+    assert(app.install(approved, interrupted) == Result::Interrupted);
+    assert(get(stage + "previous.rpx") == previous && get(stage + "previous.wps") == prevHelper);
+    assert(app.install(approved, std::rename) == Result::Blocked);
+    assert(!std::rename(plugin.c_str(), (stage + "launchiine_helper.wps").c_str()));
+    assert(!std::rename((stage + "previous.wps").c_str(), plugin.c_str()));
+    assert(!std::rename((stage + "previous.rpx").c_str(), menu.c_str()));
+    assert(app.install(approved, std::rename) == Result::Applied);
+    assert(get(menu) == fresh && get(plugin) == helper);
+    assert(get(stage + "previous.rpx") == previous && get(stage + "previous.wps") == prevHelper);
+    assert(app.install(approved, std::rename) == Result::Blocked);
+}
+
+static void search() {
+    constexpr uint64_t id = 0x0005000012345678ULL;
+    auto tags = [&](const char *key) { return GamePicker::normalizeForSearch(std::string(SearchTags::platform(id, 0, key)) + " USB"); };
+    const auto snes = tags("WUP-P-JAAE");
+    assert(GamePicker::Query("@snes world").matches(" super world ", id, "", snes));
+    assert(!GamePicker::Query("@nes").matches(" nes world ", id, "", snes));
+    assert(!GamePicker::Query("@wii").matches(" wii u ", id, "", tags("WUP-P-ABCD")));
+    assert(GamePicker::Query("@usb").matches(" ", id, "", snes));
+    const auto local = GamePicker::normalizeForSearch(SearchTags::forGame(SampleTitle{id, 0, "WUP-P-JAAE", "Console"}));
+    assert(!GamePicker::Query("@console").matches(" console ", id, "", snes));
+    assert(GamePicker::Query("@console").matches(" ", id, "", local));
+    assert(!GamePicker::Query("@usb").matches(" ", id, "", local));
+    assert(!GamePicker::Query("@nes").sameAs(GamePicker::Query("nes")));
+    assert(GamePicker::Query("@nes").sameAs(GamePicker::Query("@NES")));
+    assert(GamePicker::Query("@snes JAAE").matches(" ", id, "WUP-P-JAAE", snes));
+    assert(GamePicker::Query("@gba").matches(" ", id, "", tags("WUP-P-PAAE")));
+    assert(GamePicker::Query("@tg16").matches(" ", id, "", tags("WUP-P-PNME")));
+    assert(SearchTags::platform(id, 0x8000002e, "") == "wii vwii");
+    assert(SearchTags::platform(0x0005000F12345678ULL, 0, "WUP-P-VXYZ") == "homebrew app");
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    boot(std::string(argv[1]) + "/startup");
+    update(std::string(argv[1]) + "/staged");
+    search();
+    std::cout << "PASS startup recovery, staged updates, rollback, platform filters\n";
+}

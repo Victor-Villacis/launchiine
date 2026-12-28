@@ -22,6 +22,9 @@ namespace Accounts {
     //! slot of the account that is loaded now (0 if unknown)
     uint8_t currentSlot();
 
+    //! Stable local ID for preference files. Zero means no usable account.
+    uint32_t currentPersistentId();
+
     //! slot of the account that starts automatically (0 if none is set)
     uint8_t defaultSlot();
 

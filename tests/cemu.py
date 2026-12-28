@@ -60,6 +60,56 @@ def title(root, title_id, index=None):
         "<publisher_en>Launchiine test</publisher_en></menu>")
 
 
+def preferences(args):
+    music, effects = AUDIO_MODES[args.audio]
+    text = "quick-v1\n" if args.layout == "classic" else f"quick-v2\nlayout={args.layout}\nfirst=favorites\n"
+    text += f"hints=always\nmusic={music}\neffects={effects}\nmotion=0\nhistory={int(args.layout == 'rows')}\n"
+    if args.layout == "rows":
+        for i in range(min(args.count, 10)):
+            key = "favorite" if i < 5 else "recent"
+            text += f"{key}={FIRST + i:016X}\n"
+    return (text + "end\n").encode("ascii")
+
+
+def poster(index):
+    """An original numbered test card in Launchiine's big-endian LCV1 format."""
+    width, height = 128, 176
+    hue = (index * 137 % 360) / 360
+
+    def color(offset, light):
+        r, g, b = colorsys.hsv_to_rgb((hue + offset) % 1, 0.74, light)
+        return struct.pack(">H", (round(r * 31) << 11) | (round(g * 63) << 5) | round(b * 31))
+
+    sky, disk, ridge, shadow = color(0, 0.85), color(0.18, 1), color(0.05, 0.54), color(0.1, 0.26)
+    data = bytearray(struct.pack(">4sHH", b"LCV1", width, height))
+    for y in range(height):
+        for x in range(width):
+            pixel = sky
+            if (x - 86) ** 2 + (y - 47) ** 2 < 29 ** 2:
+                pixel = disk
+            if y >= 59 + abs(x - 36) * 2 // 3:
+                pixel = ridge
+            if y >= min(110, 74 + abs(x - 99)):
+                pixel = shadow
+            if 124 <= y < 159 and 22 <= x < 106:
+                column, bit = divmod((x - 22) // 7, 4)
+                digit = index // (100, 10, 1)[column] % 10
+                if bit < 3 and int(DIGITS[digit][(y - 124) // 7]) & (4 >> bit):
+                    pixel = b"\xff\xff"
+            data.extend(pixel)
+    return data
+
+
+def metadata(count):
+    return "".join(f"Z{i:03d}\tFixture {i:03d}\tOffline test card {i:03d}\tLaunchiine\t"
+                   f"Launchiine\t2026\tDemo\t1\tZ{i:03d}\n" for i in range(1, count + 1))
+
+
+def cover_indices(count):
+    # Include the preceding page because the last page can contain just one item.
+    return range(max(0, ((count - 1) // 15 - 1) * 15) + 1, count + 1)
+
+
 def prepare(args):
     if not args.rpx.is_file() or args.rpx.suffix.lower() != ".rpx":
         raise ValueError("Expected a built men.rpx")
@@ -89,8 +139,15 @@ def prepare(args):
     prefs.mkdir(parents=True)
     (prefs / "theme.txt").write_text(args.theme + "\n")
     (prefs / "lastTitle.txt").write_text(f"{FIRST + args.count - 1:016X}\n")
-    (prefs / "quick-settings.txt").write_bytes(
-        f"quick-v1\nhints=always\nmusic={music}\neffects={effects}\nmotion=0\nhistory=0\nend\n".encode("ascii"))
+    (prefs / "quick-settings.txt").write_bytes(preferences(args))
+    if args.recovery:
+        for n in (1, 2):
+            (prefs / f"startup-{n}.pending").write_bytes(b"launchiine startup v1\n")
+    if args.layout == "covers":
+        (prefs / "gamedb8.txt").write_text(metadata(args.count))
+        (prefs / "covers").mkdir()
+        for i in cover_indices(args.count):
+            (prefs / "covers" / f"Z{i:03d}.lcv").write_bytes(poster(i))
     print(f"Prepared {args.count} display-only fixtures in {args.root}")
     print("RPX SHA-256", hashlib.sha256(args.rpx.read_bytes()).hexdigest())
 
@@ -102,18 +159,41 @@ def verify(args):
         raise ValueError("Cemu reported a crash")
     expected = (
         "Loaded module 'men'", "CPU-Mode: 1 (gameprofile)", "Starting launchiine",
-        f"Theme: {args.theme}", f"Last title: {FIRST + args.count - 1:016X}",
     )
+    prefs = portable / "sdcard/wiiu/launchiine"
+    if args.recovery:
+        expected += ("Recovery mode after two incomplete starts", "Menu layout: classic")
+        if (prefs / "theme.txt").read_text() != args.theme + "\n":
+            raise ValueError("Recovery changed the selected theme")
+        if any((prefs / f"startup-{n}.pending").exists() for n in (1, 2)):
+            raise ValueError("The successful recovery did not clear its startup markers")
+    else:
+        expected += (f"Theme: {args.theme}", f"Last title: {FIRST + args.count - 1:016X}")
+        if "Recovery mode after two incomplete starts" in log:
+            raise ValueError("Unexpected recovery boot")
     for message in expected:
         if message not in log:
             raise ValueError("Missing startup evidence for " + message)
-    music, effects = AUDIO_MODES[args.audio]
+    layouts = re.findall(r"Menu layout: (\w+)", log)
+    layout = "classic" if args.recovery else args.layout
+    if (layouts or layout != "classic") and layouts != [layout]:
+        raise ValueError("Menu layout disagrees with the requested test")
+    if (prefs / "quick-settings.txt").read_bytes() != preferences(args):
+        raise ValueError("Launcher preferences differ from the prepared profile")
+    if args.layout == "covers":
+        if (prefs / "gamedb8.txt").read_text() != metadata(args.count):
+            raise ValueError("The offline cover catalog changed")
+        for i in cover_indices(args.count):
+            if (prefs / "covers" / f"Z{i:03d}.lcv").read_bytes() != poster(i):
+                raise ValueError(f"Corrupt synthetic cover {i}")
+    audio = "off" if args.recovery else args.audio
+    music, effects = AUDIO_MODES[audio]
     for message, enabled in (("Audio disabled at startup", not (music or effects)),
                              ("Audio callback active", music or effects),
                              ("Music: built-in bgMusic.ogg", music),
                              ("Sounds: 0 of 8 from the SD card", effects)):
         if (message in log) != enabled:
-            raise ValueError(f"Audio mode {args.audio} disagrees with log evidence for {message}")
+            raise ValueError(f"Audio mode {audio} disagrees with log evidence for {message}")
     scans = re.findall(r"Scan (\d+) at \d+ ms: .*? (\d+) new menu entries, failed=(\d+)", log)
     if len(scans) < 3 or any(int(number) != i or int(error) or int(new) != (args.count if i == 1 else 0)
                             for i, (number, new, error) in enumerate(scans, 1)):
@@ -123,7 +203,6 @@ def verify(args):
         raise ValueError("Menu title count changed or incomplete scan")
     if any(error in log for error in ("unsupported or broken icon", "no icon file", "creating the texture failed")):
         raise ValueError("One or more icons could not load")
-    prefs = portable / "sdcard/wiiu/launchiine"
     names = (prefs / "names.txt").read_text().splitlines()
     expected_names = {
         f"{FIRST + i - 1:016X}\tFixture {i:03d}\tFixture {i:03d}\tWUP-P-Z{i:03d}"
@@ -144,8 +223,13 @@ def verify(args):
         if cache.read(1):
             raise ValueError("Unexpected data after final icon")
     print(f"Discovery PASS for {args.count} fixture IDs, names and icons in {len(scans)} scans.")
-    print(f"Launchiine audio startup matched {args.audio}. Audible output was not measured.")
-    print(f"Confirm Fixture {args.count:03d} on page {(args.count + 14) // 15} and on the TV view.")
+    print(f"Launchiine audio startup matched {audio}. Audible output was not measured.")
+    if args.recovery:
+        print("Recovery PASS. Restart in the same profile and verify again without --recovery.")
+        return
+    print(f"Confirm the {args.layout} layout and Fixture {args.count:03d} on both displays.")
+    if args.layout == "covers":
+        print("Check the numbered posters visually. Cache validation cannot confirm drawing.")
 
 
 if __name__ == "__main__":
@@ -156,6 +240,9 @@ if __name__ == "__main__":
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
     parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
                         help="Exercise launcher audio at startup with host output muted (default off)")
+    parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
+    parser.add_argument("--recovery", action="store_true",
+                        help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
     if not 1 <= options.count <= 999:

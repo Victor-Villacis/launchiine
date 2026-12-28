@@ -15,20 +15,21 @@ namespace {
         const char *label;
     };
 
-    Hint hint(Action action, bool remote, bool folder) {
+    Hint hint(Action action, bool remote, bool folder, const Controllers::Device &pad) {
+        using Controllers::Button;
         switch (action) {
             case Action::Start:
-                return {"A", folder ? "Open" : "Start"};
+                return {remote ? "A" : pad.key(Button::A), folder ? "Open" : "Start"};
             case Action::Organize:
-                return {remote ? "2" : "Y", "Organize"};
+                return {remote ? "2" : pad.key(Button::Y), "Organize"};
             case Action::Search:
-                return {"+", "Search"};
+                return {pad.key(Button::Plus), "Search"};
             case Action::Menu:
-                return {remote ? "B" : "ZL", "Menu"};
+                return {remote ? "B" : pad.key(Button::ZL), "Menu"};
             case Action::Quick:
-                return {"ZR", "Quick"};
+                return {pad.key(Button::ZR), "Quick"};
             case Action::Swap:
-                return {remote ? "1" : "X", "Swap"};
+                return {remote ? "1" : pad.key(Button::X), "Swap"};
             case Action::Pages:
                 return {"-/+", "Pages"};
             default:
@@ -68,13 +69,17 @@ HintBar::Caption::Caption()
 void HintBar::Caption::place(int center, const char *button, const char *action) {
     constexpr int GAP  = 7;
     const auto length  = std::strlen(button);
-    const int keyWidth = length > 2 ? 54 : length == 2 ? 46
-                                                       : KEY_SIZE;
+    const int keyWidth = length > 3 ? (length > 6 ? 76 : 64) : length > 2 ? 54
+                                                       : length == 2      ? 46
+                                                                          : KEY_SIZE;
     width              = keyWidth;
-    key.setFontSize(length > 1 ? 17 : 20);
+    key.setFontSize(length > 3 ? 15 : length > 1 ? 17
+                                                 : 20);
     key.setText(button);
     key.setMaxWidth(keyWidth - 8, GuiText::DOTTED);
     int limit = 2 * HintTargets::HALF_WIDTH - keyWidth - GAP;
+    label.setFontSize(length > 6 ? 14 : length > 3 ? 16
+                                                   : 21);
     label.setText(action);
     label.setMaxWidth(limit, GuiText::DOTTED);
     x = center - (std::min(label.getTextWidth(), limit) + GAP) * 0.5f;
@@ -82,13 +87,15 @@ void HintBar::Caption::place(int center, const char *button, const char *action)
     label.setPosition(center + (keyWidth + GAP) * 0.5f, Y);
 }
 
-void HintBar::draw(CVideo *video, bool wiiRemote, bool folder, int alpha) {
+void HintBar::draw(CVideo *video, bool wiiRemote, bool folder, int alpha, int channel) {
     if (alpha <= 0 || !available()) {
         return;
     }
     const auto row   = HintTargets::layout(wiiRemote);
     const int layout = (wiiRemote ? 2 : 0) | (folder ? 1 : 0);
-    if (layout != lastLayout) {
+    const auto &pad  = Controllers::get(channel);
+    if (layout != lastLayout || lastKeys != pad.labels) {
+        lastKeys   = pad.labels;
         lastLayout = layout;
         // The caps meet the middle strip at their inside edges. Overlap
         // each seam by one layout pixel to avoid subpixel gaps on the TV.
@@ -97,7 +104,7 @@ void HintBar::draw(CVideo *video, bool wiiRemote, bool folder, int alpha) {
         left->setPosition(-halfMiddle - leftData->getWidth() * PANEL_SCALE * 0.5f, Y);
         right->setPosition(halfMiddle + rightData->getWidth() * PANEL_SCALE * 0.5f, Y);
         for (int i = 0; i < row.count; ++i) {
-            const auto item = hint(row.actions[i], wiiRemote, folder);
+            const auto item = hint(row.actions[i], wiiRemote, folder, pad);
             captions[i].place(row.center(i), item.key, item.label);
         }
     }

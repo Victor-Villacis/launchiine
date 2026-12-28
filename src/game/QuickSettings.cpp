@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -14,9 +15,6 @@
 namespace QuickSettings {
     namespace {
         constexpr const char *DIRECTORY = "fs:/vol/external01/wiiu/launchiine";
-        constexpr const char *CURRENT   = "fs:/vol/external01/wiiu/launchiine/quick-settings.txt";
-        constexpr const char *STAGED    = "fs:/vol/external01/wiiu/launchiine/quick-settings.tmp";
-        constexpr const char *PREVIOUS  = "fs:/vol/external01/wiiu/launchiine/quick-settings.prev";
         constexpr size_t MAX_BYTES      = 2048;
 
         bool eligible(uint64_t id) {
@@ -24,7 +22,17 @@ namespace QuickSettings {
         }
 
         std::string encode(const State &state) {
-            std::string text = "quick-v1\nhints=";
+            // Keep files with the original defaults readable by earlier builds.
+            std::string text = "quick-v1\n";
+            if (state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) {
+                text = "quick-v2\nlayout=";
+                text += state.layout == Layout::Classic ? "classic\n" : state.layout == Layout::Rows ? "rows\n"
+                                                                                                     : "covers\n";
+                text += "first=";
+                text += state.firstRow == FirstRow::Favorites ? "favorites\n" : state.firstRow == FirstRow::Recent ? "recent\n"
+                                                                                                                   : "library\n";
+            }
+            text += "hints=";
             text += state.hints == Hints::Auto ? "auto\n" : state.hints == Hints::Always ? "always\n"
                                                                                          : "off\n";
             text += state.music ? "music=1\n" : "music=0\n";
@@ -70,11 +78,25 @@ namespace QuickSettings {
             return true;
         }
 
-        // Require a complete v1 record. Automatic history updates must never
+        // Require a complete record. Automatic history updates must never
         // overwrite a future version, an unknown field or a truncated file.
         bool decode(std::string_view text, State &out) {
             State state;
-            if (!consume(text, "quick-v1\nhints=")) {
+            if (consume(text, "quick-v2\nlayout=")) {
+                if (consume(text, "rows\n")) state.layout = Layout::Rows;
+                else if (consume(text, "covers\n"))
+                    state.layout = Layout::Covers;
+                else if (!consume(text, "classic\n"))
+                    return false;
+                if (consume(text, "first=recent\n")) state.firstRow = FirstRow::Recent;
+                else if (consume(text, "first=library\n"))
+                    state.firstRow = FirstRow::Library;
+                else if (!consume(text, "first=favorites\n"))
+                    return false;
+            } else if (!consume(text, "quick-v1\n")) {
+                return false;
+            }
+            if (!consume(text, "hints=")) {
                 return false;
             }
             if (consume(text, "always\n")) {
@@ -120,70 +142,96 @@ namespace QuickSettings {
             return valid ? File::Present : File::Failed;
         }
 
-        // On FAT, replacing an existing path with rename may fail. Keep the
-        // old bytes reachable as .prev until the verified file is installed.
-        bool replace(bool hasCurrent) {
-            if (hasCurrent) {
-                if ((remove(PREVIOUS) != 0 && errno != ENOENT) || rename(CURRENT, PREVIOUS) != 0) {
-                    return false;
-                }
-            }
-            if (rename(STAGED, CURRENT) != 0) {
-                if (hasCurrent) {
-                    rename(PREVIOUS, CURRENT);
-                }
-                return false;
-            }
-            if (remove(PREVIOUS) != 0 && errno != ENOENT) {
-                DEBUG_FUNCTION_LINE("Quick settings saved, but the previous file could not be removed");
-            }
-            return true;
-        }
-
         struct Store {
             State state;
-            std::string original;
-            bool writable;
+            std::string directory, current, staged, previous, original;
+            bool profile, writable, active = false;
 
-            Store() {
-                auto file = read(CURRENT, original);
-                if (file == File::Missing) {
-                    file = read(PREVIOUS, original);
-                }
-                writable = file == File::Missing || (file == File::Present && decode(original, state));
+            struct Recovery {};
+            explicit Store(Recovery) : profile(false), writable(false) {
+                state.music = state.effects = state.motion = state.history = false;
+            }
+
+            explicit Store(uint32_t user = 0) : directory(DIRECTORY), profile(user != 0) {
+                if (profile) directory += "/profiles/" + titleIdText(user).substr(8);
+                current   = directory + "/quick-settings.txt";
+                staged    = directory + "/quick-settings.tmp";
+                previous  = directory + "/quick-settings.prev";
+                auto file = read(current.c_str(), original);
+                if (file == File::Missing) file = read(previous.c_str(), original);
+                writable = file == File::Missing || (file == File::Present && load(original));
                 if (!writable) {
                     DEBUG_FUNCTION_LINE("Quick settings unreadable or unsupported. Using defaults without writing.");
                 }
             }
 
+            bool load(std::string_view text) {
+                if (profile) {
+                    // Keep opt-in and the corresponding data in a single verified swap.
+                    active = consume(text, "personal=1\n");
+                    if (!active && !consume(text, "personal=0\n")) return false;
+                }
+                return decode(text, state);
+            }
+
+            // On FAT, replacing an existing path with rename may fail. Keep the
+            // old bytes reachable as .prev until the verified file is installed.
+            bool replace(bool hasCurrent) {
+                if (hasCurrent) {
+                    if ((remove(previous.c_str()) != 0 && errno != ENOENT) || rename(current.c_str(), previous.c_str()) != 0) {
+                        return false;
+                    }
+                }
+                if (rename(staged.c_str(), current.c_str()) != 0) {
+                    if (hasCurrent) {
+                        rename(previous.c_str(), current.c_str());
+                    }
+                    return false;
+                }
+                if (remove(previous.c_str()) != 0 && errno != ENOENT) {
+                    DEBUG_FUNCTION_LINE("Quick settings saved, but the previous file could not be removed");
+                }
+                return true;
+            }
+
             bool save(State next) {
-                if (!writable || !FSUtils::CreateSubfolder(DIRECTORY)) {
+                return save(std::move(next), active);
+            }
+
+            bool save(State next, bool enabled) {
+                if (!writable || !FSUtils::CreateSubfolder(directory.c_str())) {
                     return false;
                 }
                 // Another editor, a card change or an I/O error must not turn
                 // a stale session into an overwrite of the on-disk settings.
                 std::string check;
-                const auto primary = read(CURRENT, check);
-                const auto file    = primary == File::Missing ? read(PREVIOUS, check) : primary;
+                const auto primary = read(current.c_str(), check);
+                const auto file    = primary == File::Missing ? read(previous.c_str(), check) : primary;
                 if (file == File::Failed || check != original) {
                     return false;
                 }
                 auto text = encode(next);
+                if (profile) text.insert(0, enabled ? "personal=1\n" : "personal=0\n");
                 if (text.size() > MAX_BYTES ||
-                    FSUtils::saveBufferToFile(STAGED, text.data(), text.size()) != static_cast<int32_t>(text.size()) ||
-                    read(STAGED, check) != File::Present || check != text || !replace(primary == File::Present)) {
-                    remove(STAGED);
+                    FSUtils::saveBufferToFile(staged.c_str(), text.data(), text.size()) != static_cast<int32_t>(text.size()) ||
+                    read(staged.c_str(), check) != File::Present || check != text || !replace(primary == File::Present)) {
+                    remove(staged.c_str());
                     return false;
                 }
+                active   = enabled;
                 original = std::move(text);
                 state    = std::move(next);
                 return true;
             }
         };
 
+        std::optional<Store> player;
+
         Store &store() {
-            static Store instance;
-            return instance;
+            // A broken personal file must not redirect history into the shared file.
+            if (player && (player->active || !player->writable)) return *player;
+            static Store shared;
+            return shared;
         }
 
         template<typename T>
@@ -197,12 +245,46 @@ namespace QuickSettings {
         }
     } // namespace
 
+    void selectUser(uint32_t persistentId) {
+        player.reset();
+        if (persistentId && persistentId != UINT32_MAX) player.emplace(persistentId);
+    }
+
+    void useRecoveryDefaults() {
+        player.emplace(Store::Recovery{});
+    }
+
+    bool canPersonalize() { return player && player->writable; }
+    bool usesSharedStore() { return !store().profile && store().writable; }
+    bool personal() { return canPersonalize() && player->active; }
+
+    bool setPersonal(bool enabled) {
+        if (!canPersonalize()) return false;
+        if (personal() == enabled) return true;
+        State next = player->state;
+        if (player->original.empty()) {
+            // Inherit the display and privacy settings, never another user's lists.
+            next = get();
+            next.favorites.clear();
+            next.recent.clear();
+        }
+        return player->save(std::move(next), enabled);
+    }
+
     const State &get() {
         return store().state;
     }
 
     bool setHints(Hints value) {
         return (value == Hints::Auto || value == Hints::Always || value == Hints::Off) && set(&State::hints, value);
+    }
+
+    bool setLayout(Layout value) {
+        return (value == Layout::Classic || value == Layout::Rows || value == Layout::Covers) && set(&State::layout, value);
+    }
+
+    bool setFirstRow(FirstRow value) {
+        return (value == FirstRow::Favorites || value == FirstRow::Recent || value == FirstRow::Library) && set(&State::firstRow, value);
     }
 
     bool setMusic(bool enabled) { return set(&State::music, enabled); }

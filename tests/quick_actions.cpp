@@ -11,6 +11,7 @@
 namespace QuickSettings {
     State prefs;
     bool writable = true;
+    bool personal() { return false; }
     const State &get() { return prefs; }
     bool setHints(Hints value) { return writable && (prefs.hints = value, true); }
     bool setMusic(bool value) { return writable && (prefs.music = value, true); }
@@ -62,13 +63,14 @@ struct MainWindow {
     Grid *currentDrcFrame = &pad, *currentTvFrame = &tv;
     bool quickFromSettings = false, badgeWiiRemote = false, gridOnTv = false;
     bool music = true;
+    int lastWpadChannel = -1;
     int width = 1280, pendingKeyboardFrames = 0, index = 0;
     std::function<void(const std::string &)> onFolderName;
     QuickMenu::HintTimer hintTimer;
     QuickMenu::VisibleHints visibleHints;
     struct {
         bool available() const { return true; }
-        void draw(CVideo *, bool, bool, int) {}
+        void draw(CVideo *, bool, bool, int, int) {}
     } hints;
     struct {
         uint64_t focus = 0;

@@ -20,6 +20,12 @@ public:
         bool wakeWorker;
     };
 
+    // A grid thumbnail must never replace the selected title's request.
+    Image peek(const std::string &key) {
+        auto it = find(key);
+        return it == ready.end() ? nullptr : it->second;
+    }
+
     Request request(const std::string &key, Image &out) {
         // Even a cache hit supersedes an older queued selection. Otherwise a
         // stale request can stall the current page behind a network timeout.

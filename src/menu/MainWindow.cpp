@@ -35,6 +35,8 @@
 #include "gui/GuiTitleBrowser.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
+#include "system/Controllers.h"
+#include "system/StartupHealth.h"
 #include "utils/AsyncExecutor.h"
 #include <algorithm>
 #include <cerrno>
@@ -64,12 +66,24 @@ MainWindow::MainWindow(int32_t w, int32_t h)
     gameList.titleUpdated.connect(this, &MainWindow::OnGameTitleUpdated);
     // Join the loader before launching a title.
     gameList.observeTitles = Updates::observe;
-    Updates::start();
+    if (!StartupHealth::session().recovering()) Updates::start();
     titleLoader = std::async(std::launch::async, [this] { gameList.load(startTitle); });
 
     setupUserButton();
     //! like the Wii U Menu: no default user, ask who is playing (once per boot)
-    if (Accounts::shouldAskAtStart()) {
+    if (StartupHealth::session().recovering()) {
+        MenuActions menu;
+        menu.detail = "Two starts did not finish";
+        menu.hint   = "Classic view · audio off · settings preserved";
+        menu.add("Continue in recovery mode", [this] {
+            if (Accounts::shouldAskAtStart()) openAccountSelect(false);
+        });
+        menu.back = [this] {
+            if (Accounts::shouldAskAtStart()) openAccountSelect(false);
+        };
+        menu.add("Original Wii U Menu", [this] { openOriginalMenu(); });
+        openListMenu("Launchiine recovery", std::move(menu));
+    } else if (Accounts::shouldAskAtStart()) {
         openAccountSelect(false);
     }
 }
@@ -195,6 +209,11 @@ namespace {
 } // namespace
 
 uint64_t MainWindow::loadLastTitle() {
+    if (StartupHealth::session().recovering()) return 0;
+    if (!QuickSettings::usesSharedStore()) {
+        const auto &recent = QuickSettings::get().recent;
+        return recent.empty() ? 0 : recent.front();
+    }
     uint8_t *buffer = nullptr;
     uint32_t size   = 0;
     if (FSUtils::LoadFileToMem(LAST_TITLE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
@@ -208,6 +227,7 @@ uint64_t MainWindow::loadLastTitle() {
 }
 
 void MainWindow::saveLastTitle(uint64_t titleId) {
+    if (!QuickSettings::usesSharedStore()) return;
     if (titleId == 0) {
         return;
     }
@@ -276,7 +296,7 @@ void MainWindow::process(CVideo *video) {
     }
 
     if (!launchInProgress) {
-        if (catalog.sync(gameList)) detailsDirty = true;
+        if (!StartupHealth::session().recovering() && catalog.sync(gameList)) detailsDirty = true;
         if (reportRefresh && !GameDb::busy()) {
             reportRefresh = false;
             showNotice(GameDb::lookupIncomplete() ? "GameTDB incomplete. Kept cached details." : "GameTDB matched " + std::to_string(catalog.matched()) + " of " + std::to_string(catalog.size()));
@@ -372,9 +392,12 @@ void MainWindow::update(GuiController *controller) {
     if (controller->data.buttons_d != 0 || newTouch) {
         hintTimer.wake();
         lastWpadChannel = (controller->chan & GuiTrigger::CHANNEL_1) ? -1 : controller->chanIdx - 1;
-        bool wiiRemote  = (controller->chan & GuiTrigger::CHANNEL_1) == 0 && static_cast<const WPadInput *>(controller)->isWiiRemote();
+        if (!StartupHealth::session().recovering()) Controllers::activate(lastWpadChannel);
+        bool wiiRemote = (controller->chan & GuiTrigger::CHANNEL_1) == 0 && static_cast<const WPadInput *>(controller)->isWiiRemote();
         setBadgeController(wiiRemote);
     }
+
+    if (testControllerInput(*controller)) return;
 
     //! buttons for every controller (Pro Controller / Wii Remote too, without a GamePad)
     bool idle = !dialogActive() && !isInputBlocked();
@@ -529,6 +552,7 @@ void MainWindow::SetupMainView() {
 
     auto makeGrid = [&]() {
         auto *grid = new GuiIconGrid(width, height, lastTitle);
+        grid->setCatalog(&catalog);
         grid->setEffect(EFFECT_FADE, 10, 255);
         grid->setState(GuiElement::STATE_DISABLED);
         grid->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
@@ -598,12 +622,16 @@ GuiFrame *MainWindow::makeBadge(GuiImage *&image, GuiText *&text, int32_t alignm
 }
 
 void MainWindow::setBadgeController(bool wiiRemote) {
-    if (wiiRemote == badgeWiiRemote || badgeText == nullptr || badgeTvText == nullptr) {
-        return;
-    }
+    const auto &device = Controllers::get(lastWpadChannel);
+    const char *key    = wiiRemote ? "1" : device.shortKey(Controllers::Button::X);
+    if (listMenu) listMenu->setBackKey(device.key(Controllers::Button::B));
+    if ((wiiRemote == badgeWiiRemote && badgeKey == key) || !badgeText || !badgeTvText) return;
     badgeWiiRemote = wiiRemote;
-    badgeText->setText(wiiRemote ? "1" : "X");
-    badgeTvText->setText(wiiRemote ? "1" : "X");
+    badgeKey       = key;
+    for (auto *badge : {badgeText, badgeTvText}) {
+        badge->setFontSize(badgeKey.size() > 2 ? 14 : 22);
+        badge->setText(key);
+    }
 }
 
 void MainWindow::OnSwapButtonClicked(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
@@ -736,6 +764,8 @@ void MainWindow::openSettings() {
     MenuActions options;
     options.add("Quick menu", [this] { openQuickMenu(true); });
     options.add("Library and layout", [this] { openLibraryTools(); });
+    options.add("System dashboard", [this] { openSystemDashboard(); });
+    options.add("Controller Center", [this] { openControllerCenter(); });
     options.add("System apps", [this] { openApplets(); });
     options.add("Users", [this] { openUsers(); });
     options.add("Original Wii U Menu", [this] { openOriginalMenu(); });
@@ -962,6 +992,7 @@ void MainWindow::openListMenu(const std::string &title, MenuActions actions, int
         openListMenu(title, std::move(all), row);
     });
     listMenu    = new ListMenuFrame(width, height, title, menuActions, selection);
+    listMenu->setBackKey(Controllers::get(lastWpadChannel).key(Controllers::Button::B));
     listMenu->optionChosen.connect(this, &MainWindow::OnListMenuChosen);
     listMenu->cancelled.connect(this, &MainWindow::OnListMenuCancelled);
     append(listMenu);
@@ -975,8 +1006,9 @@ void MainWindow::closeListMenu() {
     listMenu->cancelled.disconnect(this);
     remove(listMenu);
     AsyncExecutor::pushForDelete(listMenu);
-    listMenu    = nullptr;
-    menuActions = {};
+    testingChannel = -2;
+    listMenu       = nullptr;
+    menuActions    = {};
     //! the A/B press that closed the menu must not reach the grid
     inputCooldown = 15;
 }

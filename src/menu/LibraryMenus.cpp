@@ -57,7 +57,11 @@ void MainWindow::openLibraryTools() {
     const auto folder = grid->getCurrentFolder();
     menu.detail       = gameList.usbStatus().summary();
     menu.hint         = grid->isSearching() ? "Close search to arrange icons" : (folder ? Folders::folderName(folder) : "Main grid");
-    if (!grid->isSearching()) {
+    menu.add("Dashboard and profiles", [this] { openDashboardSettings(); });
+    menu.add("Browse by platform", [this] { openPlatforms(); });
+    const bool rows = !folder && QuickSettings::get().layout == QuickSettings::Layout::Rows;
+    if (rows && !grid->isSearching()) menu.hint = "Arrange icons in Classic or Covers";
+    if (!grid->isSearching() && !rows) {
         menu.add("Arrange icons", [this] { openArrange(); });
         if (folder) {
             menu.add("Folder settings", [this, folder] { OnFolderMenuRequested(activeGrid(), folder); });

@@ -46,6 +46,8 @@ These tests cannot verify drive electronics, GPU memory, controller events, real
 
 ## Console checks before release
 
+Record the initial USB baseline before changing any options. Then follow the [player dashboard checklist](player-dashboard.md) for cross-account isolation, platform filters, physical button prompts, activity, recovery and updates.
+
 1. With the existing library unchanged, establish which USB games appear in the original menu. Identify a few known-working titles across the alphabet. Keep external power connected and leave the USB drive attached throughout each test.
 2. Use a test SD setup with a known-good route back to the original menu. Start with the same games and user. Do not install more titles to diagnose a missing drive.
 3. Observe three full cold boots. Record the first and final menu counts from the log, including any `Discovered` lines. If necessary wait up to three minutes. Compare the same title IDs across starts. The raw system count includes non-menu records.

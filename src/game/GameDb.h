@@ -67,6 +67,9 @@ namespace GameDb {
     //! GameTDB), ask again in the next frames. None: the game has no cover. Render thread.
     CoverState getCover(const std::string &id, std::shared_ptr<const Cover> &out);
 
+    //! Read a cached cover without scheduling work or changing the selection.
+    std::shared_ptr<const Cover> peekCover(const std::string &id);
+
     //! Loads these covers into memory in the background (the pages around the selection),
     //! so they show up instantly. Replaces the previous list.
     void prefetchCovers(const std::vector<std::string> &ids);

@@ -2,6 +2,7 @@
 
 #include "HintTargets.h"
 #include "resources/Resources.h"
+#include "system/Controllers.h"
 #include <gui/GuiImage.h>
 #include <gui/GuiText.h>
 #include <memory>
@@ -12,7 +13,7 @@ class HintBar {
 public:
     HintBar();
     bool available() const { return left && middle && right && badge; }
-    void draw(CVideo *video, bool wiiRemote, bool folder, int alpha);
+    void draw(CVideo *video, bool wiiRemote, bool folder, int alpha, int channel = -1);
 
 private:
     struct Caption {
@@ -29,5 +30,6 @@ private:
     Texture leftData, middleData, rightData, badgeData;
     std::unique_ptr<GuiImage> left, middle, right, badge;
     std::array<Caption, 6> captions;
+    Controllers::Labels lastKeys{};
     int lastLayout = -1;
 };
