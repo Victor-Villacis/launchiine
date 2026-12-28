@@ -49,6 +49,16 @@ Open **ZL → Library and layout → Change view → Plaza residents**. Flicking
 
 The active user's portrait remains separate when available. The cast is shared or personal according to the current library. There is one optional artwork file for the whole console. The launcher has no character downloads or extraction step.
 
+### Plaza Studio
+
+Mix animals, townspeople and fantasy characters on a computer. Open `Plaza Studio.html` in the **plaza-studio** Build artifact, pick one to eight residents and click **Save pack**. Or choose a complete set from the download. See [pack instructions and source credits](../extras/plaza/README.md).
+
+![Plaza Studio showing a custom lineup with two open slots](screenshots/plaza-studio.png)
+
+The themed backdrop above is a preview. Below, the same six residents plus the chef and jester appear around 300 synthetic titles in Cemu. Each character has one pre-rendered pose and uses the existing plaza movement. Studio leaves the console executable unchanged.
+
+![Custom mix running in Cemu](screenshots/plaza-studio-cemu.png)
+
 ### Build a custom pack on a computer
 
 Start with one to eight static PNGs you created or have permission to use, ideally full-body characters on a transparent background. Use Node 22.2 or later and ImageMagick 7 with the `magick` command available. From the repository root on your Mac, run the following with your own filenames.

@@ -6,6 +6,9 @@
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <iterator>
+#include <set>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -84,6 +87,26 @@ static void validation() {
     bytes[last + 21] = 0;
     finish(bytes);
     assert(!ResidentPack::validate(bytes.data(), bytes.size()));
+}
+
+static Bytes readPack(const std::string &path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) std::cerr << "Cannot open " << path << '\n';
+    assert(f);
+    return Bytes(std::istreambuf_iterator<char>(f), {});
+}
+
+static void studioPacks() {
+    std::set<Bytes> images;
+    for (const auto *theme : {"town", "animals", "kingdom", "festival", "woodland", "arcade"}) {
+        auto bytes = readPack(std::string("../extras/plaza/packs/") + theme + "/residents.lpr");
+        assert(ResidentPack::validate(bytes.data(), bytes.size()) == 8);
+        for (auto it = bytes.begin() + ResidentPack::HEADER; it != bytes.end(); it += ResidentPack::IMAGE_BYTES) {
+            assert(images.emplace(it, it + ResidentPack::IMAGE_BYTES).second);
+        }
+        bytes.back() ^= 1;
+        assert(!ResidentPack::validate(bytes.data(), bytes.size()));
+    }
 }
 
 static void loader() {
@@ -180,13 +203,12 @@ static void switcher() {
 
 int main(int argc, char **argv) {
     validation();
+    studioPacks();
     loader();
     switcher();
     if (argc == 2) {
-        std::ifstream f(argv[1], std::ios::binary);
-        assert(f);
-        Bytes v((std::istreambuf_iterator<char>(f)), {});
+        const auto v = readPack(argv[1]);
         assert(ResidentPack::validate(v.data(), v.size()));
     }
-    std::cout << "Residents PASS (bounds, async ownership, 600 idle frames, fallback, allocation failures and cast changes)\n";
+    std::cout << "Residents PASS (six Studio packs, bounds, async ownership, 600 idle frames, fallback, allocation failures and cast changes)\n";
 }

@@ -23,6 +23,8 @@ See the [desktop beta guide](docs/desktop.md) for startup, account and return be
 
 **Keep Classic and change the other screen.** Flick the right stick left or right for game details, a [living plaza or a cover gallery](docs/plaza.md). Flick up or choose **ZL → Library and layout → Change view** to save your choice. You can also put visitors behind the grid. Choose **Plaza residents** in the same menu for the original visitors, eight arcade heroes, both groups or [your own artwork](docs/plaza.md#choose-who-walks-around-the-plaza). Existing profiles keep the original visitors.
 
+**Build a custom cast.** [Plaza Studio](docs/plaza.md#plaza-studio) lets you preview and combine 48 characters on a computer. Download the optional **plaza-studio** artifact from a successful Build or pick one of the [six ready-made sets](extras/plaza/README.md).
+
 | Midnight · Rows | Retro 90s · Covers |
 | --- | --- |
 | ![GamePad in Cemu with three horizontal collections](docs/themes/dashboard-rows.png) | ![GamePad in Cemu with covers 301 through 315](docs/themes/dashboard-covers.png) |
