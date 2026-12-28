@@ -174,13 +174,17 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
 
 bool ListMenuFrame::setCover(uint32_t w, uint32_t h, const uint16_t *pixels) {
     if (poster || !w || !h || !pixels) return false;
-    auto image = std::make_unique<RawImage>(w, h, pixels);
-    if (!image->isValid()) return false;
-    image->setScale(std::min(float(PREVIEW_W) / w, float(PREVIEW_H) / h));
-    image->setPosition(0, posterY);
-    poster = image.release();
-    append(poster);
-    return true;
+    try {
+        auto image = std::make_unique<RawImage>(w, h, pixels);
+        if (!image->isValid()) return false;
+        image->setScale(std::min(float(PREVIEW_W) / w, float(PREVIEW_H) / h));
+        image->setPosition(0, posterY);
+        append(image.get());
+        poster = image.release();
+        return true;
+    } catch (const std::bad_alloc &) {
+        return false;
+    }
 }
 
 ListMenuFrame::~ListMenuFrame() {

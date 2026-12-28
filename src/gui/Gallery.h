@@ -9,7 +9,8 @@
 #include <vector>
 
 namespace Gallery {
-    using Window = std::array<uint64_t, 5>;
+    using Window               = std::array<uint64_t, 5>;
+    constexpr size_t NEIGHBORS = Window{}.size() - 1;
 
     // A late scan or filter change can invalidate the selected slot. Wait for
     // a matching layout instead of showing neighbors of an unrelated game.
@@ -37,7 +38,7 @@ namespace Gallery {
                 visible = ids;
                 neighbors.clear();
                 if (ids[2]) {
-                    neighbors.reserve(4);
+                    neighbors.reserve(NEIGHBORS);
                     for (auto pos : {1, 3, 0, 4}) {
                         const auto id = ids[pos];
                         if (!id || id == ids[2] || std::find(neighbors.begin(), neighbors.end(), id) != neighbors.end()) continue;
@@ -59,6 +60,6 @@ namespace Gallery {
     private:
         Window visible{};
         std::vector<uint64_t> neighbors;
-        Dashboard::PosterPage<Image, Retire> page;
+        Dashboard::PosterPage<Image, Retire, NEIGHBORS> page;
     };
 } // namespace Gallery

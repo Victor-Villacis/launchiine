@@ -5,6 +5,7 @@
 #include <climits>
 #include <cstdio>
 #include <map>
+#include <new>
 #include <numeric>
 
 namespace GameDb {
@@ -130,6 +131,59 @@ namespace {
         assert(cache.cover(3));
     }
 
+    void streamingAfterFailure(bool allocationFailure) {
+        using namespace GameDb;
+        Cache cache;
+        Catalog catalog;
+        const Gallery::Window ids{0, 1, 2, 3, 0};
+        publish("1", 1);
+        publish("3", 3);
+        unsigned attempts = 0;
+        auto upload = [&](const Cover &pixels) -> uint16_t * {
+            ++attempts;
+            if (pixels.pixels.at(0) == 1) {
+                if (allocationFailure) throw std::bad_alloc();
+                return nullptr;
+            }
+            ++uploads;
+            return new uint16_t(pixels.pixels.at(0));
+        };
+
+        // Continuous worker publications must not let a broken first cover
+        // consume every frame's upload budget and starve its neighbors.
+        for (int frame = 0; frame < 60; ++frame) {
+            publish("other", frame);
+            cache.refresh(ids, catalog, upload);
+            if (!frame) assert(attempts == 1 && !cache.cover(3));
+            else assert(attempts == 2 && cache.cover(3) && *cache.cover(3) == 3);
+        }
+        assert(!cache.cover(1));
+        // A consumer can still hold the old pixels after replacement.
+        const auto old = images.at("1");
+        publish("1", 11);
+        cache.refresh(ids, catalog, upload);
+        assert(attempts == 3 && cache.cover(1) && *cache.cover(1) == 11);
+    }
+
+    void selectedCoverFailure() {
+        CoverUpload preview;
+        auto image = std::make_shared<GameDb::Cover>();
+        unsigned attempts = 0;
+        auto upload = [&](const auto &) {
+            ++attempts;
+            throw std::bad_alloc();
+        };
+        assert(!preview.attempt(nullptr, upload));
+        for (int i = 0; i < 600; ++i) assert(preview.attempt(image, upload) == (i == 0));
+        assert(attempts == 1 && image.use_count() == 1);
+        preview.reset();
+        assert(preview.attempt(image, upload));
+        auto replacement = std::make_shared<GameDb::Cover>();
+        assert(preview.attempt(replacement, upload));
+        replacement.reset();
+        assert(attempts == 3 && preview.expired());
+    }
+
     void failedUpload() {
         Cache cache;
         Catalog catalog;
@@ -155,6 +209,9 @@ int main() {
     navigation();
     assert(uploads == retired);
     failedUpload();
+    selectedCoverFailure();
+    streamingAfterFailure(false);
+    streamingAfterFailure(true);
     assert(uploads == retired);
     std::puts("Gallery PASS for 1,000-title navigation, stale keys, cache priority, idle frames and bounded retirement");
 }
