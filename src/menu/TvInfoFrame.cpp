@@ -39,10 +39,10 @@ namespace {
 TvInfoFrame::TvInfoFrame(int32_t w, int32_t h)
     : GuiFrame(w, h),
       titleText((char *) nullptr, 46, Theme::textStrong()),
-      metaText((char *) nullptr, 26, Theme::textMuted()),
+      metaText((char *) nullptr, 26, Theme::illustrated() ? Theme::accent() : Theme::textMuted()),
       synopsisText((char *) nullptr, 25, Theme::text()),
       creditText("Info & covers: GameTDB.com", 18, Theme::textFaint()) {
-    backgroundData = Resources::GetImageData("background.png");
+    backgroundData = Resources::GetImageData(Theme::infoBackground());
     background     = new GuiImage(backgroundData);
     background->setScaleX((float) w / background->getWidth());
     background->setScaleY((float) h / background->getHeight());

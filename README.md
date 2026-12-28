@@ -5,6 +5,20 @@ This branch builds on the community continuation by vbarros22, who directed the 
 
 > **Unreleased test branch.** The [upstream v0.4 beta](https://github.com/vbarros22/launchiine) was tested on hardware. This fork's USB, picker, catalog and launch changes have passed host tests and still need physical console testing. Read the [test and recovery plan](docs/usb-startup.md) before a trial.
 
+### Choose your theme
+
+Open **ZL → Themes**. On a Wii Remote, press **B** on the main grid. The active theme is marked. Choose **Light**, **Dark**, **Midnight** or **Retro 90s** to preview the grid. The two illustrated themes also offer **Preview game details**. Back returns to the picker without saving. **Apply and restart menu** saves the selection and reloads Launchiine on both screens. You can switch back the same way.
+
+| Midnight | Retro 90s |
+| --- | --- |
+| ![Midnight sample grid](docs/themes/midnight.png) | ![Retro 90s sample grid](docs/themes/retro90s.png) |
+| ![Midnight sample details](docs/themes/midnight-details.png) | ![Retro 90s sample details](docs/themes/retro90s-details.png) |
+| An aurora over a mountain lake with cyan highlights and glass tiles. | A sunset skyline, neon grid, striped panels and yellow selection brackets. |
+
+These are design previews with original sample icons and a fictional game. Your installed icons and covers remain in use. The artwork ships inside `men.rpx`. Switching needs no downloads or extra theme files and affects Launchiine only.
+
+The designs take inspiration from the LaunchBox community's [Pulse](https://forums.launchbox-app.com/files/file/2978-pulse/) and [New Retro Big Box](https://forums.launchbox-app.com/files/file/224-new-retro-big-box/). All new artwork is drawn from [original vector sources](tools/themes).
+
 ### What's new in this branch
 
 - **See where a game lives.** The information panel shows USB, Console or SD when known. Open ZL for the current game and USB counts. Games and demos count toward this total. System apps, Aroma homebrew, updates and DLC are excluded.
@@ -44,8 +58,7 @@ Nintendo provides [an example of the game update flow](https://en-americas-suppo
 ### What changed compared to the original
 **Tries to look like the Wii U Menu** (all graphics are new drawings, no Nintendo files are included)
 - **Alphabetical order** by full name, system apps first.
-- **Dark and white themes:** the white Wii U Menu look or a dark one (background, tiles, name bubble, dialogs and folder bar),
-  switched in the ZL menu (B on the main grid with the Wii Remote) and remembered (in `theme.txt`); launchiine restarts with the new look.
+- **Four built-in themes.** The [theme picker](#choose-your-theme) previews each look and remembers the selection in `theme.txt`.
 - **Every controller:** GamePad (buttons and touch), Wii U Pro Controller, Classic Controller and Wii Remote (with or without Nunchuk, pointer on the TV) – they control the grid wherever it is. The keyboard (search, folder names) works with them too. See [Controls](#controls).
 - **Startup cache.** Names and icons are cached on the SD card. Late USB titles appear as the system reports them.
 - Folders with a grid icon and their name, a colored background inside, name bar, folder settings (wrench) and back tab.
@@ -108,7 +121,7 @@ There are no button hints on screen, like in the Wii U Menu – only the switch 
 | L / R | - / + | Previous / next page |
 | + | – | Search (empty search shows everything again) |
 | - (or tap the Mii) | – | Choose the user |
-| ZL | B (on the main grid) | Library and layout, game updates, system apps, users, original Wii U Menu and theme |
+| ZL | B (on the main grid) | Library and layout, game updates, system apps, users, original Wii U Menu and Themes |
 | HOME | HOME | Wii U HOME Menu (from the system, e.g. to pair controllers) |
 
 **Pairing new controllers** (Wii Remote, Pro Controller) is available through **ZL → System apps → Pair controllers**. You can also press HOME to open the Wii U HOME Menu, choose *Controller Settings* → *Pair* and press the SYNC button on the controller, like on the original menu. Launchiine has no pairing screen of its own.
@@ -146,7 +159,7 @@ Launchiine stores settings and cached data in `sd:/wiiu/launchiine/`. Preserve f
 - `grid-order.txt` – icon positions for each folder and optional storage grouping. The launcher verifies `grid-order.tmp` before replacing its file and can recover a pending swap from `grid-order.prev`.
 - `folders.txt` – your folders, their colors and which titles were moved
 - `accountChosen.txt` – remembers that the user was already chosen since the console was turned on
-- `theme.txt` – light or dark theme
+- `theme.txt` – `light`, `dark`, `midnight` or `retro90s`. Existing light and dark preferences are supported. The launcher checks a new value in `theme.tmp` before replacing the setting and can recover from `theme.prev` if a swap is interrupted.
 - `font.ttf` / `font.otf` / `font.ttc` – optional: your own font
 - `restore-men.txt` – tracks a pending return from the original Wii U Menu and is kept if restoration fails
 - `gamedb8.txt` – GameTDB info of your games (rebuilt automatically)

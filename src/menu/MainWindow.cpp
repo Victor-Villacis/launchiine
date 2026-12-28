@@ -22,6 +22,7 @@
 #include "../../helper_plugin/src/RestoreMenu.h"
 #include "GameSplashScreen.h"
 #include "ScreenElements.h"
+#include "ThemeMenu.h"
 #include "TvInfoFrame.h"
 #include "fs/FSUtils.h"
 #include "game/Folders.h"
@@ -813,7 +814,7 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     options.add("System apps", [this] { openApplets(); });
     options.add("Users", [this] { openUsers(); });
     options.add("Original Wii U Menu", [this] { openOriginalMenu(); });
-    options.add(Theme::isDark() ? "Light theme" : "Dark theme", [this] { switchTheme(); });
+    options.add(std::string("Themes   ·   ") + Theme::name(Theme::current()), [this] { openThemes(); });
     openListMenu(header, std::move(options));
 }
 
@@ -905,19 +906,18 @@ void MainWindow::openOriginalMenu() {
     SYSLaunchMenu();
 }
 
-//! Saves the other theme and starts launchiine again (the Wii U Menu title is launchiine
-//! itself), so every screen is built with the new images and colors.
-void MainWindow::switchTheme() {
-    bool dark = !Theme::isDark();
-    if (!Theme::saveDark(dark)) {
-        refreshFolderViews({}, "Could not write to the SD card");
-        return;
-    }
-    DEBUG_FUNCTION_LINE("Theme: switching to %s, restarting", dark ? "dark" : "light");
-    launchInProgress = true;
-    gameList.setPaused(true);
-    stopTitleLoader();
-    SYSLaunchMenu();
+void MainWindow::openThemes() {
+    ThemeMenu picker(
+            [this](const std::string &title, MenuActions menu, int32_t row) { openListMenu(title, std::move(menu), row); },
+            [this] { returnToSettings(); },
+            [this] {
+                // Rebuild both screens only after the new theme was saved.
+                launchInProgress = true;
+                gameList.setPaused(true);
+                stopTitleLoader();
+                SYSLaunchMenu();
+            });
+    picker.open();
 }
 
 void MainWindow::openSystemSettings() {
@@ -1035,7 +1035,7 @@ void MainWindow::openListMenu(const std::string &title, MenuActions actions, int
     menuActions = std::move(actions).page(selection, [this, title](MenuActions all, int32_t row) {
         openListMenu(title, std::move(all), row);
     });
-    listMenu    = new ListMenuFrame(width, height, title, menuActions.labels(), selection, menuActions.detail, menuActions.hint);
+    listMenu    = new ListMenuFrame(width, height, title, menuActions, selection);
     listMenu->optionChosen.connect(this, &MainWindow::OnListMenuChosen);
     listMenu->cancelled.connect(this, &MainWindow::OnListMenuCancelled);
     append(listMenu);

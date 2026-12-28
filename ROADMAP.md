@@ -8,6 +8,7 @@ Ideas and requests for the next versions. Not promises – just what's on the li
 
 ## Ready for console validation
 
+- Midnight and Retro 90s artwork, four-way theme picker and sample grid and game details.
 - Single launch decision for Wii-mode injects with retry diagnostics.
 - Saved icon order, optional storage groups, USB scan status and system app shortcuts.
 - Game patch comparisons and user management guides with original-menu handoff.

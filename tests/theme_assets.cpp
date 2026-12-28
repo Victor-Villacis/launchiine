@@ -1,0 +1,74 @@
+// Decode the actual flat PNG resources embedded by the Makefile.
+#include <cstdio>
+#include <cstdlib>
+#include <gd.h>
+#include <iostream>
+#include <memory>
+#include <string>
+
+namespace {
+    using Image = std::unique_ptr<gdImage, decltype(&gdImageDestroy)>;
+
+    [[noreturn]] void fail(const std::string &name, const char *problem) {
+        std::cerr << name << ".png: " << problem << '\n';
+        std::exit(1);
+    }
+
+    Image decode(const std::string &name) {
+        auto path  = "../data/images/" + name + ".png";
+        auto *file = std::fopen(path.c_str(), "rb");
+        if (!file) fail(name, "missing asset");
+        Image image(gdImageCreateFromPng(file), gdImageDestroy);
+        std::fclose(file);
+        if (!image) fail(name, "cannot decode PNG");
+        return image;
+    }
+
+    Image checkSize(const std::string &name, int width, int height) {
+        auto image = decode(name);
+        if (gdImageSX(image.get()) != width || gdImageSY(image.get()) != height) fail(name, "unexpected dimensions");
+        return image;
+    }
+
+    // The TV text layer relies on the background covering all previous pixels.
+    void checkBackground(const std::string &name, int width, int height) {
+        auto image = checkSize(name, width, height);
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                if (gdTrueColorGetAlpha(gdImageGetTrueColorPixel(image.get(), x, y)) != gdAlphaOpaque) {
+                    fail(name, "background must be opaque");
+                }
+            }
+        }
+    }
+} // namespace
+
+int main() {
+    for (const std::string id : {"light", "dark", "midnight", "retro90s"}) {
+        checkSize("thumb_" + id, 144, 81);
+        checkSize("preview_" + id, 512, 288);
+    }
+    for (const std::string id : {"midnight", "retro90s"}) {
+        checkBackground(id + "_background", 960, 540);
+        checkBackground(id + "_infoBackground", 640, 360);
+        checkSize("detail_" + id, 512, 288);
+    }
+
+    // Every control in tools/themes/controls.mjs occupies the original slot.
+    for (const std::string name : {"tile", "tileSelected", "tileSelectedOverlay", "iconEmpty", "noGameIcon",
+                                   "bubbleLeft", "bubbleMid", "bubbleRight", "bubblePointerDown", "bubblePointerUp",
+                                   "dialogTop", "dialogMid", "dialogBottom", "dialogRow", "dialogBack", "dialogSelect",
+                                   "folderBar", "folderBack", "folderWrench", "leftArrow", "rightArrow", "pageDot",
+                                   "pageDotActive", "userFrame", "swapButton", "swapTvCorner", "buttonBadge", "updateBadge"}) {
+        auto base = decode(name);
+        int width = gdImageSX(base.get()), height = gdImageSY(base.get());
+        for (auto prefix : {"midnight_", "retro90s_"}) {
+            auto image = checkSize(prefix + name, width, height);
+            if (name == "tileSelectedOverlay" &&
+                gdTrueColorGetAlpha(gdImageGetTrueColorPixel(image.get(), width / 2, height / 2)) != gdAlphaTransparent) {
+                fail(prefix + name, "selection overlay hides the game icon");
+            }
+        }
+    }
+    std::cout << "PASS libgd theme controls, backgrounds, transparent selections and previews\n";
+}

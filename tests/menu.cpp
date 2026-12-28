@@ -5,6 +5,93 @@
 #include <cstdio>
 #include <memory>
 
+// The picker needs only the theme IDs, names and save result. No GUI or
+// filesystem is linked into this command-navigation test.
+namespace glm {
+    struct vec4;
+}
+#include "menu/ThemeMenu.h"
+
+namespace Theme {
+    static Id active, saved;
+    static bool writable;
+    static int writes;
+    Id current() { return active; }
+    const char *name(Id id) {
+        const char *names[] = {"Light", "Dark", "Midnight", "Retro 90s"};
+        return names[static_cast<int>(id)];
+    }
+    bool save(Id id) {
+        ++writes;
+        saved = id;
+        return writable;
+    }
+} // namespace Theme
+
+static void testThemePicker() {
+    const char *keys[] = {"light", "dark", "midnight", "retro90s"};
+    for (int active = 0; active < 4; ++active) {
+        Theme::active = static_cast<Theme::Id>(active);
+        Theme::writes = 0;
+        int selection = -1, restarts = 0, exits = 0;
+        MenuActions dialog;
+        std::string title;
+        // Destroy the presenter before dispatch, as MainWindow does.
+        auto open = [&] {
+            ThemeMenu picker([&](const std::string &heading, MenuActions menu, int32_t row) {
+                title = heading;
+                dialog = std::move(menu);
+                selection = row; }, [&] { ++exits; }, [&] { ++restarts; });
+            picker.open();
+        };
+        auto close = [&] {
+            auto back = std::move(dialog.back);
+            dialog    = {};
+            assert(back);
+            back();
+        };
+        open();
+        assert(title == "Themes" && selection == active && dialog.illustration.empty());
+        for (int i = 0; i < 4; ++i) {
+            const std::string file = std::string(keys[i]) + ".png";
+            assert(dialog.size() == 4 && dialog.thumbnail(i) == "thumb_" + file);
+            assert((dialog.label(i).find("Active") != std::string::npos) == (i == active));
+            dialog.take(i)();
+            assert(dialog.illustration == "preview_" + file);
+            assert(title.find(Theme::name(static_cast<Theme::Id>(i))) == 0);
+            assert(selection == 0 && dialog.size() == size_t((i >= 2) + (i != active)));
+            if (i >= 2) {
+                assert(dialog.label(0) == "Preview game details");
+                dialog.take(0)();
+                assert(dialog.illustration == "detail_" + file && dialog.label(0) == "Preview game grid");
+                dialog.take(0)();
+                assert(dialog.illustration == "preview_" + file);
+            }
+            close();
+            assert(title == "Themes" && selection == i);
+        }
+        close();
+        assert(exits == 1 && !Theme::writes && !restarts);
+
+        const int target = (active + 1) % 4;
+        open();
+        dialog.take(target)();
+        if (target >= 2) dialog.take(0)(); // apply from the detail view
+        auto illustration = dialog.illustration;
+        const int apply   = target >= 2 ? 1 : 0;
+        assert(dialog.label(apply) == "Apply and restart menu");
+        Theme::writable = false;
+        dialog.take(apply)();
+        assert(Theme::writes == 1 && !restarts && title == "Could not save the theme");
+        close();
+        assert(dialog.illustration == illustration && dialog.label(apply) == "Apply and restart menu");
+        Theme::writable = true;
+        dialog.take(apply)();
+        assert(Theme::writes == 2 && Theme::saved == static_cast<Theme::Id>(target));
+        assert(restarts == 1 && !dialog.take(apply));
+    }
+}
+
 static void testSharedScreens() {
     int padOnly = 1, dialog = 2, tvOnly = 3, queued = 4;
     std::vector<int *> pad{&padOnly, &dialog};
@@ -45,6 +132,8 @@ static void testLongMenus() {
             assert(view.labels().size() <= 6 && selection >= 0 && (size_t) selection < view.labels().size());
         };
         show(all, selection);
+        assert(view.illustration.empty());
+        for (size_t i = 0; i < view.size(); ++i) assert(view.thumbnail(i).empty());
         view.back();
         assert(backs == 1);
         view.take(selection)();
@@ -67,6 +156,7 @@ static void testLongMenus() {
 }
 
 int main() {
+    testThemePicker();
     testLongMenus();
     testSharedScreens();
     MenuActions dialog;
@@ -116,5 +206,5 @@ int main() {
     assert(Folders::cleanName(" \t\n\r ").empty());
     assert(Folders::cleanName(" \tPokémon\nWii U  ") == "Pokémon Wii U");
     assert(Folders::cleanName("Two  spaces") == "Two  spaces");
-    puts("Menu actions PASS (optional rows, duplicate labels, nested dialogs, cancellation and names)");
+    puts("Menu actions PASS (themes, previews, saving, optional rows, duplicate labels, nested dialogs and cancellation)");
 }
