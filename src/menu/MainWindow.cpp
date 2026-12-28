@@ -51,7 +51,7 @@
 #include <utility>
 
 MainWindow::MainWindow(int32_t w, int32_t h)
-    : width(w), height(h), mainSwitchButtonFrame(nullptr), currentTvFrame(nullptr), currentDrcFrame(nullptr) {
+    : width(w), height(h), currentTvFrame(nullptr), currentDrcFrame(nullptr) {
     for (int32_t i = 0; i < 4; i++) {
         std::string filename = "player" + std::to_string(i + 1) + "_point.png";
         pointerImgData[i]    = Resources::GetImageData(filename.c_str());
@@ -268,8 +268,9 @@ void MainWindow::updateEffects() {
 void MainWindow::process(CVideo *video) {
     //! apply results of the background title loader on this (the render) thread
     gameList.pollEvents();
-
     auto *grid = activeGrid();
+    // Give the first usable grid its full hint interval, even on slow boots.
+    hintTimer.advance(dialogActive() || !grid->canShowHints());
     if (inputCooldown > 0) {
         inputCooldown--;
     }
@@ -314,7 +315,7 @@ void MainWindow::requestFolderName(FolderNameAction action) {
 
 void MainWindow::processKeyboard() {
     if (pendingKeyboardFrames > 0 && --pendingKeyboardFrames == 0) {
-        openTextKeyboard(32);
+        openTextKeyboard(onFolderName ? 32 : -1);
     }
     // The keyboard still needs checkResult during its fade-out.
     if (!keyboardInstance || !keyboardInstance->isReady() || !keyboardInstance->checkResult()) {
@@ -323,7 +324,6 @@ void MainWindow::processKeyboard() {
 
     currentTvFrame->clearState(GuiElement::STATE_DISABLED);
     currentDrcFrame->clearState(GuiElement::STATE_DISABLED);
-    mainSwitchButtonFrame->clearState(GuiElement::STATE_DISABLED);
     inputCooldown   = 15;
     auto submitName = std::exchange(onFolderName, {});
     if (!keyboardInstance->wasConfirmed()) {
@@ -368,7 +368,9 @@ void MainWindow::OnGameTitleUpdated(gameInfo *info) {
 
 void MainWindow::update(GuiController *controller) {
     //! the switch button badge follows the controller used last
-    if (controller->data.buttons_d != 0) {
+    const bool newTouch = (controller->chan & GuiTrigger::CHANNEL_1) && QuickMenu::newTouch(controller->data.touched, controller->data.validPointer, controller->lastData.touched);
+    if (controller->data.buttons_d != 0 || newTouch) {
+        hintTimer.wake();
         lastWpadChannel = (controller->chan & GuiTrigger::CHANNEL_1) ? -1 : controller->chanIdx - 1;
         bool wiiRemote  = (controller->chan & GuiTrigger::CHANNEL_1) == 0 && static_cast<const WPadInput *>(controller)->isWiiRemote();
         setBadgeController(wiiRemote);
@@ -377,6 +379,19 @@ void MainWindow::update(GuiController *controller) {
     //! buttons for every controller (Pro Controller / Wii Remote too, without a GamePad)
     bool idle = !dialogActive() && !isInputBlocked();
     if (idle && currentDrcFrame != nullptr && tvInfo != nullptr) {
+        if (handleGridTap(*controller)) return;
+        if (controller->data.buttons_d & GuiTrigger::BUTTON_ZR) {
+            openQuickMenu(false);
+            return;
+        }
+        if (controller->data.buttons_d & GuiTrigger::BUTTON_ZL) {
+            openSettings();
+            return;
+        }
+        if (controller->data.buttons_d & GuiTrigger::BUTTON_PLUS) {
+            search();
+            return;
+        }
         if (controller->data.buttons_d & GuiTrigger::BUTTON_X) {
             setGridOnTv(!gridOnTv);
             return;
@@ -391,7 +406,7 @@ void MainWindow::update(GuiController *controller) {
         if (wiiRemote && (controller->data.buttons_d & GuiTrigger::BUTTON_B)) {
             GuiTitleBrowser *grid = activeGrid();
             if (grid != nullptr && grid->getCurrentFolder() == 0 && !grid->isSearching()) {
-                OnSettingsButtonClicked(nullptr);
+                openSettings();
                 return;
             }
         }
@@ -458,12 +473,6 @@ void MainWindow::update(GuiController *controller) {
             for (uint32_t i = 0; (i < tvSize) && (i < tvElements.size()); ++i) {
                 tvElements[i]->update(controller);
             }
-            //! the menu buttons (ZL, +) stay on the GamePad
-            if (gridOnTv && mainSwitchButtonFrame != nullptr) {
-                pointerOff();
-                mainSwitchButtonFrame->update(controller);
-                pointerBack();
-            }
         }
     }
 
@@ -481,6 +490,7 @@ void MainWindow::drawDrc(CVideo *video) {
     for (uint32_t i = 0; i < drcElements.size(); ++i) {
         drcElements[i]->draw(video);
     }
+    if (!gridOnTv) drawHints(video);
 
     for (int32_t i = 0; i < 4; i++) {
         if (pointerValid[i]) {
@@ -499,6 +509,7 @@ void MainWindow::drawTv(CVideo *video) {
     for (uint32_t i = 0; i < tvElements.size(); ++i) {
         tvElements[i]->draw(video);
     }
+    if (gridOnTv) drawHints(video);
 
     for (int32_t i = 0; i < 4; i++) {
         if (pointerValid[i]) {
@@ -528,15 +539,7 @@ void MainWindow::SetupMainView() {
     appendTv(currentTvFrame);
     connectGridSignals();
 
-    mainSwitchButtonFrame = new MainDrcButtonsFrame(width, height);
-    mainSwitchButtonFrame->settingsButtonClicked.connect(this, &MainWindow::OnSettingsButtonClicked);
-    mainSwitchButtonFrame->gameListFilterClicked.connect(this, &MainWindow::OnGameListFilterButtonClicked);
-    mainSwitchButtonFrame->setEffect(EFFECT_FADE, 10, 255);
-    mainSwitchButtonFrame->setState(GuiElement::STATE_DISABLED);
-    mainSwitchButtonFrame->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
-
     appendDrc(currentDrcFrame);
-    append(mainSwitchButtonFrame);
 
     tvInfo = new TvInfoFrame(width, height);
     appendTv(tvInfo);
@@ -674,8 +677,8 @@ void MainWindow::updateTvInfo(uint64_t titleId) {
     tvInfo->showTitle(titleId, name, dbId, icon, storage); // cheap when nothing changed
 }
 
-void MainWindow::OnGameListFilterButtonClicked(GuiElement *element) {
-    if (!currentTvFrame || !currentDrcFrame || !mainSwitchButtonFrame) {
+void MainWindow::search() {
+    if (!currentTvFrame || !currentDrcFrame) {
         return;
     }
 
@@ -683,6 +686,7 @@ void MainWindow::OnGameListFilterButtonClicked(GuiElement *element) {
         return;
     }
     onFolderName = {};
+    Sounds::play(Sounds::Id::Menu);
     openTextKeyboard(-1);
 }
 
@@ -694,7 +698,6 @@ void MainWindow::openTextKeyboard(int32_t maxTextLength) {
         if (keyboardInstance->openKeyboard(maxTextLength, lastWpadChannel)) {
             currentTvFrame->setState(GuiElement::STATE_DISABLED);
             currentDrcFrame->setState(GuiElement::STATE_DISABLED);
-            mainSwitchButtonFrame->setState(GuiElement::STATE_DISABLED);
             return;
         }
     }
@@ -718,7 +721,7 @@ bool MainWindow::dialogActive() const {
     return listMenu || accountFrame || launchInProgress || isKeyboardOpen() || pendingKeyboardFrames > 0;
 }
 
-void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
+void MainWindow::openSettings() {
     if (dialogActive()) {
         return;
     }
@@ -731,8 +734,8 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     }
     std::string header = std::to_string(games) + " games   ·   " + std::to_string(usb) + " USB";
     MenuActions options;
+    options.add("Quick menu", [this] { openQuickMenu(true); });
     options.add("Library and layout", [this] { openLibraryTools(); });
-    options.add("Game updates", [this] { openUpdates(); });
     options.add("System apps", [this] { openApplets(); });
     options.add("Users", [this] { openUsers(); });
     options.add("Original Wii U Menu", [this] { openOriginalMenu(); });
@@ -832,7 +835,7 @@ void MainWindow::openOriginalMenu() {
 void MainWindow::openThemes() {
     ThemeMenu picker(
             [this](const std::string &title, MenuActions menu, int32_t row) { openListMenu(title, std::move(menu), row); },
-            [this] { returnToSettings(); },
+            [this] { openSettings(); },
             [this] {
                 // Rebuild both screens only after the new theme was saved.
                 launchInProgress = true;
@@ -1139,10 +1142,11 @@ void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisp
     gameList.setPaused(true);
     auto result = TitleLauncher::launch(
             plan, [this, id] {
-                stopMusic();
+                setMusicEnabled(false);
                 stopTitleLoader();
                 if (!isSystemTitleId(id)) {
                     saveLastTitle(id);
+                    if (!QuickSettings::remember(id)) DEBUG_FUNCTION_LINE("Could not save recent launch");
                 }
             },
             display);
@@ -1150,6 +1154,7 @@ void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisp
         return;
     }
     launchInProgress = false;
+    setMusicEnabled(QuickSettings::get().music);
     gameList.setPaused(false);
     inputCooldown = 15;
     if (result != TitleLauncher::Result::ResumeMenu) {

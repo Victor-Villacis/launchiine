@@ -20,14 +20,15 @@
 #include "AccountSelectFrame.h"
 #include "KeyboardHelper.h"
 #include "ListMenuFrame.h"
-#include "MainDrcButtonsFrame.h"
 #include "MenuActions.h"
+#include "QuickMenu.h"
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
 #include "game/TitleLauncher.h"
 #include "game/Updates.h"
 #include "gui/GuiTitleBrowser.h"
+#include "gui/HintBar.h"
 #include "utils/FrameMetrics.h"
 #include <future>
 #include <gui/Gui.h>
@@ -141,8 +142,7 @@ private:
 
 
 public:
-    //! set by the Application: fades out the menu music
-    std::function<void()> stopMusic = [] {};
+    std::function<void(bool)> setMusicEnabled = [](bool) {};
 
 private:
     void OnGameSelectionChange(GuiTitleBrowser *element, uint64_t titleId);
@@ -196,7 +196,6 @@ private:
     void openUpdateDetail(uint64_t id);
     void addDownloads(MenuActions &menu);
     std::string gridLabel(uint64_t id);
-    void returnToSettings();
 
     void closeListMenu();
 
@@ -215,14 +214,25 @@ private:
 
     void openTextKeyboard(int32_t maxTextLength);
 
-    void OnSettingsButtonClicked(GuiElement *element);
+    void openSettings();
+    void openQuickMenu(bool fromSettings);
+    void openSavedTitles(bool recent, uint64_t focus = 0);
+    void openSavedTitle(bool recent, uint64_t id);
+    void changeFavorite(uint64_t id, MenuActions::Action done);
+    void openPreferences(int32_t focus = 0);
+    void confirmHistoryChange(bool disable);
+    void choosePage(GridSnapshot order, int32_t group = -1);
+    void jumpToId(uint64_t id);
+    void jumpToPage(const std::vector<uint64_t> &order, size_t page);
+    void drawHints(CVideo *video);
+    bool handleGridTap(const GuiController &controller);
     void openThemes();
 
     void openSystemSettings();
     //! starts the original Wii U Menu once (needs the launchiine helper plugin to come back)
     void openOriginalMenu();
 
-    void OnGameListFilterButtonClicked(GuiElement *element);
+    void search();
 
     void OnGameTitleListChanged(GameList *list);
 
@@ -232,7 +242,10 @@ private:
     std::vector<GuiElement *> drcElements;
     std::vector<GuiElement *> tvElements;
 
-    MainDrcButtonsFrame *mainSwitchButtonFrame;
+    HintBar hints;
+    QuickMenu::HintTimer hintTimer;
+    QuickMenu::VisibleHints visibleHints;
+    bool quickFromSettings = false;
 
     GuiTitleBrowser *currentTvFrame;
     GuiTitleBrowser *currentDrcFrame;

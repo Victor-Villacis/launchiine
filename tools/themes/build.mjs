@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { controls } from './controls.mjs';
 import { backdrop } from './scenes.mjs';
-import { gridPreview, detailPreview } from './previews.mjs';
+import { gridPreview, detailPreview, quickPreview } from './previews.mjs';
 import { svg } from './svg.mjs';
 
 const images = new URL('../../data/images/', import.meta.url);
@@ -25,6 +25,7 @@ for (const id of ['light', 'dark', 'midnight', 'retro90s']) {
   render('preview_' + id, grid, 512);
   if (id === 'light' || id === 'dark') continue;
 
+  render(id + '-quick', svg(1280, 720, quickPreview(id, id === 'retro90s')), 960, gallery);
   const details = svg(1280, 720, detailPreview(id));
   render('detail_' + id, details, 512);
   render(id, grid, 960, gallery);

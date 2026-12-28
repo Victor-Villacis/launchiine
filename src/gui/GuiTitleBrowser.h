@@ -12,6 +12,11 @@ public:
 
     virtual ~GuiTitleBrowser() {}
 
+    virtual uint32_t pageCount() const = 0;
+    virtual bool canShowHints()        = 0;
+    virtual void activateSelection()   = 0;
+    virtual void jumpTo(uint64_t id)   = 0;
+
     virtual void setSelectedGame(uint64_t idx) = 0;
 
     virtual uint64_t getSelectedGame(void) = 0;

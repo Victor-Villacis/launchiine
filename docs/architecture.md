@@ -15,11 +15,18 @@ The loader discovers installed titles. The render thread owns visible state. A s
 | GameTDB matches, disk cache and worker | [GameDbMatch](../src/game/GameDbMatch.h), [GameDb](../src/game/GameDb.cpp) | `gamedb`, `catalog`, `threaded` |
 | Cover priority, eviction, decoding | [CoverQueue](../src/game/CoverQueue.h), [GameDb](../src/game/GameDb.cpp) | `catalog`, `covers` |
 | Dialog actions, GamePad and TV updates | [MenuActions](../src/menu/MenuActions.h), [ScreenElements](../src/menu/ScreenElements.h), [MainWindow](../src/menu/MainWindow.cpp), [LibraryMenus](../src/menu/LibraryMenus.cpp) | `menu` |
+| Favorites, recents, quick actions and touch targets | [QuickMenu](../src/menu/QuickMenu.cpp), [QuickSettings](../src/game/QuickSettings.cpp), [HintTargets](../src/gui/HintTargets.h), [PageDots](../src/gui/PageDots.h) | `quick_menu`, `quick_actions`, `quick_settings` |
 | Theme selection, artwork and preference recovery | [Theme](../src/game/Theme.cpp), [ThemeMenu](../src/menu/ThemeMenu.h), [ListMenuFrame](../src/menu/ListMenuFrame.cpp) | `theme`, `menu`, `covers` |
 | Platform handoff and return to the menu | [TitleLauncher](../src/game/TitleLauncher.cpp), [LaunchCheck](../src/game/LaunchCheck.h), [WiiDisplay](../src/game/WiiDisplay.cpp) | `launch`, `boundary` |
 | Patch versions, cache and refresh | [Updates](../src/game/Updates.cpp), [UpdateList](../src/game/UpdateList.h), [UpdateBadges](../src/game/UpdateBadges.h) | `updates`, `updates_worker`, `threaded` |
 
 Run a single check with `CXX=clang++ tests/run.sh picker`, substituting the desired name. The [test plan](usb-startup.md) covers dependencies, full suites and hardware checks.
+
+## Quick actions and input
+
+The grid owns selection, folders and layout. [HintBar](../src/gui/HintBar.cpp) borrows the themed bubble and badge textures and reuses captions until the active controller or folder label changes. [MainWindow](../src/menu/MainWindow.cpp) dispatches button edges and taps on the active screen. The row's last visible controller mapping, selection and screen prevent a controller switch from reinterpreting a tap. A page dot uses the last rendered order version. The page chooser binds the first title ID per page, then checks the live page before jumping. All starts use the existing launch checks.
+
+Only the UI thread mutates quick settings. The reader limits each file to 2 KiB before allocation. A save compares the current bytes against the loaded file, writes and rereads the staging file, then swaps it into place with a previous-file fallback. On startup, a missing primary permits recovery from the previous file. Invalid versions block writes. Saving recent launches happens at the handoff boundary. It is best effort and never a requirement for launching. The history switch controls only that shared list.
 
 ## Rules that keep the menu responsive
 
