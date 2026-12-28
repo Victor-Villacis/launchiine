@@ -16,7 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check Cemu test profiles and log validation
-        run: python3 -B tests/test_cemu.py
+        run: |
+          python3 -B tests/test_cemu.py
+          python3 -B tests/test_prepare_update.py
       - name: Test discovery, menu actions, picker, catalog, launches and menu restoration
         run: CXX=clang++ tests/run.sh
       - name: Exercise real PNG and JPEG decoding with generated artwork
@@ -44,6 +46,8 @@ jobs:
         run: |
           docker build helper_plugin -t plugin-builder
           docker run --rm -v ${PWD}/helper_plugin:/project plugin-builder make
+      - name: Verify the built menu and helper through the updater
+        run: CXX=clang++ tests/run.sh player_tools "$PWD/men.rpx" "$PWD/helper_plugin/launchiine_helper.wps"
       - uses: actions/upload-artifact@v4
         with:
           name: men-rpx

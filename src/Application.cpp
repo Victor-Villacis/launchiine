@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  ****************************************************************************/
 #include "Application.h"
+#include "game/Accounts.h"
 #include "game/QuickSettings.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
@@ -22,6 +23,7 @@
 #include "resources/Resources.h"
 #include "system/MenuAudio.h"
 #include "system/RenderThread.h"
+#include "system/StartupHealth.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/CustomFont.h"
 #include "utils/logger.h"
@@ -45,7 +47,14 @@ static constexpr int32_t LAYOUT_HEIGHT = 720;
 Application::Application()
     : bgMusic(nullptr), video(nullptr), mainWindow(nullptr), fontSystem(nullptr) {
     //! Select the resource set before any image enters the shared texture cache.
-    Theme::load();
+    StartupHealth::session().begin();
+    if (StartupHealth::session().recovering()) {
+        DEBUG_FUNCTION_LINE("Recovery mode after two incomplete starts");
+        QuickSettings::useRecoveryDefaults();
+    } else {
+        Theme::load();
+        QuickSettings::selectUser(Accounts::currentPersistentId());
+    }
 
     //! wireless controllers: the Wii U Menu enables them itself, so we have to as well.
     //! WPADEnableURCC turns on the Wii U Pro Controller.
@@ -62,6 +71,8 @@ Application::Application()
     // A muted start should never create a decoder or register an audio
     // callback. Each channel can still be enabled later from Quick menu.
     const auto &prefs = QuickSettings::get();
+    DEBUG_FUNCTION_LINE("Menu layout: %s", prefs.layout == QuickSettings::Layout::Rows ? "rows" : prefs.layout == QuickSettings::Layout::Covers ? "covers"
+                                                                                                                                                : "classic");
     if (prefs.music) loadMusic();
     if (prefs.effects) Sounds::init();
     if (bgMusic) bgMusic->Play();
@@ -175,7 +186,7 @@ bool Application::procUI() {
                 if (fontSystem == nullptr) {
                     DEBUG_FUNCTION_LINE("Initialize main font system");
                     uint32_t customFontSize = 0;
-                    if (CustomFont::load(&customFont, &customFontSize)) {
+                    if (!StartupHealth::session().recovering() && CustomFont::load(&customFont, &customFontSize)) {
                         fontSystem = new FreeTypeGX(customFont, customFontSize, true);
                     } else {
                         fontSystem = new FreeTypeGX(Resources::GetFile("font.ttf"), Resources::GetFileSize("font.ttf"), true);
@@ -277,11 +288,14 @@ void Application::executeThread() {
 
         //! heartbeat: tells a frozen render thread apart from a stuck loader in the logs
         if (++renderedFrames % 30 == 0) {
+            if (renderedFrames >= 120 && StartupHealth::session().pending() && mainWindow->hasScannedLibrary()) StartupHealth::session().healthy();
             MenuAudio::reportActivity();
             DEBUG_FUNCTION_LINE_VERBOSE("render thread alive, frame %u", renderedFrames);
         }
     }
 
+    // A deliberate exit or fast handoff is also a completed startup.
+    if (renderedFrames) StartupHealth::session().healthy();
     if (bgMusic) {
         bgMusic->SetVolume(0);
     }

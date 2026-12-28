@@ -16,7 +16,7 @@ class EmulatorTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "trial"
         self.args = SimpleNamespace(root=self.root, rpx=self.root.parent / "men.rpx",
-                                    count=3, theme="midnight", audio="off")
+                                    count=3, theme="midnight", audio="off", layout="classic", recovery=False)
         self.args.rpx.write_bytes(b"placeholder")
         with redirect_stdout(io.StringIO()):
             cemu.prepare(self.args)
@@ -50,6 +50,31 @@ class EmulatorTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             cemu.verify(self.args)
 
+    def test_recovery_markers_and_saved_preferences(self):
+        self.args.recovery = True
+        self.args.layout = "rows"
+        self.args.audio = "both"
+        self.args.root = self.root.parent / "recovery"
+        with redirect_stdout(io.StringIO()):
+            cemu.prepare(self.args)
+            profile = self.args.root / "portable"
+            prefs = profile / "sdcard/wiiu/launchiine"
+            for name in ("icons.bin", "names.txt"):
+                (prefs / name).write_bytes((self.prefs / name).read_bytes())
+            (profile / "log.txt").write_text(self.log.read_text().replace(
+                "Theme: midnight\nLast title: 00050000FA000003",
+                "Recovery mode after two incomplete starts\nMenu layout: classic"))
+            for n in (1, 2):
+                marker = prefs / f"startup-{n}.pending"
+                self.assertEqual(marker.read_bytes(), b"launchiine startup v1\n")
+                with self.assertRaisesRegex(ValueError, "startup markers"):
+                    cemu.verify(self.args)
+                marker.unlink()
+            cemu.verify(self.args)
+            (prefs / "quick-settings.txt").write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "preferences"):
+                cemu.verify(self.args)
+
     def test_audio_profiles_always_mute_host_output(self):
         for mode, music, effects in (("off", 0, 0), ("music", 1, 0), ("effects", 0, 1), ("both", 1, 1)):
             with self.subTest(mode=mode), redirect_stdout(io.StringIO()):
@@ -72,6 +97,8 @@ class EmulatorTest(unittest.TestCase):
         for mode, markers in (("off", off), ("music", active + music), ("effects", active + effects),
                               ("both", active + music + effects)):
             self.log.write_text(original.replace(off, markers))
+            self.args.audio = mode
+            (self.prefs / "quick-settings.txt").write_bytes(cemu.preferences(self.args))
             for requested in cemu.AUDIO_MODES:
                 with self.subTest(mode=mode, requested=requested), redirect_stdout(io.StringIO()):
                     self.args.audio = requested
@@ -86,6 +113,51 @@ class EmulatorTest(unittest.TestCase):
             self.log.write_text(original.replace(off, bad))
             with self.assertRaises(ValueError):
                 cemu.verify(self.args)
+
+    def test_custom_layout_profiles(self):
+        with redirect_stdout(io.StringIO()):
+            self.args.layout = "rows"
+            self.args.root = self.root.parent / "rows"
+            self.args.count = 317
+            cemu.prepare(self.args)
+            prefs = self.args.root / "portable/sdcard/wiiu/launchiine"
+            text = (prefs / "quick-settings.txt").read_text()
+            self.assertTrue(text.startswith("quick-v2\nlayout=rows\nfirst=favorites\n"))
+            self.assertIn("history=1\n", text)
+            self.assertEqual(text.count("favorite="), 5)
+            self.assertEqual(text.count("recent="), 5)
+            self.assertIn("recent=00050000FA00000A\n", text)
+            self.assertEqual(list(cemu.cover_indices(317)), list(range(301, 318)))
+            self.assertEqual(len(cemu.cover_indices(315)), 30)
+
+    def test_layout_and_poster_evidence(self):
+        original = self.log.read_text()
+        with redirect_stdout(io.StringIO()):
+            self.args.layout = "covers"
+            self.args.root = self.root.parent / "covers"
+            cemu.prepare(self.args)
+            profile = self.args.root / "portable"
+            prefs = profile / "sdcard/wiiu/launchiine"
+            log = profile / "log.txt"
+            for name in ("icons.bin", "names.txt"):
+                (prefs / name).write_bytes((self.prefs / name).read_bytes())
+            for bad in ("", "Menu layout: rows\n", "Menu layout: classic\nMenu layout: covers\n"):
+                log.write_text(original + bad)
+                with self.assertRaises(ValueError):
+                    cemu.verify(self.args)
+            log.write_text(original + "Menu layout: covers\n")
+            cemu.verify(self.args)
+            poster = prefs / "covers/Z003.lcv"
+            data = poster.read_bytes()
+            self.assertEqual(data[:8], struct.pack(">4sHH", b"LCV1", 128, 176))
+            self.assertEqual(len(data), 8 + 128 * 176 * 2)
+            self.assertNotEqual(data, (prefs / "covers/Z002.lcv").read_bytes())
+            for path in (poster, prefs / "gamedb8.txt", prefs / "quick-settings.txt"):
+                original_data = path.read_bytes()
+                path.write_bytes(original_data[:-1])
+                with self.assertRaises(ValueError):
+                    cemu.verify(self.args)
+                path.write_bytes(original_data)
 
     def test_no_false_pass_for_crash_duplicate_or_short_scan(self):
         original = self.log.read_text()

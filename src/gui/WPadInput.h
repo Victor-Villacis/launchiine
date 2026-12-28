@@ -1,5 +1,6 @@
 #pragma once
 
+#include "system/Controllers.h"
 #include <gui/GuiController.h>
 #include <padscore/kpad.h>
 #include <padscore/wpad.h>
@@ -28,6 +29,7 @@ public:
 
         WPADExtensionType type;
         if (WPADProbe(chan, &type) != 0) {
+            Controllers::disconnect(chanIdx - 1);
             //! disconnected: release everything
             heldButtons    = 0;
             data.buttons_h = data.buttons_d = data.buttons_r = 0;
@@ -36,7 +38,11 @@ public:
             return false;
         }
 
+        const auto previousType = kpadData.extensionType;
         if (KPADRead(chan, &kpadData, 1) > 0) {
+            // A Classic Controller can be attached without unpairing the Remote.
+            if (previousType != kpadData.extensionType) Controllers::disconnect(chanIdx - 1);
+            Controllers::observeCharging(chanIdx - 1, kpadData.extensionType == WPAD_EXT_PRO_CONTROLLER && kpadData.pro.charging == 1);
             heldButtons = mapButtons(kpadData);
             remote      = kpadData.extensionType != WPAD_EXT_CLASSIC && kpadData.extensionType != WPAD_EXT_MPLUS_CLASSIC &&
                      kpadData.extensionType != WPAD_EXT_PRO_CONTROLLER;

@@ -20,6 +20,12 @@ public:
         bool wakeWorker;
     };
 
+    // A grid thumbnail must never replace the selected title's request.
+    Image peek(const std::string &key) {
+        auto it = find(key);
+        return it == ready.end() ? nullptr : it->second;
+    }
+
     Request request(const std::string &key, Image &out) {
         // Even a cache hit supersedes an older queued selection. Otherwise a
         // stale request can stall the current page behind a network timeout.
@@ -41,6 +47,15 @@ public:
     }
 
     void prefetch(const std::vector<std::string> &keys) {
+        // Promote hits before the worker fills gaps. A previously visited
+        // page can otherwise age out behind its newly loaded neighbors.
+        // First keys in the window have the highest priority.
+        auto promote = [this](const std::string &key) {
+            auto it = find(key);
+            if (it != ready.end()) ready.splice(ready.end(), ready, it);
+        };
+        for (auto it = keys.rbegin(); it != keys.rend(); ++it) promote(*it);
+        if (!requested.empty()) promote(requested);
         upcoming.assign(keys.begin(), keys.end());
     }
 

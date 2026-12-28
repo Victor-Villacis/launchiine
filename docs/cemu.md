@@ -49,6 +49,29 @@ Run the same profile again to check a warm launch. Verify each run before openin
 
 The verifier checks the startup settings, scan results, every name, ID and cached icon. It cannot see what was drawn. Inspect both screens separately. A preselected icon tests startup focus, not a controller press or game launch.
 
+## Test the dashboard and recovery
+
+Use fresh profiles. Follow the portable setup above after each prepare command and close the emulator before verifying. Check both displays. Allow time for shader compilation and background icon loading.
+
+| Layout | Options for prepare and verify | Expected GamePad view |
+| --- | --- | --- |
+| Classic | `--count 317 --theme dark --layout classic --audio off` | Partial page with 316 and 317 |
+| Rows | `--count 315 --theme midnight --layout rows --audio both` | Favorites 1–5, Recent 6–10 and Library 311–315 |
+| Covers | `--count 315 --theme retro90s --layout covers --audio both` | Numbered posters 301–315 and a border around 315 |
+
+For the recovery drill, prepare a separate Rows profile with the two simulated unfinished starts. The markers are written only in the new profile's virtual SD directory.
+
+```sh
+trial="$HOME/Launchiine-recovery"
+python3 tests/cemu.py prepare "$trial" --rpx ./men.rpx --layout rows --count 315 --audio both --recovery
+# Start the wrapped title in the isolated Cemu copy. Wait for the recovery screen and at least 120 frames. Close Cemu.
+python3 tests/cemu.py verify "$trial" --layout rows --count 315 --audio both --recovery
+# Launch again with the same profile, check the Rows view, then close Cemu.
+python3 tests/cemu.py verify "$trial" --layout rows --count 315 --audio both
+```
+
+A recovery pass checks that the console selected Classic, suppressed audio and cleared both markers without changing the prepared preferences or theme. The second pass checks normal startup. Leave the original-menu shortcut for the physical console.
+
 ## What still needs a Wii U
 
 [Cemu builds a virtual title list](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/IOSU/legacy/iosu_mcp.cpp#L27-L86) and reports its entries as internal storage. Its [device implementation](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/OS/libs/coreinit/coreinit_MCP.cpp#L283-L322) omits Wii U USB storage. The emulator also lacks some controller, account and network calls. A Cemu pass says nothing about the real drive, licenses, Aroma boot, plugin restoration, game handoff, console audio or device frame rates. Run the [physical console checks](usb-startup.md#console-checks-before-release) before release.

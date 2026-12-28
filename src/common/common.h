@@ -5,8 +5,10 @@
 extern "C" {
 #endif
 
-#define LAUNCHIINE_VERSION "v0.4"
-#define META_PATH          "/meta"
+#ifndef LAUNCHIINE_VERSION
+#define LAUNCHIINE_VERSION "development"
+#endif
+#define META_PATH "/meta"
 
 #ifdef __cplusplus
 }

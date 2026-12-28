@@ -1,7 +1,7 @@
 name: Release
 
-# Run it from the Actions tab (Release -> Run workflow -> version, e.g. v0.2) or push a
-# tag like v0.2. It builds men.rpx, creates the tag if needed and publishes a release with
+# Run it from the Actions tab (Release -> Run workflow -> version, e.g. v1.2.3) or push a
+# tag like v1.2.3. It builds men.rpx, creates the tag if needed and publishes a release with
 # - men.rpx
 # - launchiine_helper.wps (brings launchiine back after opening the original Wii U Menu)
 # - launchiine-<tag>.zip, laid out like the SD card (wiiu/environments/aroma/men.rpx and plugins/)
@@ -13,9 +13,8 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version tag to create, e.g. v0.2"
+        description: "Version tag to create, e.g. v1.2.3"
         required: true
-        default: "v0.3.1"
 
 permissions:
   contents: write
@@ -27,10 +26,13 @@ jobs:
       TAG: ${{ github.event.inputs.version || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
+      - name: Validate the release tag against the updater
+        run: |
+          python3 -B -c 'import os, sys; from tools.prepare_update import TAG; sys.exit(0 if TAG.fullmatch(os.environ["TAG"]) else "Expected a tag like v1.2.3")'
       - name: Build men.rpx
         run: |
           docker build . -t builder
-          docker run --rm -v ${PWD}:/project builder make
+          docker run --rm -e LAUNCHIINE_TAG="$TAG" -v ${PWD}:/project builder make
       - name: Build the helper plugin
         run: |
           docker build helper_plugin -t plugin-builder
@@ -41,6 +43,8 @@ jobs:
           cp men.rpx sd/wiiu/environments/aroma/men.rpx
           cp helper_plugin/launchiine_helper.wps sd/wiiu/environments/aroma/plugins/
           (cd sd && zip -r ../launchiine-${TAG}.zip wiiu)
+      - name: Verify the actual release ZIP and updater handoff
+        run: CXX=clang++ tests/run.sh player_tools "$PWD/launchiine-${TAG}.zip"
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.TAG }}

@@ -6,7 +6,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 for header in gui/sounds/SoundHandler.hpp sndcore2/core.h coreinit/{cache,dynload,mcp,memexpheap,memheap,thread,time,userconfig}.h \
-    nn/acp/{nn_acp_types,title}.h malloc.h glm/glm.hpp gui/{GuiController,GuiElement,GuiImageData,sigslot}.h \
+    nn/pdm.h nn/acp/{nn_acp_types,title}.h malloc.h glm/glm.hpp gui/{GuiController,GuiElement,GuiImageData,sigslot}.h \
     common/common.h utils/{AsyncExecutor,TgaUtils,logger}.h fs/FSUtils.h \
     coreinit/title.h sysapp/{launch,switch}.h nn/ac.h nsysnet/nssl.h curl/curl.h; do
     mkdir -p "$tmp/$(dirname "$header")"
@@ -22,11 +22,11 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(audio quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
+    all) cases=(audio controllers dashboard player_tools player_actions quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
     threaded) cases=(audio threaded updates updates_worker catalog); check=thread ;;
     covers) cases=(covers theme_assets) ;;
-    audio|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|audio|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
+    audio|controllers|dashboard|player_tools|player_actions|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|audio|controllers|dashboard|player_tools|player_actions|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"
@@ -34,10 +34,17 @@ for test_name in "${cases[@]}"; do
         startup|library|order|threaded) "${CXX:-c++}" "${flags[@]}" -include platform.h -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
         boundary) "${CXX:-c++}" "${flags[@]}" -include boundary_platform.h -fsanitize="$check" boundary.cpp ../src/game/{GameList,TitleLauncher,WiiDisplay}.cpp -o "$tmp/test" ;;
         covers|theme_assets) "${CXX:-c++}" "${flags[@]}" -DUSE_SYSTEM_GD -fsanitize="$check" "$test_name.cpp" -lgd -lz -o "$tmp/test" ;;
+        player_tools) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" player_tools.cpp -lz -o "$tmp/test" ;;
         catalog) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" catalog.cpp -lz -o "$tmp/test" ;;
         *) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
     esac
-    if [[ "$test_name" == runtime ]]; then
+    if [[ "$test_name" == player_tools ]]; then
+        python3 -B stage_test_pair.py "$tmp" "${@:2}"
+        (cd "$tmp" && ./test "$tmp")
+    elif [[ "$test_name" == player_actions ]]; then
+        mkdir "$tmp/dialogs"
+        (cd "$tmp/dialogs" && ../test)
+    elif [[ "$test_name" == runtime ]]; then
         bash resources.sh
         "$tmp/test" "$tmp"
     else

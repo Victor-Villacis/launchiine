@@ -18,6 +18,7 @@
 #include "game/Folders.h"
 #include "game/GridOrder.h"
 #include "game/QuickSettings.h"
+#include "game/SearchTags.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
 #include "game/Updates.h"
@@ -62,6 +63,7 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
     particleBgImage.setColorIntensity(Theme::particles());
     folderTint.setParent(this);
     folderTint.setAlpha(0.0f);
+    previousPrefs = QuickSettings::get();
     //! GameIndex is the title id to select once the list is loaded
     setSelectedGame(GameIndex);
     targetLeftPosition  = 0;
@@ -455,6 +457,7 @@ void GuiIconGrid::setTitleText(const std::string &text) {
 }
 
 bool GuiIconGrid::GameInfoContainer::refreshNames() {
+    tags       = GamePicker::normalizeForSearch(SearchTags::forGame(*info));
     searchName = GamePicker::normalizeForSearch(info->name + " " + info->longName);
     auto key   = GamePicker::normalizeForSearch(displayName(info));
     if (key == sortName) {
@@ -484,11 +487,14 @@ bool GuiIconGrid::rebuildLayout() {
     }
     auto matches = [this](uint64_t id) {
         auto it = gameInfoContainers.find(id);
-        return it != gameInfoContainers.end() && query.matches(it->second->searchName, id, it->second->info->productCode);
+        return it != gameInfoContainers.end() && query.matches(it->second->searchName, id, it->second->info->productCode, it->second->tags);
     };
     auto result = isSearching() ? library.search(matches) : library.browse(currentFolder);
     if (!isSearching()) {
         GridOrder::apply(currentFolder, result);
+    }
+    if (inRows()) {
+        rows.populate(result, previousPrefs, [this](uint64_t id) { return gameInfoContainers.count(id) != 0; });
     }
     matchesDirty = false;
     if (!layout.replace(std::move(result))) {
@@ -501,7 +507,7 @@ bool GuiIconGrid::rebuildLayout() {
 
 void GuiIconGrid::setFilter(const std::string &filter) {
     GamePicker::Query next(filter);
-    if (next.text == query.text) {
+    if (next.sameAs(query)) {
         return;
     }
     if (!isSearching()) {
@@ -540,6 +546,10 @@ void GuiIconGrid::setSelectedGame(uint64_t idx) {
     }
     selectedGame = idx;
     selectedSlot = layout.offset(idx);
+    if (inRows()) {
+        rows.focus(selectedSlot);
+        bUpdatePositions = true;
+    }
     setTitleText(idx == 0 && isSearching() ? "No matches for \"" + filterLabel + "\"" : "");
     auto current = gameInfoContainers.find(idx);
     if (current != gameInfoContainers.end()) {
@@ -590,7 +600,7 @@ void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
 
     //! Only the initial list should open the last launched title's folder. A search
     //! may select a title in another folder while USB titles are still appearing.
-    if (firstList && !isSearching()) {
+    if (firstList && !isSearching() && !inRows()) {
         currentFolder = Folders::folderOf(selectedGame);
     }
     afterFolderChange(selectedGame);
@@ -601,7 +611,13 @@ void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
 }
 
 void GuiIconGrid::navigate(GamePicker::Move direction) {
-    uint64_t next = layout.move(selectedGame, direction);
+    uint64_t next = 0;
+    if (inRows()) {
+        int slot = rows.move(selectedSlot, direction);
+        if (slot >= 0 && (size_t) slot < layout.ids().size()) next = layout.ids()[slot];
+    } else {
+        next = layout.move(selectedGame, direction);
+    }
     if (next == 0) {
         return;
     }
@@ -740,7 +756,7 @@ void GuiIconGrid::OnGameTitleUpdated(gameInfo *info) {
     container->updateImageData();
     if (container->refreshNames()) {
         indexDirty = true;
-    } else if (isSearching() && query.matches(container->searchName, info->titleId, info->productCode) != (layout.offset(info->titleId) >= 0)) {
+    } else if (isSearching() && query.matches(container->searchName, info->titleId, info->productCode, container->tags) != (layout.offset(info->titleId) >= 0)) {
         //! A new product code or short name only affects matching.
         matchesDirty = true;
     }
@@ -750,10 +766,20 @@ void GuiIconGrid::OnGameTitleUpdated(gameInfo *info) {
 }
 
 void GuiIconGrid::process() {
-    if (indexDirty || matchesDirty) {
-        if (rebuildLayout()) {
+    const auto &prefs  = QuickSettings::get();
+    const bool changed = prefs.layout != previousPrefs.layout ||
+                         (prefs.layout == QuickSettings::Layout::Rows && (prefs.firstRow != previousPrefs.firstRow ||
+                                                                          prefs.favorites != previousPrefs.favorites || prefs.recent != previousPrefs.recent || prefs.history != previousPrefs.history));
+    if (changed) {
+        previousPrefs    = prefs;
+        bUpdatePositions = true;
+        ++displayOrderVersion;
+        if (!inCovers()) dashboard.clearCovers();
+    }
+    if (indexDirty || matchesDirty || changed) {
+        if (rebuildLayout() || changed) {
             uint64_t previous = selectedGame;
-            setSelectedGame(layout.choose(previous));
+            setSelectedGame(layout.choose(previous, Folders::folderOf(previous)));
             if (selectedGame != previous) {
                 gameSelectionChanged(this, selectedGame);
             }
@@ -857,6 +883,7 @@ void GuiIconGrid::applyFolderBar(bool inFolder, bool searching) {
 
 void GuiIconGrid::setVisible(bool v) {
     GuiFrame::setVisible(v);
+    if (!v) dashboard.clearCovers();
     if (v) {
         //! hide again what isn't on the current page / in the current folder
         applyFolderBar(currentFolder != 0, isSearching());
@@ -866,6 +893,23 @@ void GuiIconGrid::setVisible(bool v) {
 
 void GuiIconGrid::update(GuiController *c) {
     GuiFrame::update(c);
+}
+
+void GuiIconGrid::placeRows() {
+    const auto &ids = layout.ids();
+    for (int i = 0; i < Dashboard::ROWS; ++i) {
+        const auto &row = rows[i];
+        for (int slot = row.first(); slot < row.limit() && (size_t) slot < ids.size(); ++slot) {
+            auto found = gameInfoContainers.find(ids[slot]);
+            if (found == gameInfoContainers.end()) continue;
+            auto *item = found->second;
+            item->button->setPosition(Dashboard::X(slot - row.first()), Dashboard::Y(i));
+            item->button->setVisible(true);
+            item->image->setScale(0.78f);
+            append(item->button);
+            visibleTitles.push_back(ids[slot]);
+        }
+    }
 }
 
 void GuiIconGrid::updateButtonPositions() {
@@ -884,6 +928,8 @@ void GuiIconGrid::updateButtonPositions() {
         auto it = gameInfoContainers.find(id);
         if (it != gameInfoContainers.end()) {
             remove(it->second->button);
+            it->second->image->setVisible(true);
+            it->second->image->setScale(1.0f);
         }
     }
     visibleTitles.clear();
@@ -907,7 +953,14 @@ void GuiIconGrid::updateButtonPositions() {
     }
 
     targetLeftPosition = -curPage * PAGE_STRIDE;
-    if (!QuickSettings::get().motion) currentLeftPosition = targetLeftPosition;
+    if (!QuickSettings::get().motion || inRows() || inCovers()) currentLeftPosition = targetLeftPosition;
+
+    if (inRows()) {
+        placeRows();
+        arrowRightButton.setVisible(rows.move(selectedSlot, GamePicker::Move::NextPage) >= 0);
+        arrowLeftButton.setVisible(rows.move(selectedSlot, GamePicker::Move::PreviousPage) >= 0);
+        return;
+    }
 
     if ((uint32_t) curPage < (pages - 1)) {
         arrowRightButton.setVisible(true);
@@ -926,9 +979,10 @@ void GuiIconGrid::updateButtonPositions() {
 
     //! empty slots mark free space on the main grid like in the Wii U Menu; in search
     //! results and folders they only bury the few real entries, leave the slot blank
-    bool showEmptySlot = !isSearching() && currentFolder == 0;
+    bool showEmptySlot = !inCovers() && !isSearching() && currentFolder == 0;
 
     for (uint32_t page = 0; page < pages; page++) {
+        if (inCovers() && page != (uint32_t) curPage) continue;
         float pageX = currentLeftPosition + (float) page * PAGE_STRIDE;
         if (pageX < -reach || pageX > reach) {
             continue;
@@ -942,6 +996,7 @@ void GuiIconGrid::updateButtonPositions() {
                 auto it = gameInfoContainers.find(ids[i]);
                 if (it != gameInfoContainers.end()) {
                     element = it->second->button;
+                    if (inCovers()) it->second->image->setScale(0.86f);
                     visibleTitles.push_back(ids[i]);
                 }
             }
@@ -953,6 +1008,10 @@ void GuiIconGrid::updateButtonPositions() {
             }
             float posX = pageX + (col - (MAX_COLS * 0.5f - 0.5f)) * colStride;
             float posY = -row * rowStride + (MAX_ROWS * 0.5f - 0.5f) * rowStride + 30.0f;
+            if (inCovers()) {
+                posX = (col - 2) * 182.0f;
+                posY = 164.0f - 170.0f * row;
+            }
             element->setPosition(posX, posY);
             //! GuiFrame::setVisible(false) hid the icons that were on the grid back then; one
             //! that comes back (another page, a folder) has to be shown again
@@ -990,10 +1049,24 @@ void GuiIconGrid::draw(CVideo *pVideo) {
     pVideo->setStencilRender(false);
 
     std::lock_guard<std::recursive_mutex> guard(containerMutex);
+    if (inRows()) {
+        GX2SetDepthOnlyControl(GX2_DISABLE, GX2_DISABLE, GX2_COMPARE_FUNC_ALWAYS);
+        dashboard.drawRows(pVideo, rows, selectedSlot);
+        GX2SetDepthOnlyControl(GX2_ENABLE, GX2_ENABLE, GX2_COMPARE_FUNC_LEQUAL);
+    }
+    if (inCovers()) {
+        dashboard.refreshCovers(catalog, layout.ids(), curPage);
+        for (auto id : visibleTitles) {
+            auto it = gameInfoContainers.find(id);
+            if (it != gameInfoContainers.end()) it->second->image->setVisible(!dashboard.cover(id));
+        }
+    }
     GuiFrame::draw(pVideo);
     drawIconOverlays(pVideo);
     drawPageDots(pVideo);
-    drawNameBubble(pVideo);
+    if (inRows() || inCovers()) dashboard.drawHeading(pVideo, bubbleName);
+    else
+        drawNameBubble(pVideo);
 }
 
 //! containerMutex is held
@@ -1011,13 +1084,18 @@ void GuiIconGrid::drawIconOverlays(CVideo *pVideo) {
         if (cx < -reach || cx > reach) {
             continue;
         }
+        if (inCovers()) {
+            auto *poster = dashboard.cover(id);
+            if (poster) dashboard.drawPoster(pVideo, poster, cx, cy, id == selectedGame);
+        }
         auto label = folderLabels.find(id);
         if (label != folderLabels.end()) {
             label->second->setPosition(cx, cy);
             label->second->draw(pVideo);
         }
         if (container->badge != nullptr) {
-            container->badge->setPosition(cx + 70.0f, cy + 70.0f);
+            const float offset = inRows() || inCovers() ? 54.0f : 70.0f;
+            container->badge->setPosition(cx + offset, cy + offset);
             container->badge->draw(pVideo);
         }
     }

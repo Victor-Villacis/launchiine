@@ -42,6 +42,11 @@ CFLAGS	:=	-g -Wall -O2 -ffunction-sections \
 
 CFLAGS	+=	$(INCLUDE) -D__WIIU__ -D__WUT__
 
+# Release builds supply a validated tag through the build environment.
+ifneq ($(strip $(LAUNCHIINE_TAG)),)
+CFLAGS += -DLAUNCHIINE_VERSION='"$(LAUNCHIINE_TAG)"'
+endif
+
 # make VERBOSE=1: log every title, texture and a render heartbeat (for hunting freezes)
 ifeq ($(VERBOSE),1)
 CFLAGS	+=	-DVERBOSE_LOG
@@ -54,6 +59,8 @@ LDFLAGS	=	-g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map)
 
 # Guard the libgui audio callback until its singleton has been published.
 LDFLAGS += -Wl,--wrap=AXRegisterAppFrameCallback
+# Observe GamePad battery without consuming a second input sample.
+LDFLAGS += -Wl,--wrap=VPADRead
 
 LIBS	:=  -lgui -lfreetype -lgd -lpng -ljpeg -lz -lmad -lvorbisidec -logg -lbz2 -lwut 
 

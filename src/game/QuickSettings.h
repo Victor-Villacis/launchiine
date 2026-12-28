@@ -4,7 +4,7 @@
 #include <cstdint>
 #include <vector>
 
-// UI thread only. Preferences are shared by all users of this SD card.
+// UI thread only. Shared by default. Each account can opt into its own profile.
 namespace QuickSettings {
     constexpr std::size_t MAX_FAVORITES = 60;
     constexpr std::size_t MAX_RECENT    = 12;
@@ -15,17 +15,42 @@ namespace QuickSettings {
         Off
     };
 
+    enum class Layout {
+        Classic,
+        Rows,
+        Covers
+    };
+
+    enum class FirstRow {
+        Favorites,
+        Recent,
+        Library
+    };
+
     struct State {
         Hints hints = Hints::Auto;
         bool music = true, effects = true, motion = true, history = true;
         std::vector<uint64_t> favorites; // insertion order
         std::vector<uint64_t> recent;    // most recent first
+        Layout layout     = Layout::Classic;
+        FirstRow firstRow = FirstRow::Favorites;
     };
+
+    // Call before reading preferences, including after an account change.
+    // Opting out preserves the personal file for the next opt-in.
+    void selectUser(uint32_t persistentId);
+    void useRecoveryDefaults();
+    bool canPersonalize();
+    bool personal();
+    bool usesSharedStore();
+    bool setPersonal(bool enabled);
 
     // Reading never creates a file. Only a verified save changes the live
     // settings. A successful change may invalidate references into the lists.
     const State &get();
     bool setHints(Hints value);
+    bool setLayout(Layout value);
+    bool setFirstRow(FirstRow value);
     bool setMusic(bool enabled);
     bool setEffects(bool enabled);
     bool setMotion(bool enabled);

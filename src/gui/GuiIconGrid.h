@@ -16,6 +16,7 @@
  ****************************************************************************/
 #pragma once
 
+#include "gui/DashboardView.h"
 #include "gui/GameIcon.h"
 #include "gui/GamePicker.h"
 #include "gui/GuiDragListener.h"
@@ -31,6 +32,7 @@ public:
     GuiIconGrid(int32_t w, int32_t h, uint64_t selectedTitleId);
 
     virtual ~GuiIconGrid();
+    void setCatalog(const TitleCatalog *source) { catalog = source; }
 
     uint32_t pageCount() const override { return layout.pageCount(); }
     bool canShowHints() override {
@@ -87,6 +89,16 @@ public:
 private:
     //! Compact view shared by rendering, navigation, activation and icon prefetch.
     GamePicker::Layout layout;
+    const TitleCatalog *catalog = nullptr;
+    Dashboard::Rows rows;
+    Dashboard::View dashboard;
+    QuickSettings::State previousPrefs;
+    bool inRows() const {
+        return previousPrefs.layout == QuickSettings::Layout::Rows && currentFolder == 0 && query.text.empty();
+    }
+    bool inCovers() const { return previousPrefs.layout == QuickSettings::Layout::Covers; }
+    void placeRows();
+
     bool rebuildLayout();
     void navigate(GamePicker::Move direction);
 
@@ -228,7 +240,7 @@ private:
         GameIcon *image;
         gameInfo *info;
         GuiButton *button;
-        std::string searchName;
+        std::string searchName, tags;
         std::string sortName;
         GuiImage *badge = nullptr; // "update available", drawn as the button icon
     };

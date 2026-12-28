@@ -1,5 +1,19 @@
 **Launchiine beta for Aroma** builds on [Maschell’s original project](https://github.com/wiiu-env/launchiine) and the [vbarros22 continuation](https://github.com/vbarros22/launchiine).
 
+## Player dashboard beta
+
+- Choose Classic, Rows or Covers and optionally keep separate preferences per Wii U user.
+- Browse installed titles by platform and storage. Use Controller Center to see physical button names on supported Bloopair controllers.
+- Review play activity and plugin files from System dashboard. After two incomplete starts, Launchiine tries a quiet Classic view.
+- Test paired updates using the [staging and recovery guide](https://github.com/Victor-Villacis/launchiine/blob/master/docs/player-dashboard.md). This build still needs console validation.
+
+### Review fixes
+
+- Reach every item in a row with the arrows or shoulder buttons. Preserve covers when revisiting a page.
+- Keep short name searches separate from platform filters. Return to the correct menu after browsing platforms.
+- Mark uncertain remaps with a question mark, handle disconnects and keep a way out of button testing.
+- Keep the user picker available when a recovery handoff fails. Block updates if either previous file remains.
+
 ## In this fork
 
 - Use **ZR** or **ZL → Quick menu** for favorites, recent launches, page jumps and search. Game update checks now live under **Library and layout**.
