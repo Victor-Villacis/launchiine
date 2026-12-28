@@ -14,6 +14,22 @@
 #include <utility>
 
 namespace {
+    using World = QuickSettings::World;
+    constexpr const char *sceneName(World world) {
+        switch (world) {
+            case World::Courtyard:
+                return "Classic courtyard";
+            case World::Market:
+                return "Market Day";
+            case World::Sky:
+                return "Sky Islands";
+            case World::Night:
+                return "Lantern Lane";
+            default:
+                return "From pack";
+        }
+    }
+
     std::string versionLabel(const Updates::Entry &entry) {
         auto from = entry.installed ? "v" + std::to_string(entry.installed) : "No patch seen";
         return from + "  to  v" + std::to_string(entry.latest);
@@ -54,7 +70,27 @@ std::string MainWindow::gridLabel(uint64_t id) {
     return titleIdText(id);
 }
 
-void MainWindow::openPlazaResidents(MenuActions::Action back) {
+void MainWindow::openPlazaScene(MenuActions::Action back) {
+    if (StartupHealth::session().recovering()) return showNotice("Views are off in recovery");
+    MenuActions menu;
+    const auto saved   = QuickSettings::get().world;
+    const auto view    = views.current(QuickSettings::get().plaza, QuickSettings::personal());
+    const bool visible = Plaza::companion(view);
+    menu.back          = [this, back] { openPlazaSetup(back, true); };
+    menu.detail        = visible ? "From pack uses the courtyard by default" : "Choose a scene, then a second-screen plaza";
+    menu.hint          = "Grid animation off keeps the plaza still";
+    int focus          = 0;
+    for (auto world : {World::Automatic, World::Courtyard, World::Market, World::Sky, World::Night}) {
+        if (world == saved) focus = menu.size();
+        menu.add(std::string(world == saved ? "Saved   ·   " : "") + sceneName(world), [this, world, visible, back] {
+            if (!QuickSettings::setWorld(world)) return showNotice("Could not save scene");
+            if (!visible && back) back();
+        });
+    }
+    openListMenu("Plaza scene", std::move(menu), focus);
+}
+
+void MainWindow::openPlazaSetup(MenuActions::Action back, bool focusScene) {
     if (StartupHealth::session().recovering()) return showNotice("Views are off in recovery");
     using Kind = Plaza::Residents;
     MenuActions menu;
@@ -77,7 +113,9 @@ void MainWindow::openPlazaResidents(MenuActions::Action back) {
             if (!visible && back) back();
         });
     }
-    openListMenu("Plaza residents", std::move(menu), focus);
+    if (focusScene) focus = menu.size();
+    menu.add(std::string("Scene   ·   ") + sceneName(QuickSettings::get().world), [this, back] { openPlazaScene(back); });
+    openListMenu("Plaza setup", std::move(menu), focus);
 }
 
 void MainWindow::openViewSwitcher(MenuActions::Action back) {
@@ -102,8 +140,8 @@ void MainWindow::openViewSwitcher(MenuActions::Action back) {
     add(Mode::Gallery, "Cover gallery on second screen");
     add(Mode::Background, "Plaza behind grid + details");
     add(Mode::Both, "Plaza on both screens");
-    menu.add(std::string("Plaza residents   ·   ") + Plaza::castName(QuickSettings::get().residents), [this, back] {
-        openPlazaResidents([this, back] { openViewSwitcher(back); });
+    menu.add(std::string("Plaza setup   ·   ") + Plaza::castName(QuickSettings::get().residents), [this, back] {
+        openPlazaSetup([this, back] { openViewSwitcher(back); });
     });
     openListMenu("Change view", std::move(menu), focus);
 }

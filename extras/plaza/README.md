@@ -1,10 +1,12 @@
 # Launchiine Plaza Studio
 
-Pick up to eight residents for the living plaza. The **plaza-studio** download from a successful Launchiine Build contains `Plaza Studio.html` and six ready-made packs. Open the HTML file on your computer after extracting the download. It works offline with JavaScript enabled.
+Choose a scene and up to eight residents for the living plaza. The **plaza-studio** download from a successful Launchiine Build contains `Plaza Studio.html` and six ready-made packs. Open the HTML file on your computer after extracting the download. It works offline with JavaScript enabled.
 
 ## Make a mix
 
-Click a character to add or remove it. The order you choose becomes the order in the pack. Click **Use all 8** for a complete set, **Shuffle** to mix the library, or the arrow to undo. Click the lineup name to return to the preview. Choose **Save pack** before closing the page. Reopening the file restores the starter mix.
+Use the arrows to switch between Market Day, Sky Islands, Lantern Lane and Classic. The **Motion** button freezes the scenery and walkers together. The preview starts paused if your device requests reduced motion.
+
+Search for a character or select a set to narrow the grid. Click a character to add or remove it. The order you choose becomes the order in the pack. Click **Use all 8** for a complete set, **Shuffle** to mix the library, or the arrow to undo. Click the lineup name to return to the preview. Choose **Save pack** before closing the page. Studio starts fresh each time. **Open pack** restores a saved Studio cast, scene and motion choice. It accepts the included characters only. The console can also use custom art made with the PNG packer.
 
 | Set | Folder | Some of the visitors |
 | --- | --- | --- |
@@ -17,16 +19,18 @@ Click a character to add or remove it. The order you choose becomes the order in
 
 ## Use a pack
 
-1. Use a Launchiine build that offers **Plaza residents → My character pack**. The optional art download contains no launcher or plugin.
+1. Use a Launchiine build that offers **Plaza setup → Scene**. The optional art download contains no launcher or plugin.
 2. With the console off, choose the saved file or one ready-made `residents.lpr`. To keep a previous custom pack, move it aside first. Copy just the chosen file to `wiiu/launchiine/residents.lpr` on the SD card. Remove any browser-added suffix such as ` (1)`.
-3. Start Launchiine. From the grid, flick the right stick up or choose **ZL → Library and layout → Change view**. Select **Plaza residents → My character pack**. Choose **Living plaza on second screen** to keep the grid on the GamePad.
-4. Select **Visitors** to switch back. Restart the menu after changing the file. Launchiine falls back to Visitors if a file is missing or corrupt.
+3. Start Launchiine. From the grid, flick the right stick up or choose **ZL → Library and layout → Change view**. Select **Plaza setup → My character pack**. Leave **Scene** set to **From pack** or pick another backdrop here. Choose **Living plaza on second screen** to keep the grid on the GamePad.
+4. Select **Visitors** to switch casts or **Game details** to turn off the plaza. Restart the menu after changing the file. Launchiine falls back to Visitors if a file is missing or corrupt.
 
-One shared custom file is available at a time. Each library can choose whether to use it. The preview park is part of Studio. Your console keeps its chosen theme, stage and animations. Each character uses one pose rendered in Blender. Launchiine moves the sprites around the plaza. The console never loads the 3D models. An eight-character file is 196,764 bytes.
+One shared custom file is available at a time. Each library can choose whether to use it. The console keeps your grid theme. The TV leaves more room around the game tiles and uses one moving prop per themed scene. The grid-only background shows just the walkers. Turning off **Grid animation** always stops plaza motion. Each character uses one pose rendered in Blender. Launchiine moves the sprites around the plaza. The console never loads the 3D models. An eight-character file is 196,768 bytes at most. **Classic** with motion on saves the older 196,764-byte format compatible with the original Studio build.
 
 ## Artwork credits
 
 Gobkit / Alsomind Tech Co., Ltd. published the 48 source models in its [free library](https://gobkit.com/freebies) under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). The [artist manifest](https://gobkit.com/api/free) lists the individual licenses. See `catalog.json` for exact model URLs, SHA-256 digests, camera angles and positions in the walk cycle. These renders use custom lighting, framing and ground shadows.
+
+The scenes use CC0 models from Grab3D's [village](https://grab3d.com/kits/cozy-houses-village/), [sky islands](https://grab3d.com/kits/cozy-sky-islands/) and [night market](https://grab3d.com/kits/cozy-night-market/) collections. See `worlds/sources.json` in the repository or `world-models.json` in the download for individual model pages, source digests and render settings.
 
 ## Rebuild from the Launchiine repository
 
@@ -35,6 +39,7 @@ From the repository root, use Node 22 or newer to build the HTML from the includ
 ```sh
 node tools/themes/build-plaza.mjs "Plaza Studio.html"
 node tests/test_plaza_studio.mjs
+node tests/test_world_pack.mjs
 CXX=clang++ tests/run.sh residents
 ```
 
@@ -42,4 +47,10 @@ To recreate the artwork, use a separate Python 3.11 environment with Blender's `
 
 ```sh
 python3 tools/themes/render-residents.py --fetch build/models build/new-packs
+```
+
+To rebuild the optional scene art from Grab3D, add `rsvg-convert` and `cwebp` to that environment. The command checks the cached or downloaded source files before loading them in Blender. Compare the resulting WebP files with `extras/plaza/worlds` and the PNGs with `data/images`.
+
+```sh
+python3 tools/themes/render-worlds.py --fetch build/world-models build/new-worlds
 ```

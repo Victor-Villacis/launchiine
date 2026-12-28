@@ -77,6 +77,7 @@ def title(root, title_id, index=None, virtual_console=False):
 
 
 RESIDENTS = {"visitors": 0, "heroes": 1, "mixed": 2, "custom": 3}
+WORLDS = {"auto": 0, "courtyard": 1, "market": 2, "sky": 3, "night": 4}
 PLAZA = {"off": 0, "background": 1, "companion": 2, "both": 3, "gallery": 4}
 
 
@@ -87,14 +88,23 @@ def preferences(args):
     mode = getattr(args, "plaza", "off")
     motion = int(getattr(args, "motion", False))
     cast = getattr(args, "residents", "visitors")
-    version = 6 if cast != "visitors" else 5 if mode != "off" else 4 if fast else 3 if pin else 2 if args.layout != "classic" else 1
+    world = getattr(args, "world", "auto")
+    version = 4 if fast else 3 if pin else 2 if args.layout != "classic" else 1
+    if mode != "off":
+        version = 5
+    if cast != "visitors":
+        version = 6
+    if world != "auto":
+        version = 7
     text = f"quick-v{version}\n"
     if version >= 2:
         text += f"layout={args.layout}\nfirst=favorites\n"
     if mode != "off":
         text += f"plaza={mode}\n"
-    if version == 6:
+    if cast != "visitors":
         text += f"residents={cast}\n"
+    if version == 7:
+        text += f"world={world}\n"
     if fast:
         text += "fast=1\n"
     if pin:
@@ -371,7 +381,7 @@ def check_lifecycle(log, count):
         markers += ["SYSSwitchToEManual called", "PROCUI_STATUS_RELEASE_FOREGROUND", "PROCUI_STATUS_IN_FOREGROUND",
                     f"Lifecycle restored={index} dialog={index - 1}", "Enabled TV and GamePad on first frame",
                     "Menu first restored frame in "]
-    markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1 residents=1",
+    markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1 residents=1 scenes=1",
                 "Lifecycle PASS restores=2 moves=12 dialogs=5 refusals=1",
                 "Menu workers stopped in ", "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
     if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 2 or
@@ -456,7 +466,28 @@ def verify(args):
         expected += (f"Plaza residents {action}={RESIDENTS[cast]}",)
         if fallback and "Plaza residents ready=3" in log:
             raise ValueError("Invalid pack was activated")
-    if "Optional plaza artwork unavailable" in log:
+    if recovery and ("Plaza world ready=" in log or "Plaza prop ready=" in log):
+        raise ValueError("World appeared in recovery")
+    if not recovery and mode in ("both", "companion"):
+        world = WORLDS[getattr(args, "world", "auto")]
+        custom = prefs / "residents.lpr"
+        if cast == "custom" and not failed and custom.is_file():
+            with custom.open("rb") as stream:
+                meta = stream.read(16)
+            if meta.startswith(b"LPR2"):
+                if len(meta) != 16 or meta[12] > 3 or meta[13] > 1:
+                    raise ValueError("Invalid LPR2 fixture")
+                world = world or meta[12] + 1
+                expected += (f"Plaza residents ready=3 still={meta[13]}",)
+        # Older packs and built-in casts default to the original courtyard.
+        world = world or WORLDS["courtyard"]
+        expected += (f"Plaza world ready={world}",)
+        loaded = re.findall(r"Plaza world ready=(\d+)", log)
+        if loaded and int(loaded[-1]) != world:
+            raise ValueError("Expected world was not selected")
+        if world > 1:
+            expected += (f"Plaza prop ready={world}",)
+    if "Optional plaza artwork unavailable" in log or "Plaza world unavailable=" in log:
         raise ValueError("Decorative assets failed")
     if recovery:
         expected += ("Menu layout: classic",)
@@ -551,6 +582,7 @@ if __name__ == "__main__":
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
     parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
                         help="Exercise launcher audio at startup with host output muted (default off)")
+    parser.add_argument("--world", choices=WORLDS, default="auto", help="Library scene override or pack default")
     parser.add_argument("--residents", choices=RESIDENTS, default="visitors", help="Select a plaza cast")
     parser.add_argument("--expect-pack-fallback", action="store_true", help="Expect a missing or invalid character pack")
     parser.add_argument("--plaza", choices=PLAZA, default="off", help="Optional grid or second-screen scene")

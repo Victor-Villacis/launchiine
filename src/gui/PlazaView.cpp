@@ -2,6 +2,7 @@
 #include "Dashboard.h"
 #include "Gallery.h"
 #include "GuiIconGrid.h"
+#include "PlazaWorld.h"
 #include "RawImage.h"
 #include "ResidentLoader.h"
 #include "game/Theme.h"
@@ -46,6 +47,57 @@ namespace {
             image->draw(v);
         }
     };
+    // Keep one background and at most one detail. A successful replacement
+    // retires the prior image through the normal deferred resource queue.
+    struct Environment {
+        using World = Plaza::World;
+        std::unique_ptr<Sprite> floor, detail;
+        World shown = World::Automatic, requested = World::Automatic;
+        bool pending = false, notice = false;
+        bool load(World next) {
+            if (next == requested) return floor != nullptr;
+            requested = next;
+            notice    = false;
+            if (shown == next) return true;
+            try {
+                auto candidate = std::make_unique<Sprite>();
+                if (candidate->load(Plaza::scenery(next, Theme::isDark()))) {
+                    floor = std::move(candidate);
+                    detail.reset();
+                    shown   = next;
+                    pending = Plaza::decoration(next) != nullptr;
+                    DEBUG_FUNCTION_LINE("Plaza world ready=%d", int(next));
+                    return true;
+                }
+            } catch (const std::bad_alloc &) {}
+            notice = true;
+            DEBUG_FUNCTION_LINE("Plaza world unavailable=%d", int(next));
+            return floor != nullptr;
+        }
+        void advance(World next) {
+            if (requested != next) {
+                load(next);
+                return;
+            }
+            if (!pending) return;
+            pending = false;
+            try {
+                auto candidate = std::make_unique<Sprite>();
+                if (candidate->load(Plaza::decoration(shown))) {
+                    detail = std::move(candidate);
+                    DEBUG_FUNCTION_LINE("Plaza prop ready=%d", int(shown));
+                }
+            } catch (const std::bad_alloc &) {}
+        }
+        void draw(CVideo *v, unsigned tick) {
+            floor->draw(v, 0, 0, 1280.f / floor->image->getWidth());
+            if (detail) {
+                const auto p = Plaza::placement(shown, tick);
+                detail->draw(v, p.x, p.y, 1.f, 1.f, p.degrees);
+            }
+        }
+    };
+
     struct Retire {
         void operator()(RawImage *image) const { AsyncExecutor::pushForDelete(image); }
     };
@@ -67,7 +119,8 @@ namespace {
 struct PlazaView::Art {
     Plaza::Mode mode = Plaza::Mode::Off;
     Plaza::Scene scene;
-    Sprite courtyard, caption, shadow, limb, frame, backdrop, outfit;
+    Environment environment;
+    Sprite caption, shadow, limb, frame, backdrop, outfit;
     std::unique_ptr<GuiImage> portrait;
     std::array<Sprite, Plaza::ResidentCast::SIZE> residents, heroes, custom;
     Plaza::ResidentCast cast;
@@ -77,16 +130,31 @@ struct PlazaView::Art {
         return cast.unavailable(choice) || (choice == Plaza::Residents::Custom && loader.status() == Plaza::PackStatus::Unavailable);
     }
 
-    void updateCast(Plaza::Residents choice) {
+    Plaza::World world() const {
+        const auto &prefs     = QuickSettings::get();
+        const bool customPack = prefs.residents == Plaza::Residents::Custom &&
+                                loader.status() == Plaza::PackStatus::Ready && !cast.unavailable(prefs.residents);
+        return Plaza::sceneFor(prefs.world, customPack, loader.get().world);
+    }
+    bool updateCast(Plaza::Residents choice) {
         using Kind = Plaza::Residents;
         if (choice == Kind::Custom) loader.poll();
         const auto &pack    = loader.get();
+        bool upload         = false;
         const bool switched = cast.advance(choice, loader.status(), pack.count, [&](Kind kind, unsigned i) {
+            upload = true;
             if (kind == Kind::Custom) return custom[i].loadCustom(pack.image(i));
             return heroes[i].load("hero" + std::to_string(i));
         });
-        if (switched) DEBUG_FUNCTION_LINE("Plaza residents ready=%d", int(cast.current()));
+        if (switched) DEBUG_FUNCTION_LINE("Plaza residents ready=%d still=%d", int(cast.current()), int(still()));
         if (pack.bytes && (cast.current() == Kind::Custom || cast.unavailable(Kind::Custom))) loader.releaseBytes();
+        return upload;
+    }
+    bool still() const {
+        const auto choice = QuickSettings::get().residents;
+        // Avoid a flash of motion while reading or uploading a still cast.
+        return choice == Plaza::Residents::Custom && !unavailable(choice) &&
+               (loader.status() != Plaza::PackStatus::Ready || loader.get().still);
     }
 
     std::array<Sprite, 5> bubbles;
@@ -113,6 +181,7 @@ struct PlazaView::Art {
     // Populate at most one embedded asset per frame. No hidden scans,
     // menu-thread network calls, or retries on allocation failure.
     bool prepare(Plaza::Mode requested) {
+        if (requested != Plaza::Mode::Gallery && QuickSettings::get().residents == Plaza::Residents::Custom) loader.poll();
         if (requested != Plaza::Mode::Background && !caption.image) {
             failed.caption = !caption.load("caption");
             return !failed.caption;
@@ -125,7 +194,7 @@ struct PlazaView::Art {
             failed.crowd = !loadPart();
             return !failed.crowd;
         }
-        if (Plaza::companion(requested) && !courtyard.image) failed.courtyard = !courtyard.load(Theme::isDark() ? "evening" : "courtyard");
+        if (Plaza::companion(requested)) failed.courtyard = !environment.load(world());
         return !failed.blocks(requested);
     }
     bool loadPart() {
@@ -171,6 +240,10 @@ PlazaView::~PlazaView() = default;
 bool PlazaView::unavailable(Plaza::Mode mode) const { return art->failed.blocks(mode); }
 bool PlazaView::residentsUnavailable(Plaza::Residents choice) const { return art->unavailable(choice); }
 const char *PlazaView::residentNotice(Plaza::Residents choice) {
+    if (art->environment.notice && !gallery()) {
+        art->environment.notice = false;
+        return "Scene unavailable. Keeping the previous view.";
+    }
     if (gallery() || (!behindGrid() && !onCompanion())) return nullptr;
     if (!art->unavailable(choice)) {
         art->reported = Plaza::Residents::Visitors;
@@ -190,21 +263,26 @@ void PlazaView::advance(Plaza::Mode mode, bool motion, bool paused, uint64_t id,
     if (mode != a.mode) {
         if (gallery()) a.cache.clear();
         a.mode = Plaza::Mode::Off;
+        if (a.failed.courtyard && Plaza::companion(mode)) {
+            if (QuickSettings::get().residents == Plaza::Residents::Custom) a.loader.poll();
+            if (a.environment.requested != a.world()) a.failed.courtyard = false;
+        }
         if (mode == a.mode || unavailable(mode)) return;
         if (!a.prepare(mode)) {
             DEBUG_FUNCTION_LINE("Optional plaza artwork unavailable, keeping standard views");
             return;
         }
         if (mode == Plaza::Mode::Gallery && !a.backdrop.image) return;
-        if (mode != Plaza::Mode::Gallery && (a.loaded < a.parts() || (Plaza::companion(mode) && !a.courtyard.image))) return;
+        if (mode != Plaza::Mode::Gallery && (a.loaded < a.parts() || (Plaza::companion(mode) && !a.environment.floor))) return;
         a.mode = mode;
         a.heading.setPosition(0, gallery() ? Art::GALLERY_LABEL_Y : Art::PLAZA_LABEL_Y);
         DEBUG_FUNCTION_LINE("View ready mode=%d motion=%u portrait=%u", int(mode), unsigned(motion), unsigned(bool(a.portrait)));
     } else if (mode != Plaza::Mode::Off && !gallery()) {
-        a.updateCast(QuickSettings::get().residents);
+        const bool uploaded = a.updateCast(QuickSettings::get().residents);
+        if (!uploaded && Plaza::companion(mode)) a.environment.advance(a.world());
     }
     if (mode == Plaza::Mode::Off) return;
-    a.scene.advance(id, motion, paused);
+    a.scene.advance(id, motion && (gallery() || !a.still()), paused);
     if (!onCompanion()) return;
     Gallery::Window ids{};
     ids    = gallery() ? Gallery::window(catalog.displayOrder(), slot, id) : Plaza::exhibits(catalog.displayOrder(), slot, id);
@@ -236,7 +314,7 @@ void PlazaView::drawCompanion(CVideo *v, RawImage *cover, const std::string &nam
     auto &a      = *art;
     float offset = 0;
     if (!gallery()) {
-        a.courtyard.draw(v, 0, 0, 1280.f / a.courtyard.image->getWidth());
+        a.environment.draw(v, a.scene.ticks());
         for (unsigned i : {1, 3, 0, 4, 2}) {
             auto *tile = a.icons[i].get();
             if (!tile && (i != 2 || !cover)) continue;

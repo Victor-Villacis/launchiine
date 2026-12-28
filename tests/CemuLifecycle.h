@@ -152,21 +152,30 @@ public:
             press(window, GuiTrigger::STICK_R_UP);
             check(window.listMenu, "view chooser");
         } else if (slot == 495) {
-            check(window.listMenu && window.menuActions.size() == 6 && window.menuActions.label(5).find("Plaza residents") == 0, "residents location");
+            check(window.listMenu && window.menuActions.size() == 6 && window.menuActions.label(5).find("Plaza setup") == 0, "residents location");
             if (done) return;
             window.OnListMenuChosen(window.listMenu, 5);
             const auto cast = QuickSettings::get().residents;
-            check(window.listMenu && window.menuActions.size() == 4 && window.menuActions.label(int(cast)).find("Saved") == 0, "current residents");
+            check(window.listMenu && window.menuActions.size() == 5 && window.menuActions.label(int(cast)).find("Saved") == 0, "current residents");
         } else if (slot == 515) {
-            press(window, GuiTrigger::BUTTON_B);
-            check(window.listMenu && window.menuActions.size() == 6, "back from residents");
+            check(window.listMenu && window.menuActions.label(4).find("Scene") == 0, "scene location");
+            if (done) return;
+            window.OnListMenuChosen(window.listMenu, 4);
+            const auto scene = QuickSettings::get().world;
+            check(window.listMenu && window.menuActions.size() == 5 && window.menuActions.label(int(scene)).find("Saved") == 0, "current scene");
         } else if (slot == 535) {
             press(window, GuiTrigger::BUTTON_B);
-            check(!window.dialogActive(), "close view chooser");
+            check(window.listMenu && window.menuActions.size() == 5, "back from scene");
         } else if (slot == 555) {
+            press(window, GuiTrigger::BUTTON_B);
+            check(window.listMenu && window.menuActions.size() == 6, "back from residents");
+        } else if (slot == 575) {
+            press(window, GuiTrigger::BUTTON_B);
+            check(!window.dialogActive(), "close view chooser");
+        } else if (slot == 595) {
             check(window.gridInteractive() && grid.getSelectedGame() == selected, "selection after views");
             if (done) return;
-            DEBUG_FUNCTION_LINE("Lifecycle edges=3 views=3 chooser=1 residents=1");
+            DEBUG_FUNCTION_LINE("Lifecycle edges=3 views=3 chooser=1 residents=1 scenes=1");
             DEBUG_FUNCTION_LINE("Lifecycle PASS restores=%u moves=%u dialogs=5 refusals=1", returns, changes);
             done = true;
         } else
