@@ -12,11 +12,19 @@ import sys
 
 MENU = 0x00050000FB000001
 FIRST = 0x00050000FA000001
+MANUAL_TOKEN = b"launchiine safe v1\n"
+MANUAL_LOG = "Recovery mode from safe-mode.txt"
+RECOVERY_LOG = "Recovery mode after two incomplete starts"
 AUDIO_MODES = {"off": (0, 0), "music": (1, 0), "effects": (0, 1), "both": (1, 1)}
 # Each decimal digit is five rows of three bits. Keep the number legible
 # even if the font system or title metadata is not available yet.
 DIGITS = ("75557", "26227", "71747", "71717", "55711",
           "74717", "74757", "71111", "75757", "75717")
+
+
+def product_code(index):
+    # Product IDs are exactly four characters in both meta.xml and the cover DB.
+    return "ZA00" if index == 1000 else f"Z{index:03d}"
 
 
 def icon(index):
@@ -25,15 +33,18 @@ def icon(index):
     color = bytes(round(v * 255) for v in reversed(rgb)) + b"\xff"
     padding = color * (128 * 39)
     pixels = bytearray(padding)
+    digits = f"{index:03d}"
+    width = 10 if len(digits) == 3 else 8
+    margin = (128 - (width * 3 + 6) * len(digits)) // 2
     for y in range(5):
-        row = bytearray(color * 10)
-        for digit in f"{index:03d}":
+        row = bytearray(color * margin)
+        for digit in digits:
             row.extend(color * 3)
             mask = int(DIGITS[int(digit)][y])
             for bit in (4, 2, 1):
-                row.extend((b"\xff" * 4 if mask & bit else color) * 10)
+                row.extend((b"\xff" * 4 if mask & bit else color) * width)
             row.extend(color * 3)
-        row.extend(color * 10)
+        row.extend(color * margin)
         pixels.extend(row * 10)
     data = header + pixels + padding
     assert len(data) == 18 + 128 * 128 * 4
@@ -47,7 +58,7 @@ def title(root, title_id, index=None):
         kind, binary, label, product = "90000001", "men.rpx", "Launchiine", "TEST"
     else:
         kind, binary = "80000000", "empty.rpx"
-        label, product = f"Fixture {index:03d}", f"Z{index:03d}"
+        label, product = f"Fixture {index:03d}", product_code(index)
         (root / "meta/iconTex.tga").write_bytes(icon(index))
     identifier = f"<title_id>{title_id:016x}</title_id>"
     (root / "code/app.xml").write_text(
@@ -62,17 +73,27 @@ def title(root, title_id, index=None):
 
 def preferences(args):
     music, effects = AUDIO_MODES[args.audio]
-    text = "quick-v1\n" if args.layout == "classic" else f"quick-v2\nlayout={args.layout}\nfirst=favorites\n"
     pin = getattr(args, "pin", "")
+    fast = getattr(args, "fast", False)
+    version = 4 if fast else 3 if pin else 2 if args.layout != "classic" else 1
+    text = f"quick-v{version}\n"
+    if version >= 2:
+        text += f"layout={args.layout}\nfirst=favorites\n"
+    if fast:
+        text += "fast=1\n"
     if pin:
         if len(pin.encode("utf-8")) > 64 or not pin.isprintable() or not pin.strip():
             raise ValueError("A pinned search needs 1–64 printable UTF-8 bytes")
-        text = f"quick-v3\nlayout={args.layout}\nfirst=favorites\npin={pin}\n"
-    text += f"hints=always\nmusic={music}\neffects={effects}\nmotion=0\nhistory={int(args.layout == 'rows')}\n"
+        text += f"pin={pin}\n"
+    stress = getattr(args, "stress", False)
+    text += f"hints=always\nmusic={music}\neffects={effects}\nmotion=0\nhistory={int(args.layout == 'rows' or stress)}\n"
     if args.layout == "rows":
         for i in range(min(args.count, 10)):
             key = "favorite" if i < 5 else "recent"
             text += f"{key}={FIRST + i:016X}\n"
+    if stress:
+        for i in range(3):
+            text += f"recent={FIRST + i:016X}\n"
     return (text + "end\n").encode("utf-8")
 
 
@@ -87,6 +108,8 @@ def poster(index):
 
     sky, disk, ridge, shadow = color(0, 0.85), color(0.18, 1), color(0.05, 0.54), color(0.1, 0.26)
     data = bytearray(struct.pack(">4sHH", b"LCV1", width, height))
+    digits = f"{index:03d}"
+    left = (width - len(digits) * 28) // 2
     for y in range(height):
         for x in range(width):
             pixel = sky
@@ -96,9 +119,9 @@ def poster(index):
                 pixel = ridge
             if y >= min(110, 74 + abs(x - 99)):
                 pixel = shadow
-            if 124 <= y < 159 and 22 <= x < 106:
-                column, bit = divmod((x - 22) // 7, 4)
-                digit = index // (100, 10, 1)[column] % 10
+            if 124 <= y < 159 and left <= x < width - left:
+                column, bit = divmod((x - left) // 7, 4)
+                digit = int(digits[column])
                 if bit < 3 and int(DIGITS[digit][(y - 124) // 7]) & (4 >> bit):
                     pixel = b"\xff\xff"
             data.extend(pixel)
@@ -106,8 +129,8 @@ def poster(index):
 
 
 def metadata(count):
-    return "".join(f"Z{i:03d}\tFixture {i:03d}\tOffline test card {i:03d}\tLaunchiine\t"
-                   f"Launchiine\t2026\tDemo\t1\tZ{i:03d}\n" for i in range(1, count + 1))
+    return "".join(f"{product_code(i)}\tFixture {i:03d}\tOffline test card {i:03d}\tLaunchiine\t"
+                   f"Launchiine\t2026\tDemo\t1\t{product_code(i)}\n" for i in range(1, count + 1))
 
 
 def cover_indices(count):
@@ -155,14 +178,16 @@ def prepare(args):
         (prefs / "typeface.txt").write_text(args.typeface + "\n")
     (prefs / "lastTitle.txt").write_text(f"{FIRST + args.count - 1:016X}\n")
     (prefs / "quick-settings.txt").write_bytes(preferences(args))
-    if args.recovery:
+    if getattr(args, "manual", False):
+        (prefs / "safe-mode.txt").write_bytes(MANUAL_TOKEN)
+    elif args.recovery:
         for n in (1, 2):
             (prefs / f"startup-{n}.pending").write_bytes(b"launchiine startup v1\n")
     if args.layout == "covers":
         (prefs / "gamedb8.txt").write_text(metadata(args.count))
         (prefs / "covers").mkdir()
         for i in posters_for(args):
-            (prefs / "covers" / f"Z{i:03d}.lcv").write_bytes(poster(i))
+            (prefs / "covers" / f"{product_code(i)}.lcv").write_bytes(poster(i))
     print(f"Prepared {args.count} display-only fixtures in {args.root}")
     print("RPX SHA-256", hashlib.sha256(args.rpx.read_bytes()).hexdigest())
 
@@ -171,6 +196,8 @@ def check_workload(log, tv):
     """Require completed render-thread actions, independent of title discovery."""
     if "Stress FAIL" in log or log.count("Stress begin") != 1 or log.count("Cemu stress build, synthetic input only") != 1:
         raise ValueError("Missing or failed stress driver")
+    if log.count("Stress desktop carousel and dashboard complete") != 1:
+        raise ValueError("Incomplete desktop navigation")
     traces = re.findall(r"Stress trace steps=192 sorts=24 mean_us=(\d+) p95_us=(\d+) peak_us=(\d+)", log)
     if len(traces) != 1:
         raise ValueError("Missing or repeated boundary and sorting trace")
@@ -241,6 +268,19 @@ def check_usb(log, count):
     print(f"Simulated USB PASS after {len(scans)} scans with {retained - 7} external titles.")
 
 
+def check_fast(log, count, pin=""):
+    """Validate deferred uploads independently of the complete on-disk cache."""
+    interactive = re.findall(r"Menu first interactive grid at (\d+) ms\b", log)
+    samples = re.findall(r"Fast grid settled: (\d+) textures, (\d+) deferred\b", log)
+    if len(interactive) != 1 or not samples:
+        raise ValueError("Missing fast startup evidence for interactive or settled grid")
+    textures, deferred = map(int, samples[-1])
+    empty_pin = bool(pin) and not any(pin.lower() in f"fixture {i:03d}" for i in range(1, count + 1))
+    if (not textures and not empty_pin) or textures + deferred != count or (count >= 300 and not deferred):
+        raise ValueError("Fast grid texture totals disagree with library size")
+    print(f"Interactive grid at {interactive[0]} ms. Settled at {textures} textures and {deferred} deferred.")
+
+
 def verify(args):
     portable = args.root / "portable"
     log = (portable / "log.txt").read_text(errors="replace")
@@ -251,8 +291,16 @@ def verify(args):
     )
     prefs = portable / "sdcard/wiiu/launchiine"
     expected += ("Enabled TV and GamePad on first frame", "Menu first frame at ",
-                 "Menu first successful scan observed at ",
-                 f"Details ready: {args.count} titles, {args.count} textures, {args.count * len(icon(1))} TGA bytes")
+                 "Menu first successful scan observed at ")
+    manual = getattr(args, "manual", False)
+    recovery = args.recovery or manual
+    if getattr(args, "fast", False) and not recovery:
+        expected += (f"Details ready: {args.count} titles,",)
+        check_fast(log, args.count, getattr(args, "pin", ""))
+    else:
+        expected += (f"Details ready: {args.count} titles, {args.count} textures, {args.count * len(icon(1))} TGA bytes",)
+        if "Fast grid settled:" in log:
+            raise ValueError("Unexpected fast startup")
     usb = getattr(args, "usb", False)
     if usb:
         check_usb(log, args.count)
@@ -272,18 +320,20 @@ def verify(args):
         expected += (f"Loaded {args.count} cached icons, rejected 0 (shared {size} bytes)",)
         if re.search(r"Saved [0-9]+ (?:names|icons) to the cache", log):
             raise ValueError("Unexpected warm-cache rewrite")
-    if args.recovery:
-        expected += ("Recovery mode after two incomplete starts", "Menu layout: classic")
+    if log.count(MANUAL_LOG) != int(manual) or log.count(RECOVERY_LOG) != int(recovery and not manual):
+        raise ValueError("Unexpected recovery mode")
+    if manual and (prefs / "safe-mode.txt").read_bytes() != MANUAL_TOKEN:
+        raise ValueError("Manual recovery marker changed")
+    if recovery:
+        expected += ("Menu layout: classic",)
         if (prefs / "theme.txt").read_text() != args.theme + "\n":
             raise ValueError("Recovery changed the selected theme")
     else:
         expected += (f"Theme: {args.theme}", f"Last title: {FIRST + args.count - 1:016X}")
-        if "Recovery mode after two incomplete starts" in log:
-            raise ValueError("Unexpected recovery boot")
     if getattr(args, "typeface", None):
         if (prefs / "typeface.txt").read_text() != args.typeface + "\n":
             raise ValueError("Typeface preference changed")
-        font = "atkinson.ttf" if not args.recovery and args.typeface == "atkinson" else "font.ttf"
+        font = "atkinson.ttf" if not recovery and args.typeface == "atkinson" else "font.ttf"
         expected += ("Bundled typeface: " + font,)
     if getattr(args, "grid_on_tv", False):
         expected += ("Icon grid on the TV",)
@@ -295,7 +345,7 @@ def verify(args):
         if message not in log:
             raise ValueError("Missing startup evidence for " + message)
     layouts = re.findall(r"Menu layout: (\w+)", log)
-    layout = "classic" if args.recovery else args.layout
+    layout = "classic" if recovery else args.layout
     if (layouts or layout != "classic") and layouts != [layout]:
         raise ValueError("Menu layout disagrees with the requested test")
     if (prefs / "quick-settings.txt").read_bytes() != preferences(args):
@@ -304,9 +354,9 @@ def verify(args):
         if (prefs / "gamedb8.txt").read_text() != metadata(args.count):
             raise ValueError("The offline cover catalog changed")
         for i in posters_for(args):
-            if (prefs / "covers" / f"Z{i:03d}.lcv").read_bytes() != poster(i):
+            if (prefs / "covers" / f"{product_code(i)}.lcv").read_bytes() != poster(i):
                 raise ValueError(f"Corrupt synthetic cover {i}")
-    audio = "off" if args.recovery else args.audio
+    audio = "off" if recovery else args.audio
     music, effects = AUDIO_MODES[audio]
     for message, enabled in (("Audio disabled at startup", not (music or effects)),
                              ("Audio callback active", music or effects),
@@ -326,7 +376,7 @@ def verify(args):
         raise ValueError("One or more icons could not load")
     names = (prefs / "names.txt").read_text().splitlines()
     expected_names = {
-        f"{FIRST + i - 1:016X}\tFixture {i:03d}\tFixture {i:03d}\tWUP-P-Z{i:03d}"
+        f"{FIRST + i - 1:016X}\tFixture {i:03d}\tFixture {i:03d}\tWUP-P-{product_code(i)}"
         for i in range(1, args.count + 1)
     }
     if len(names) != args.count or set(names) != expected_names:
@@ -345,8 +395,11 @@ def verify(args):
             raise ValueError("Unexpected data after final icon")
     print(f"Discovery PASS for {args.count} fixture IDs, names and icons in {len(scans)} scans.")
     print(f"Launchiine audio startup matched {audio}. Audible output was not measured.")
-    if args.recovery:
-        print("Recovery PASS. Restart in the same profile and verify again without --recovery.")
+    if recovery:
+        if manual:
+            print("Manual recovery PASS. Remove the fixture safe-mode.txt before testing a normal restart.")
+        else:
+            print("Recovery PASS. Restart in the same profile and verify again without --recovery.")
         return
     if getattr(args, "pin", ""):
         print("Check the search controls, selected hit and count or empty state on both displays.")
@@ -367,6 +420,8 @@ if __name__ == "__main__":
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
     parser.add_argument("--recovery", action="store_true",
                         help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
+    parser.add_argument("--manual", action="store_true", help="Prepare or verify recovery via safe-mode.txt")
+    parser.add_argument("--fast", action="store_true", help="Enable fast startup with deferred offscreen textures")
     parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")
     parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
     parser.add_argument("--typeface", choices=("automatic", "classic", "atkinson"))
@@ -378,6 +433,7 @@ if __name__ == "__main__":
                         help="Require an intact icon cache and no metadata rewrites on a repeat run")
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
+    options.recovery = options.recovery or options.manual
     if options.usb and (options.count not in (181, 317) or options.stress or options.recovery or
                         options.pin or options.layout != "classic"):
         parser.error("USB simulation needs 181 or 317 classic tiles without recovery, stress or pins")
@@ -385,8 +441,8 @@ if __name__ == "__main__":
         parser.error("Stress needs --layout covers --count 999 without a pinned query or recovery")
     if options.warm and options.action != "verify":
         parser.error("Use --warm only for repeat-run verification")
-    if not 1 <= options.count <= 999:
-        parser.error("Count must be 1–999 for the three-digit icons")
+    if not 1 <= options.count <= 1000:
+        parser.error("Count must be 1–1000")
     try:
         (prepare if options.action == "prepare" else verify)(options)
     except (OSError, ValueError) as exc:

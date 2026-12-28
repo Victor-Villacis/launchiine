@@ -32,6 +32,7 @@
 #include "gui/GuiTitleBrowser.h"
 #include "gui/HintBar.h"
 #include "gui/SearchBar.h"
+#include "gui/StartupFocus.h"
 #include "resources/Resources.h"
 #include "utils/FrameMetrics.h"
 #include <future>
@@ -101,11 +102,20 @@ public:
 
     void process(CVideo *video);
     void releaseVideo();
+    void recordInterval(uint64_t us) {
+        frameIntervals.record(us > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(us));
+    }
     bool recordFrame(uint64_t us) {
         return frameMetrics.record(us > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(us));
     }
 
     bool isKeyboardOpen() const;
+    bool gridInteractive() const {
+        return !gridOpening && !dialogActive() && !isInputBlocked() && (libraryGrid->resultCount() || (libraryGrid->isSearching() && hasScannedLibrary()));
+    }
+    bool canStartAudio() const { return !launchInProgress; }
+    uint32_t uploadedIcons() const { return gameList.uploadedIcons(); }
+    size_t deferredIcons() const { return gameList.deferredIcons(); }
     size_t readyTitles() const { return gameList.readyTitleCount(); }
     bool hasScannedLibrary() const { return gameList.usbStatus().successfulScans != 0; }
 
@@ -233,6 +243,10 @@ private:
     bool handleSearchTap(int x, int y);
     void openSavedTitles(bool recent, uint64_t focus = 0);
     void openSavedTitle(bool recent, uint64_t id);
+    void openContinuePlaying(GridSnapshot titles, size_t slot = 0);
+    void openSuggestions(bool arrivals, uint64_t focus = 0);
+    void openSavedEntry(uint64_t id, MenuActions::Action back);
+    void resetStartupFocus();
     void changeFavorite(uint64_t id, MenuActions::Action done);
     void openPreferences(int32_t focus = 0);
     void confirmHistoryChange(bool disable);
@@ -269,8 +283,9 @@ private:
 
     GameList gameList;
     std::future<void> titleLoader;
-    uint64_t sharedLaunchId          = 0;
-    uint64_t startTitle              = 0;
+    uint64_t sharedLaunchId = 0;
+    StartupFocus startupFocus;
+    bool gridOpening                 = false;
     uint32_t displayOrderVersionSent = 0xFFFFFFFF;
 
     KeyboardHelper *keyboardInstance = nullptr;
@@ -282,7 +297,7 @@ private:
     ListMenuFrame *listMenu = nullptr;
     //! TV: cover and description of the selected game (X puts the icon grid on the TV instead)
     class TvInfoFrame *tvInfo = nullptr;
-    FrameMetrics frameMetrics;
+    FrameMetrics frameMetrics, frameIntervals;
     uint64_t detailsTitle = 0;
     bool detailsDirty     = true;
     bool reportRefresh    = false;

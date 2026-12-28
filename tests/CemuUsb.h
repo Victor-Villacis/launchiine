@@ -91,8 +91,15 @@ public:
         const auto total = static_cast<unsigned>(list.size());
         if (total != status.seenGames + INTERNAL || list.readyTitleCount() != total) return;
         if (status.latestGames != status.seenGames || status.volume != UsbStatus::Volume::Mount) return;
-        auto &grid      = *window.libraryGrid;
-        const auto last = FIRST + total - 1;
+        auto &grid        = *window.libraryGrid;
+        const auto last   = FIRST + total - 1;
+        const auto *entry = list.getGameInfo(last);
+        if (grid.getSelectedGame() != last || !entry || !entry->discoveredLate) {
+            DEBUG_FUNCTION_LINE("USB simulation FAIL delayed startup focus");
+            finished = true;
+            return;
+        }
+        DEBUG_FUNCTION_LINE("USB startup focus restored before navigation");
         window.applySearch("@console");
         const auto internal = grid.resultCount();
         window.applySearch("@usb");

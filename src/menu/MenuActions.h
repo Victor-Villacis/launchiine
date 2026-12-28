@@ -29,6 +29,15 @@ public:
     std::string detail, hint;
     Action back;
 
+    // Only compact single-screen switchers opt in. Touch and D-pad dispatch
+    // the same bound actions. Ignore simultaneous, stale or invalid edges.
+    int32_t leftRow = -1, rightRow = -1;
+    int32_t horizontal(bool left, bool right) const {
+        if (left == right) return -1;
+        const auto row = left ? leftRow : rightRow;
+        return row >= 0 && static_cast<size_t>(row) < size() ? row : -1;
+    }
+
     // Keep large libraries accessible by touch and pointer, with no more than
     // six buttons allocated at once. Reopening uses the original row indices.
     using Reopen = std::function<void(MenuActions, int32_t)>;

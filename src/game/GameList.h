@@ -29,6 +29,7 @@ typedef struct _gameInfo {
     std::string gamePath;
     GuiImageData *imageData;
     MCPTitleListType mcpInfo; // as reported by MCP_TitleList, needed to launch homebrew
+    bool discoveredLate = false;
 } gameInfo;
 
 //! MCP can abbreviate the indexed device to "usb" or "mlc". Homebrew
@@ -129,6 +130,12 @@ public:
     //! Render thread only.
     void pollEvents();
 
+    // Optional render-thread scheduling. Configure once before the first scan.
+    void deferIcons() { lazyIcons = true; }
+    void uploadVisible(uint64_t selected, const std::vector<uint64_t> &visible);
+    uint32_t uploadedIcons() const { return iconCount; }
+    size_t deferredIcons() const { return waiting.size(); }
+
     //! The loader prefers titles close to this one (the selection), any thread.
     void setFocusTitle(uint64_t titleId) {
         std::lock_guard<std::mutex> guard(focusLock);
@@ -181,6 +188,15 @@ private:
 
     //! render thread only: events taken from pendingEvents but not applied yet
     std::deque<PendingEvent> renderQueue;
+
+    static constexpr unsigned MAX_TEXTURES_PER_FRAME = 3;
+    unsigned uploads                                 = 0;
+    bool lazyIcons = false, visibilityDirty = false;
+    std::map<uint64_t, std::pair<gameInfo *, IconBytes>> waiting;
+    size_t waitingBytes    = 0;
+    uint64_t lastSelection = 0;
+    std::vector<uint64_t> lastVisible;
+    void uploadIcon(gameInfo *info, const IconBytes &icon);
 
     std::atomic<bool> stopAsyncLoading{false};
     // Render thread only. Count successfully decoded TGA inputs, not GPU memory.

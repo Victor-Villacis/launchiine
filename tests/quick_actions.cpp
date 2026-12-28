@@ -3,6 +3,7 @@
 #include "menu/MenuActions.h"
 #include "menu/QuickMenu.h"
 #include "game/Sounds.h"
+#include "game/PlayStats.h"
 #include <cassert>
 #include <iostream>
 #include <map>
@@ -11,7 +12,10 @@
 namespace QuickSettings {
     State prefs;
     bool writable = true;
-    bool personal() { return false; }
+    bool personalMode = false, previous = false;
+    bool personal() { return personalMode; }
+    bool usingPrevious() { return previous; }
+    bool setUltraFast(bool value) { return writable && (prefs.ultraFast = value, true); }
     const State &get() { return prefs; }
     bool setHints(Hints value) { return writable && (prefs.hints = value, true); }
     bool setMusic(bool value) { return writable && (prefs.music = value, true); }
@@ -31,6 +35,12 @@ namespace QuickSettings {
         else ids.erase(it);
         return true;
     }
+}
+
+namespace PlayStats {
+    int calls = 0;
+    std::optional<std::vector<Entry>> records;
+    std::optional<std::vector<Entry>> mostPlayed() { ++calls; return records; }
 }
 
 void Sounds::play(Id id) { assert(id == Id::Page); }
@@ -54,7 +64,12 @@ struct Grid {
     bool isSearching() const { return false; }
     bool canShowHints() const { return selected != 0; }
     uint64_t getSelectedGame() const { return selected; }
-    const auto &getDisplayOrder() const { return order; }
+    int snapshots = 0;
+    int resultPosition() const {
+        auto it = std::find(order.begin(), order.end(), selected);
+        return it == order.end() ? -1 : static_cast<int>(it - order.begin());
+    }
+    const auto &getDisplayOrder() { ++snapshots; return order; }
     void activateSelection() { activated = selected; }
     void jumpTo(uint64_t id) { selected = id; }
 };
@@ -74,8 +89,22 @@ struct MainWindow {
     } hints;
     struct {
         uint64_t focus = 0;
-        std::map<uint64_t, std::string> titles;
-        const std::string *getGameInfo(uint64_t id) { return titles.count(id) ? &titles.at(id) : nullptr; }
+        struct Info {
+            uint64_t titleId = 0;
+            std::string storage;
+            bool discoveredLate = false;
+            Info &operator=(const char *label) { storage = label; return *this; }
+        };
+        std::map<uint64_t, Info> titles;
+        const Info *getGameInfo(uint64_t id) { return titles.count(id) ? &titles.at(id) : nullptr; }
+        std::vector<Info *> snapshot() {
+            std::vector<Info *> result;
+            for (auto &[id, item] : titles) {
+                item.titleId = id;
+                result.push_back(&item);
+            }
+            return result;
+        }
         void setFocusTitle(uint64_t id) { focus = id; }
     } gameList;
     uint64_t launch = 0, organized = 0;
@@ -95,7 +124,7 @@ struct MainWindow {
     void showNotice(std::string text) { notice = std::move(text); }
     void setMusicEnabled(bool enabled) { music = enabled; }
     std::string gridLabel(uint64_t) { return "Duplicate name"; }
-    std::string storageLabel(const std::string &storage) { return storage; }
+    std::string storageLabel(const decltype(gameList)::Info &info) { return info.storage; }
     void openListMenu(std::string heading, MenuActions options, int32_t focus = 0) {
         title = heading;
         menu = std::move(options).page(focus, [this, heading](MenuActions all, int32_t next) {
@@ -115,6 +144,7 @@ struct MainWindow {
                 }
             }
         }
+        if (!action) std::cerr << "No matching action " << prefix << "\n";
         assert(action);
         title.clear();
         menu = {};
@@ -122,6 +152,9 @@ struct MainWindow {
     }
     using GridSnapshot = std::shared_ptr<const std::vector<uint64_t>>;
     void openQuickMenu(bool);
+    void openContinuePlaying(GridSnapshot, size_t = 0);
+    void openSuggestions(bool, uint64_t = 0);
+    void openSavedEntry(uint64_t, MenuActions::Action);
     void openSavedTitles(bool, uint64_t = 0);
     void openSavedTitle(bool, uint64_t);
     void changeFavorite(uint64_t, MenuActions::Action);
@@ -204,6 +237,9 @@ static void preferences() {
     w.pick("Sound effects");
     w.pick("Grid animation");
     assert(!w.music && !state.music && !state.effects && !state.motion && w.index == 3);
+    w.pick("Next");
+    w.pick("Fast startup");
+    assert(state.ultraFast);
     w.pick("Recent launches");
     assert(w.menu.label(w.index) == "Cancel");
     w.pick("Cancel");
@@ -218,6 +254,118 @@ static void preferences() {
     w.openQuickMenu(false);
     w.pick("Search library");
     assert(w.pendingKeyboardFrames > 0);
+}
+
+static void continuePlaying() {
+    auto &prefs = QuickSettings::prefs;
+    auto saved = prefs;
+    prefs = {};
+    MainWindow w;
+    constexpr uint64_t app = 0x0005000F11223344ULL;
+    prefs.recent = {first + 8, first, app, first + 1, first + 2};
+    w.gameList.titles[first] = "USB";
+    w.gameList.titles[first + 1] = "USB";
+    w.gameList.titles[first + 2] = "Console";
+    w.gameList.titles[app] = "SD";
+    w.openQuickMenu(false);
+    w.gameList.titles[first + 8] = "USB";
+    w.pick("Continue Playing");
+    assert(!w.launch && w.menu.detail.find("1 / 3") == 0 && w.menu.detail.find(titleIdText(first)) != std::string::npos);
+    assert(w.menu.horizontal(true, true) == -1 && w.menu.horizontal(false, false) == -1);
+    assert(w.menu.horizontal(true, false) == 2 && w.menu.horizontal(false, true) == 1);
+    w.pick("Previous");
+    assert(w.menu.detail.find("3 / 3") == 0);
+    w.pick("Next");
+    w.pick("Add to favorites");
+    assert(w.menu.detail.find(titleIdText(first)) != std::string::npos && prefs.favorites.front() == first);
+    w.gameList.titles.erase(first + 1);
+    w.pick("Next");
+    assert(!w.launch && w.menu.label(0) == "Check again");
+    w.gameList.titles[first + 1] = "Console";
+    w.pick("Check again");
+    w.pick("Start");
+    assert(w.launch == first + 1);
+    prefs.recent = {first, first + 1};
+    w.openQuickMenu(false);
+    w.pick("Continue Playing");
+    assert(w.menu.horizontal(true,false) == 1 && w.menu.horizontal(false,true) == 1);
+    w.pick("Next");
+    w.pick("All recent launches");
+    assert(w.title == "Recent launches" && w.index == 1);
+    assert(w.menu.horizontal(true, false) == -1);
+    prefs.recent = {first};
+    w.openQuickMenu(false);
+    w.pick("Continue Playing");
+    assert(w.menu.horizontal(true, false) == -1 && w.menu.horizontal(false,true) == -1);
+    w.pick("");
+    assert(w.title == "Quick menu");
+    prefs.history = false;
+    w.openContinuePlaying(std::make_shared<const std::vector<uint64_t>>(prefs.recent));
+    assert(w.title == "Quick menu");
+    prefs = saved;
+}
+
+static void suggestions() {
+    auto &prefs = QuickSettings::prefs;
+    auto saved = prefs;
+    prefs = {};
+    MainWindow w;
+    for (unsigned i = 0; i < 17; ++i) {
+        auto &game = w.gameList.titles[first + i];
+        game = "USB";
+        game.discoveredLate = i > 2;
+    }
+    const uint64_t update = 0x0005000E11223344ULL;
+    w.gameList.titles[update].discoveredLate = true;
+    prefs.favorites = {first, first + 1, first + 3};
+    prefs.recent = {first};
+    PlayStats::records = std::vector<PlayStats::Entry>{{first, 81, 2}, {first+3, 45, 2}, {first+2, 13, 1}};
+    w.openQuickMenu(true);
+    w.pick("Discover games");
+    assert(!PlayStats::calls && w.menu.size() == 3);
+    w.pick("Favorite");
+    assert(w.menu.detail == titleIdText(first + 1));
+    w.pick("");
+    QuickSettings::personalMode = true;
+    w.openSuggestions(false);
+    assert(PlayStats::calls == 1 && w.menu.size() == 4);
+    w.pick("Favorite");
+    assert(w.menu.detail == titleIdText(first + 3));
+    w.pick("");
+    w.pick("Most played");
+    w.pick("Start");
+    assert(w.launch == first + 2);
+    w.openSuggestions(true);
+    assert(w.menu.size() == 5);
+    w.pick("USB");
+    assert(w.menu.detail == titleIdText(first + 16));
+    w.pick("");
+    assert(w.index == 0 && w.title == "Later arrivals");
+    prefs.history = false;
+    const int before = PlayStats::calls;
+    w.openSuggestions(false);
+    assert(PlayStats::calls == before && w.menu.size() == 4);
+    prefs.history = true;
+    PlayStats::records.reset();
+    w.openSuggestions(false);
+    assert(PlayStats::calls == before + 1 && w.menu.size() == 3);
+    QuickSettings::personalMode = false;
+    prefs = saved;
+}
+
+static void lazyPagePicker() {
+    MainWindow w;
+    w.grid.order.resize(1000);
+    std::iota(w.grid.order.begin(), w.grid.order.end(), first);
+    w.grid.selected = first + 999;
+    w.openQuickMenu(false);
+    assert(!w.grid.snapshots);
+    w.pick("Jump to page   ·   67 / 67");
+    assert(w.grid.snapshots == 1 && w.title == "Choose a page range");
+    w.openQuickMenu(false);
+    w.grid.order.clear();
+    w.pick("Jump to page");
+    assert(w.grid.snapshots == 2 && !w.notice.empty() && !w.launch);
 }
 
 static void tapsAndPages() {
@@ -263,7 +411,10 @@ static void tapsAndPages() {
 int main() {
     savedTitles();
     previousGame();
+    continuePlaying();
+    suggestions();
     preferences();
+    lazyPagePicker();
     tapsAndPages();
     std::cout << "Quick actions PASS (menu callbacks, late USB, stable IDs, preferences, taps and pages)\n";
 }

@@ -343,13 +343,16 @@ namespace {
         ms = counts = lists = 0;
         badOpen = badCount = badList = 1;
         active = [] { return Scenario{0, 1000000, 0}; };
-        UsbStatus::Volume volume{};
+        UsbStatus status{};
+        status.volume = UsbStatus::Volume::Mount;
+        std::strcpy(status.mountPath.data(), "/vol/storage_usb02");
         std::vector<MCPTitleListType> rows;
-        check(readSnapshot(rows, volume) == Error::Open, "MCP open failure");
-        check(readSnapshot(rows, volume) == Error::Count, "MCP count failure");
-        check(readSnapshot(rows, volume) == Error::InvalidCount && rows.empty() && !lists, "oversize MCP allocation");
+        check(readSnapshot(rows, status) == Error::Open, "MCP open failure");
+        check(status.volume == UsbStatus::Volume::Unknown && !status.mountPath[0], "MCP open failure retained old mount");
+        check(readSnapshot(rows, status) == Error::Count, "MCP count failure");
+        check(readSnapshot(rows, status) == Error::InvalidCount && rows.empty() && !lists, "oversize MCP allocation");
         active = [] { return Scenario{0, 0, 0}; };
-        check(readSnapshot(rows, volume) == Error::List && !opens, "MCP list failure or leaked session");
+        check(readSnapshot(rows, status) == Error::List && !opens, "MCP list failure or leaked session");
         active = {};
     }
 
@@ -361,16 +364,30 @@ namespace {
         std::strcpy(usb.type, "usb");
         mounted = usb;
         std::strcpy(mounted.path, "/vol/storage_usb01");
+        UsbStatus::MountPath mount{};
+        MCPDevice second = usb;
+        std::strcpy(second.path, "/vol/storage_usb02");
+        devices = {internal, second, usb, second};
+        check(usbVolume(5, mount) == Volume::Mount && std::string(mount.data()) == second.path, "wrong or missing second USB path");
+        devices = {mounted, second};
+        check(usbVolume(5, mount) == Volume::Mount && !mount[0], "multiple mounts returned guessed capacity path");
+        for (const auto path : {"/vol/storage_usb", "/vol/storage_usb0x", "/vol/storage_usb1/.."}) {
+            devices = {usb};
+            std::strcpy(devices[0].path, path);
+            check(usbVolume(5, mount) == Volume::Device && !mount[0], "malformed USB path used as mount");
+        }
         // Empty, truncated and overreported device lists cannot prove absence.
         devices.clear();
-        check(usbVolume(5) == Volume::Unknown, "empty device list");
+        check(usbVolume(5, mount) == Volume::Unknown, "empty device list");
         devices.assign(16, internal);
-        check(usbVolume(5) == Volume::Unknown, "truncated device list");
+        check(usbVolume(5, mount) == Volume::Unknown, "truncated device list");
+        devices.front() = second;
+        check(usbVolume(5, mount) == Volume::Mount && !mount[0], "full device list assumed unique mount");
         devices.push_back(mounted);
-        check(usbVolume(5) == Volume::Unknown, "invalid device count");
+        check(usbVolume(5, mount) == Volume::Unknown, "invalid device count");
         devices = {mounted};
         std::memset(devices[0].path + 18, '0', sizeof(mounted.path) - 18);
-        check(usbVolume(5) == Volume::Device, "unterminated path treated as mounted");
+        check(usbVolume(5, mount) == Volume::Device, "unterminated path treated as mounted");
 
         ms = counts = deviceCalls = 0;
         files.clear();
@@ -420,6 +437,7 @@ namespace {
         check(states[0].volume == Volume::NotListed && states[0].summary() == "Checking USB", "premature USB absence");
         check(states[1].volume == Volume::Device && states[1].summary() == "USB device listed", "USB device without mount");
         check(states[2].volume == Volume::Mount && states[2].hasUsbRecords && !states[2].latestGames, "update/DLC counted as games");
+        check(std::string(states[2].mountPath.data()) == mounted.path && !states[5].mountPath[0], "snapshot retained incorrect USB path");
         check(states[2].firstGameMs < 0 && states[2].scanDetails().find("elapsed") != std::string::npos, "data alone set USB game timing");
         check(states[3].latestGames == 3 && states[3].seenGames == 3, "USB duplicate suppressed by grid");
         check(states[3].durationMs == 2 && states[3].firstGameMs == states[3].elapsedMs && states[3].elapsedMs >= 8000, "incorrect first USB timing");

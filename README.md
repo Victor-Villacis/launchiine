@@ -4,7 +4,7 @@
 
 Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is running. Browse a large library on the GamePad or TV, search across folders, and see the selected game's cover and details on the other screen. Its own 15-icon pages let you browse past the original menu's 300-icon cutoff. Switching back leaves the original menu and its limit in place.
 
-**Beta for hardware testing.** Host tests exercise navigation through 700 simulated entries and launch decisions around the 300-title boundary. This fork still needs testing on a physical Wii U. Start with your existing library and a known-working game. Listing a title cannot establish that it will launch, repair damaged data or restore a missing purchase authorization.
+**Beta for hardware testing.** Host tests exercise navigation through 700 entries, deferred icon scheduling through 1,000, and launch decisions around the 300-title boundary. This fork still needs testing on a physical Wii U. Start with your existing library and a known-working game. Listing a title cannot establish that it will launch, repair damaged data or restore a missing purchase authorization.
 
 | Midnight | Retro 90s |
 | --- | --- |
@@ -17,6 +17,8 @@ These design previews use sample icons and a fictional game. Launchiine displays
 
 ## Player dashboard
 
+See the [desktop beta guide](docs/desktop.md) for startup, account and return behavior. [System apps](docs/system-integration.md) explains native shortcuts, original-menu handoffs and the hardware checks for each one.
+
 **ZL → Library and layout → Dashboard and profiles** switches between **Classic**, **Rows** and **Covers**. Classic is the default. Rows gives Favorites, Recent and Library separate horizontal lists. Choose which comes first. In Rows, L/R and the side arrows move five places within the active collection. Page dots and **Jump to page** still use the full list in groups of 15. Covers shows cached posters with icon fallbacks. Use **Next** for more settings on long menus.
 
 | Midnight · Rows | Retro 90s · Covers |
@@ -28,7 +30,7 @@ These GamePad captures use synthetic titles in Cemu. Start with the [ordered roa
 - Choose **Use my own library** to give the current Wii U user a fresh favorites list, history, layout and menu preferences. Switch back to shared at any time. Installed games, folders, icon order, theme and covers remain shared.
 - Choose **Browse by platform** under **Library and layout** or press **+** to search. Try `@usb mario`, `@snes` or `@homebrew`. Injects may inherit the original game's platform. Loose ROMs are outside this index.
 - Open **ZL → Controller Center** to pair, check battery levels and test physical buttons. Recognized Bloopair controllers get PlayStation or Xbox prompts. Select **Refresh connected devices** after changing mappings in Koopair. A question mark indicates an unassigned or ambiguous mapping.
-- Open **ZL → System dashboard** for USB and console counts, SD apps, plugin files, play activity and staged Launchiine updates. [Update and recovery instructions](docs/player-dashboard.md#update-a-test-installation) cover both files in a release.
+- Open **ZL → System dashboard** for time, local network status, GamePad battery, title counts, SD apps, plugins, play activity and staged Launchiine updates. **Storage and free space** checks available space on request. A slow drive can briefly pause this view. [Update and recovery instructions](docs/player-dashboard.md#update-a-test-installation) cover both files in a release.
 
 ## Install a test build
 
@@ -92,6 +94,7 @@ Press **ZR** from the grid or a folder. During search, choose **ZR → Quick men
 | ![Preview of favorites, recent launches and page jump commands](docs/themes/midnight-quick.png) | ![Preview of button hints, sound, animation and history controls](docs/themes/retro90s-quick.png) |
 
 - **Favorites** holds up to 60 games, demos or homebrew apps. Highlight an icon and choose **Add to favorites**. To start a favorite, select it, check the title ID and storage location, then choose **Start**. A favorite is also a shortcut in Rows. It uses no extra grid slot and leaves the original icon in its folder.
+- [Continue Playing](docs/continue-playing.md) lets you cycle available recent games with Left and Right. Choose **Start** explicitly. **Discover games** shows local picks and **Later arrivals** lists games discovered after the first scan.
 - **Recent launches** lists the last 12 distinct launch requests made through Launchiine, newest first. A request can still fail after the system takes over. System apps are excluded.
 - **Previous game** offers the most recent game or demo in the current library that is available and different from the highlighted title. Verify the title and storage, then choose **Start**. This row disappears when history is off or there is no other eligible game.
 - **Missing** means a saved ID is absent from the current scan. Wait for the USB drive and choose **Check again**. A favorite can also be removed here. Removing it leaves installed files and saves alone.
@@ -100,12 +103,13 @@ Press **ZR** from the grid or a folder. During search, choose **ZR → Quick men
 
 ### Menu preferences
 
-Open **Quick menu → Menu preferences**. Changes apply immediately to the selected shared or personal library.
+Open **Quick menu → Menu preferences**. Settings belong to the selected shared or personal library. Fast startup takes effect when the menu next starts.
 
 | Setting | Behavior |
 | --- | --- |
 | Button hints | **Auto** shows shortcuts for about four seconds after input at 60 fps. Press again in preferences to cycle through **Always**, **Off** and **Auto**. The row follows the active grid and the last controller. Tap a visible action on the GamePad or point and press A on the TV. Tapping **Pages** opens the page chooser. |
 | Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on and affect only Launchiine. Starting with both off skips audio initialization. Turning either back on loads it on demand. |
+| Fast startup (next boot) | Optional. Skip the initial grid fade, prioritize visible game icons and start enabled audio after the grid appears. The optional homebrew splash also follows this preference. |
 | Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles. This also skips the optional homebrew splash and its two image reads. Installed games already go straight to their launch checks. Theme previews and system animations are unchanged. |
 | Recent launches | **Clear recent launches** empties the list. Turning it off clears the list and stops recording new entries. Both ask for confirmation. Last selection for startup, system activity and favorites remain separate. |
 
@@ -192,17 +196,18 @@ Open **ZL → Library and layout → Diagnostics**. Each view is a snapshot. Cho
 | View | How to read it |
 | --- | --- |
 | Recent frames | Mean, peak and count above 20 ms for the last 300 rendered frames or fewer during startup. Measures work before the VSync wait. Compare scrolling with an idle grid. This measurement excludes the VSync wait and cannot establish display FPS. |
+| Frame pacing and icons | Recent frame-start intervals including VSync and post-frame work, plus uploaded and deferred game icons. A newly visible page can increase uploads. |
 | Frame timing and CPU | Shows the core count, active render core and the number of frames above 16.67 ms. P95 and P99 are the times within which 95% and 99% of the sample finished. A high P99 with a low mean can indicate short stalls. |
 | Cover activity | RAM hits count ready cover requests. SD hits and downloads count successful cover loads, including prefetch. The same image can contribute to several counters. Requests include catalog and artwork transfers. Errors can include connection, parsing, decoding and write failures. Expected missing-cover HTTP 404s are excluded. Counters restart with the menu. |
 | USB status | Shows the device or mount reported by the system, successful queries, the most recent query duration and time to the first USB game. A failed query shows the stage that failed. The latest count can fall below the distinct titles seen so far. A listed device alone does not confirm readable games. |
 
-The log records the first frame, first successful scan and first applied details batch separately, in milliseconds since menu startup. Later USB batches can still add games. **Details ready** reports the number of textures created and their input bytes. A successful scan alone can precede the artwork by many frames.
+The log records the first frame, interactive grid, first successful scan and first applied details batch separately, in milliseconds since menu startup. Later USB batches can still add games. **Details ready** reports the number of textures created and their input bytes. A successful scan alone can precede the artwork by many frames.
 
 If titles are missing, compare the final scan with the original menu. The first record for each title ID stays on the grid for the session. Cached files cannot create installed titles. The loader reads the system’s list of titles from already connected drives. It cannot mount a drive or handle hot removal. Power off before checking cables. **Never format a drive containing your library.**
 
 ## Return to the original menu
 
-After two incomplete starts, Launchiine tries a quiet Classic menu and offers a return to the original menu. See [startup recovery](docs/player-dashboard.md#startup-recovery) for the limits of this protection.
+After two incomplete starts, Launchiine tries a quiet Classic menu and offers a return to the original menu. A [manual safe-mode marker](docs/recovery.md) can request that same screen before preferences load. A valid previous quick-settings revision can recover an interrupted save. A damaged primary is kept read-only.
 
 **For one start**, choose **ZL → Original Wii U Menu**. Launchiine saves a marker and temporarily renames its own menu to `men.rpx.launchiine-off`. The helper puts it back after the original menu starts.
 
@@ -217,7 +222,7 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 | Purpose | Files |
 | --- | --- |
 | Preferences | `quick-settings.txt`, `profiles/<persistent-id>/quick-settings.txt`, `folders.txt`, `grid-order.txt`, `theme.txt`, `typeface.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
-| Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, and any `.tmp` or `.prev` theme, typeface, quick-settings or grid-order files left during a save |
+| Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, `safe-mode.txt`, and any `.tmp` or `.prev` theme, typeface, quick-settings or grid-order files left during a save |
 | Rebuildable data | `names.txt`, `icons.bin`, `updates.txt`, `gamedb8.txt`, `covers/*.lcv`, `covers/missing.txt` |
 | Optional catalogs | `wiiutdb.zip`, `wiitdb.zip` |
 | Custom font in Automatic | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |

@@ -65,7 +65,7 @@ Allow at least three scans and wait for the icons to load. Confirm the last page
 python3 tests/cemu.py verify "$trial"
 ```
 
-Run the same profile again to check a warm launch. Verify each run before opening Cemu again because it replaces its log. For other cases, pass matching `--count` and `--theme` to both commands. Counts range from 1 through 999. For example, use `--count 301 --theme retro90s` in a fresh directory to test the first entry past the original limit.
+Run the same profile again to check a warm launch. Verify each run before opening Cemu again because it replaces its log. For other cases, pass matching `--count` and `--theme` to both commands. Counts range from 1 through 1,000. For example, use `--count 301 --theme retro90s` in a fresh directory to test the first entry past the original limit.
 
 The verifier checks the startup settings, scan results, every name, ID and cached icon. It cannot see what was drawn. Inspect both screens separately. A preselected icon tests startup focus, not a controller press or game launch.
 
@@ -92,6 +92,12 @@ python3 tests/cemu.py verify "$trial" --layout rows --count 315 --audio both
 
 A recovery pass checks that the console selected Classic, suppressed audio and cleared both markers without changing the prepared preferences or theme. The second pass checks normal startup. Leave the original-menu shortcut for the physical console.
 
+## Desktop startup profiles
+
+Keep the same flags for prepare and verify. Use separate portable directories for the normal and fast profiles. Compare `--count 300`, `--count 500` and `--count 1000` with `--layout classic --theme midnight --audio both`. Add `--fast` to request deferred icon creation. Wait for **Fast grid settled** twice, after 30 and 120 stable frames, and compare counts. Check **Menu first interactive grid** separately from the first frame and the first complete metadata batch. The diagnostic starts at Application construction, after emulator startup. Request `--warm` only on verification of the second run.
+
+For a manual recovery test use `--manual --fast --layout rows --count 30 --audio both`. Verify the quiet Classic recovery view, intact settings and unchanged marker. Remove the fixture marker before testing a normal restart. `--recovery` exercises automatic detection instead. Neither simulation tests a missing executable.
+
 ## Stress the live menu
 
 Use a separate portable profile as above, with the network blocked. The test build disables normal controller input and drives the menu directly on its render thread. **Never install or ship `cemu-stress.rpx`.** Its build directory and executable are separate from the ordinary `men.rpx`. A tagged build refuses this option.
@@ -107,7 +113,7 @@ python3 -B tests/cemu.py prepare "$trial" --rpx cemu-stress.rpx "${options[@]}"
 python3 -B tests/cemu.py verify "$trial" "${options[@]}"
 ```
 
-The profile contains 999 distinct full-size icons and 999 synthetic covers. Keep the emulator in the foreground. This Mac can throttle background rendering severely. Completion depends on rendered frames, so use the log instead of a fixed timer. The driver poisons the video object's storage before construction, checks the synthetic wrapper and last selection, then runs a 192-frame probe followed by ten rounds of 300 rendered frames. The probe repeatedly visits titles 1, 15, 16, 299, 300, 301, 990 and 999. It checks empty results, a full-library A–Z switch, a right D-pad press, narrowing to one title and restoration after clearing an empty search. It separately checks that searching for `99` selects Fixture 990 by word rank, Fixture 099 by name, then Fixture 990 again. The 24 sort timings cover the dense search only. They include rescoring and focus updates, with drawing outside the timer.
+The profile contains 999 distinct full-size icons and 999 synthetic covers. It exercises Continue Playing, opposing directions, the system dashboard and Diagnostics before the search trace. Keep the emulator in the foreground. This Mac can throttle background rendering severely. Completion depends on rendered frames, so use the log instead of a fixed timer. The driver poisons the video object's storage before construction, checks the synthetic wrapper and last selection, then runs a 192-frame probe followed by ten rounds of 300 rendered frames. The probe repeatedly visits titles 1, 15, 16, 299, 300, 301, 990 and 999. It checks empty results, a full-library A–Z switch, a right D-pad press, narrowing to one title and restoration after clearing an empty search. It separately checks that searching for `99` selects Fixture 990 by word rank, Fixture 099 by name, then Fixture 990 again. The 24 sort timings cover the dense search only. They include rescoring and focus updates, with drawing outside the timer.
 
 During the ten rounds the driver sends GamePad X, ZL, ZR and B through the normal menu update path. Selection jumps and query changes use the launcher's own actions. It never presses Start, requests a handoff or simulates a physical controller or software keyboard.
 

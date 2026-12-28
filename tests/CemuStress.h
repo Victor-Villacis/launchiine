@@ -21,7 +21,7 @@ class CemuStress : private GuiController {
     static constexpr unsigned WINDOW = 300;
     static constexpr unsigned ROUNDS = 10;
     unsigned frame = 0, rounds = 0, swaps = 0, dialogs = 0, queries = 0, jumps = 0;
-    unsigned trace = 0;
+    unsigned trace = 0, desktop = 0;
     FrameMetrics sorting;
     unsigned imageRefs = 0, soundRefs = 0;
     bool started = false, failed = false, initialTv = false;
@@ -134,6 +134,46 @@ public:
             initialTv = window.gridOnTv;
             started   = true;
             DEBUG_FUNCTION_LINE("Stress begin");
+        }
+        // Render each new dialog on both screens and exercise the actual
+        // direction dispatch. Never confirm or launch a fixture.
+        if (desktop < 120) {
+            lastData = data;
+            data     = {};
+            switch (desktop++) {
+                case 0: {
+                    auto recent = std::make_shared<const std::vector<uint64_t>>(std::vector<uint64_t>{FIRST, FIRST + 1, FIRST + 2});
+                    window.openContinuePlaying(recent);
+                    check(window.menuActions.detail.find("1 / 3") == 0, "carousel open");
+                    break;
+                }
+                case 16:
+                case 32:
+                case 48: {
+                    data.buttons_d = desktop == 17 ? GuiTrigger::BUTTON_RIGHT : desktop == 33 ? GuiTrigger::BUTTON_LEFT | GuiTrigger::BUTTON_RIGHT
+                                                                                              : GuiTrigger::BUTTON_LEFT;
+                    check(!window.isInputBlocked(), "carousel cooldown");
+                    window.update(this);
+                    check(window.menuActions.detail.find(desktop == 49 ? "1 / 3" : "2 / 3") == 0, "carousel movement");
+                    break;
+                }
+                case 64:
+                    window.openSystemDashboard();
+                    check(window.menuActions.hint.find("GamePad") != std::string::npos, "system dashboard");
+                    break;
+                case 80:
+                    window.openDiagnostics();
+                    check(window.menuActions.label(2) == "Frame pacing and icons", "frame metrics");
+                    break;
+                case 96:
+                    window.closeListMenu();
+                    break;
+                case 119:
+                    check(!window.dialogActive() && !window.isInputBlocked(), "desktop dismiss");
+                    DEBUG_FUNCTION_LINE("Stress desktop carousel and dashboard complete");
+                    break;
+            }
+            return;
         }
         if (trace < 192) return probe(window);
         if (frame == WINDOW) {

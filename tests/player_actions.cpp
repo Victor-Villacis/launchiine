@@ -1,12 +1,14 @@
 // Run the production player dialogs against in-memory console services.
 // Keep WPAD decoding and persistence in their own lower-level tests.
 #include "game/PlayStats.h"
+#include "game/UsbStatus.h"
 #include "gui/SearchUi.h"
 #include "game/QuickSettings.h"
 #include "game/TitleId.h"
 #include "menu/MenuActions.h"
 #include "system/ControllerLabels.h"
 #include <cassert>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 
@@ -46,6 +48,44 @@ namespace Controllers {
     void activate(int channel) { assert(channel == -1); }
     void refresh() {}
 }
+// Service doubles only. The dashboard reads a snapshot, without connecting
+// or touching a real path. Failures must leave the other fields usable.
+struct OSCalendarTime {
+    int tm_hour, tm_min;
+} calendar{8, 5};
+int OSGetTime() { return 0; }
+void OSTicksToCalendarTime(int, OSCalendarTime *value) { *value = calendar; }
+using BOOL = bool;
+int networkInit = 0, networkCheck = 0, networkClients = 0;
+bool connected = true;
+int ACInitialize() { if (!networkInit) ++networkClients; return networkInit; }
+int ACIsApplicationConnected(BOOL *result) { assert(networkClients == 1); *result = connected; return networkCheck; }
+void ACFinalize() { --networkClients; }
+bool NNResult_IsFailure(int status) { return status != 0; }
+struct FSClient {};
+struct FSCmdBlock {};
+constexpr int FS_ERROR_FLAG_ALL = 1, FS_STATUS_OK = 0;
+int clients = 0, added = 0, calls = 0, failAt = 0;
+void *memalign(size_t alignment, size_t bytes) {
+    void *p = nullptr;
+    return posix_memalign(&p, alignment, bytes) == 0 ? p : nullptr;
+}
+void FSInit() {}
+int FSAddClient(FSClient *, int) { if (!added) ++clients; return added; }
+void FSDelClient(FSClient *, int) { --clients; }
+void FSInitCmdBlock(FSCmdBlock *) {}
+int FSGetFreeSpaceSize(FSClient *, FSCmdBlock *, char *path, uint64_t *size, int flags) {
+    assert(clients == 1 && flags == FS_ERROR_FLAG_ALL);
+    ++calls;
+    if (calls == failAt) return -1;
+    const std::string volume(path);
+    if (volume == "/vol/storage_usb02") *size = 490ULL << 30;
+    else if (volume == "/vol/storage_usb01") *size = 54ULL << 30;
+    else if (volume == "/vol/external01") *size = 1;
+    else { assert(volume == "/vol/storage_mlc01"); *size = 0; }
+    return 0;
+}
+
 bool paired = false;
 void SYSSwitchToSyncControllerOnHBM() { paired = true; }
 
@@ -74,6 +114,8 @@ struct MainWindow {
     } drc;
     Grid *activeGrid() { return &drc; }
     struct {
+        UsbStatus status;
+        UsbStatus usbStatus() const { return status; }
         std::vector<Title *> titles;
         const auto &snapshot() const { return titles; }
         void setFocusTitle(uint64_t id) { assert(id == game); }
@@ -128,6 +170,8 @@ struct MainWindow {
     void openLauncherUpdates() {}
     void openUsbStatus(MenuActions::Action) {}
     void showNotice(std::string) { assert(false); }
+    int resets = 0;
+    void resetStartupFocus() { ++resets; }
     void setMusicEnabled(bool) {}
     void refreshFolderViews(const std::vector<uint64_t> &ids, std::string) { assert(ids.at(0) == game); }
     std::string gridLabel(uint64_t id) { return titleIdText(id); }
@@ -200,7 +244,51 @@ static void searchTools() {
 }
 
 
+static void systemSnapshot() {
+    MainWindow w;
+    w.openSystemDashboard();
+    assert(w.menu.hint.find("08:05") != std::string::npos && w.menu.hint.find("Network connected") != std::string::npos);
+    assert(!calls && !networkClients);
+    w.pick("Storage and free space");
+    assert(calls == 2 && !clients && w.menu.detail == "USB status unknown");
+    assert(w.menu.hint.find("0.0 GiB") != std::string::npos && w.menu.hint.find("<0.1 GiB") != std::string::npos);
+    connected = false;
+    w.pick("System dashboard");
+    assert(w.menu.hint.find("Network offline") != std::string::npos);
+    w.gameList.status.volume = UsbStatus::Volume::Mount;
+    std::strcpy(w.gameList.status.mountPath.data(), "/vol/storage_usb02");
+    failAt = 4;
+    w.pick("Storage and free space");
+    assert(calls == 5 && !clients && w.menu.detail.find("490.0 GiB") != std::string::npos && w.menu.hint.find("SD unknown") != std::string::npos);
+    networkCheck = -1;
+    w.pick("System dashboard");
+    assert(!networkClients && w.menu.hint.find("Network unknown") != std::string::npos);
+    w.gameList.status.error = UsbStatus::Error::List;
+    w.pick("Storage and free space");
+    assert(calls == 7 && !clients && w.menu.detail == "USB scan failed");
+    calendar = {24, 1};
+    networkInit = -1;
+    w.pick("System dashboard");
+    assert(!networkClients && w.menu.hint.find("--:--") != std::string::npos);
+    added = -1;
+    w.pick("Storage and free space");
+    assert(calls == 7 && !clients && w.menu.hint.find("Console unknown") != std::string::npos);
+    calendar = {23, 59};
+    assert(DashboardStatus::clock() == "23:59");
+    assert(DashboardStatus::format((1ULL << 40) + (1ULL << 29)) == "1024.5 GiB");
+    added = networkInit = networkCheck = 0;
+    auto &status = w.gameList.status;
+    status.error = UsbStatus::Error::None;
+    status.mountPath = {};
+    assert(!DashboardStatus::freeSpace(status).usb && calls == 9 && !clients);
+    std::strcpy(status.mountPath.data(), "/vol/storage_usb01");
+    assert(DashboardStatus::freeSpace(status).usb == (54ULL << 30) && calls == 12 && !clients);
+    status.volume = UsbStatus::Volume::Device;
+    assert(!DashboardStatus::freeSpace(status).usb && calls == 14 && !clients);
+}
+
 int main() {
+    systemSnapshot();
     searchTools();
     MainWindow w;
     Title a{game, "USB game", true}, b{game + 1, "Internal", false};
@@ -220,10 +308,10 @@ int main() {
     w.openDashboardSettings();
     w.pick("Use my own library");
     w.pick(w.menu.label(w.focus));
-    assert(!QuickSettings::personal());
+    assert(!QuickSettings::personal() && !w.resets);
     w.pick("Use my own library");
     w.pick("Use personal settings");
-    assert(QuickSettings::personal());
+    assert(QuickSettings::personal() && w.resets == 1);
     w.pick("Rows");
     assert(QuickSettings::get().layout == QuickSettings::Layout::Rows);
 

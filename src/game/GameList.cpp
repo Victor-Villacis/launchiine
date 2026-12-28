@@ -421,6 +421,49 @@ void GameList::queueEvent(PendingEvent &&event) {
     pendingEvents.push_back(std::move(event));
 }
 
+void GameList::uploadIcon(gameInfo *info, const IconBytes &icon) {
+    ++uploads;
+    auto *image = new GuiImageData(icon.data(), icon.size(), GX2_TEX_CLAMP_MODE_MIRROR);
+    if (!image->getTexture()) {
+        DEBUG_FUNCTION_LINE("%016llX: creating the texture failed", info->titleId);
+        delete image;
+        return;
+    }
+    info->imageData = image;
+    ++iconCount;
+    iconBytes += icon.size();
+}
+
+void GameList::uploadVisible(uint64_t selected, const std::vector<uint64_t> &visible) {
+    if (!lazyIcons || pausedLoading || waiting.empty()) return;
+    if (!visibilityDirty && selected == lastSelection && visible == lastVisible) return;
+    lastSelection   = selected;
+    lastVisible     = visible;
+    visibilityDirty = false;
+
+    // Only inspect the active viewport. Unseen artwork shares the worker's
+    // validated bytes. Do not create GX2 resources on the background thread.
+    auto visit = [&](uint64_t id) {
+        auto entry = waiting.find(id);
+        if (entry == waiting.end()) return;
+        if (uploads >= MAX_TEXTURES_PER_FRAME) {
+            visibilityDirty = true;
+            return;
+        }
+        auto *info       = entry->second.first;
+        const auto &icon = entry->second.second;
+        uploadIcon(info, icon);
+        waitingBytes -= icon.size();
+        waiting.erase(entry);
+        titleUpdated(info);
+    };
+    visit(selected);
+    for (const auto id : visible) {
+        visit(id);
+        if (visibilityDirty) break;
+    }
+}
+
 void GameList::pollEvents() {
     // Swap batches in constant time. A backlog spans frames and keeps its
     // place ahead of the worker's next batch, including readiness markers.
@@ -431,14 +474,13 @@ void GameList::pollEvents() {
 
     //! Creating a texture costs a few ms (decode + convert), limit it per frame.
     //! None while paused (a title is being launched).
-    constexpr int MAX_TEXTURES_PER_FRAME = 3;
-    int texturesCreated                  = pausedLoading ? MAX_TEXTURES_PER_FRAME : 0;
-
-    while (!renderQueue.empty()) {
+    uploads                       = 0;
+    constexpr size_t MAX_DEFERRED = 64 * 1024 * 1024;
+    unsigned processed            = 0;
+    while (!renderQueue.empty() && (!lazyIcons || processed++ < 48)) {
         PendingEvent &event = renderQueue.front();
-        if (event.iconTga && texturesCreated >= MAX_TEXTURES_PER_FRAME) {
-            break; // next frame
-        }
+        const bool defer    = lazyIcons && event.iconTga && waiting.size() < MAX_CACHE_RECORDS && event.iconTga.size() <= MAX_DEFERRED - waitingBytes;
+        if (event.iconTga && (pausedLoading || (!defer && uploads >= MAX_TEXTURES_PER_FRAME))) break;
 
         switch (event.type) {
             case PendingEvent::DETAILS_READY:
@@ -458,20 +500,14 @@ void GameList::pollEvents() {
                     info->longName    = std::move(event.longName);
                     info->productCode = std::move(event.productCode);
                 }
-                if (event.iconTga) {
-                    texturesCreated++;
-                    if (info->imageData == nullptr) {
-                        DEBUG_FUNCTION_LINE_VERBOSE("%016llX: creating texture", info->titleId);
-                        auto *imageData = new GuiImageData(event.iconTga.data(), event.iconTga.size(), GX2_TEX_CLAMP_MODE_MIRROR);
-                        if (imageData->getTexture() != nullptr) {
-                            DEBUG_FUNCTION_LINE_VERBOSE("%016llX: texture ok", info->titleId);
-                            info->imageData = imageData;
-                            ++iconCount;
-                            iconBytes += event.iconTga.size();
-                        } else {
-                            DEBUG_FUNCTION_LINE("%016llX: creating the texture failed", info->titleId);
-                            delete imageData;
-                        }
+                if (event.iconTga && !info->imageData && !waiting.count(info->titleId)) {
+                    if (defer) {
+                        waitingBytes += event.iconTga.size();
+                        waiting.emplace(info->titleId, std::make_pair(info, std::move(event.iconTga)));
+                        visibilityDirty = true;
+                        if (!event.hasName) break;
+                    } else {
+                        uploadIcon(info, event.iconTga);
                     }
                 }
                 titleUpdated(info);
@@ -485,7 +521,8 @@ void GameList::pollEvents() {
 namespace {
     // Query the same read-only MCP session as the title list. Never select,
     // mount or write to a drive. A device may be listed before its mount path.
-    UsbStatus::Volume usbVolume(int32_t mcp) {
+    UsbStatus::Volume usbVolume(int32_t mcp, UsbStatus::MountPath &mount) {
+        mount                    = {};
         using Volume             = UsbStatus::Volume;
         constexpr int CAPACITY   = 16;
         constexpr size_t BYTES   = sizeof(MCPDevice) * CAPACITY;
@@ -505,18 +542,26 @@ namespace {
         for (int i = 0; i < count; ++i) {
             const auto &device = devices[i];
             const std::string_view path(device.path, strnlen(device.path, sizeof(device.path)));
-            if (path.rfind(usbPath, 0) == 0 && path.size() < sizeof(device.path) &&
+            if (path.rfind(usbPath, 0) == 0 && path.size() > usbPath.size() && path.size() < sizeof(device.path) &&
                 path.find_first_not_of("0123456789", usbPath.size()) == std::string_view::npos) {
-                return Volume::Mount;
-            }
-            if (memcmp(device.type, "usb", 3) == 0) {
+                // A full list may omit a second mount. Report detection but
+                // never attribute space to a guessed or truncated volume.
+                if (count == CAPACITY || path.size() >= mount.size() || (mount[0] && path != mount.data())) {
+                    mount = {};
+                    return Volume::Mount;
+                }
+                memcpy(mount.data(), path.data(), path.size());
+                result = Volume::Mount;
+            } else if (result != Volume::Mount && memcmp(device.type, "usb", 3) == 0) {
                 result = Volume::Device;
             }
         }
         return result;
     }
 
-    UsbStatus::Error readSnapshot(std::vector<MCPTitleListType> &titles, UsbStatus::Volume &volume) {
+    UsbStatus::Error readSnapshot(std::vector<MCPTitleListType> &titles, UsbStatus &usb) {
+        usb.volume     = UsbStatus::Volume::Unknown;
+        usb.mountPath  = {};
         using Error    = UsbStatus::Error;
         const auto mcp = MCP_Open();
         if (mcp < 0) {
@@ -529,7 +574,7 @@ namespace {
             ~Session() { MCP_Close(handle); }
         } session{mcp};
 
-        volume             = usbVolume(mcp);
+        usb.volume         = usbVolume(mcp, usb.mountPath);
         int32_t titleCount = MCP_TitleCount(mcp);
         if (titleCount < 0) {
             DEBUG_FUNCTION_LINE("MCP_TitleCount failed: %08X", titleCount);
@@ -662,10 +707,9 @@ private:
     std::vector<MCPTitleListType> scanTitles() {
         ++usb.scans;
         usb.finished = scan.finished();
-        usb.volume   = UsbStatus::Volume::Unknown;
         std::vector<MCPTitleListType> titles;
         const auto before = OSGetTime();
-        usb.error         = readSnapshot(titles, usb.volume);
+        usb.error         = readSnapshot(titles, usb);
         const auto after  = OSGetTime();
         usb.durationMs    = OSTicksToMilliseconds(after - before);
         usb.elapsedMs     = OSTicksToMilliseconds(after - start);
@@ -712,12 +756,13 @@ private:
             if (!id || list.byId.count(id) || newIds.count(id)) {
                 continue;
             }
-            auto info      = std::make_unique<gameInfo>();
-            info->titleId  = id;
-            info->appType  = title.appType;
-            info->gamePath = fixedString(title.path, sizeof(title.path));
-            info->mcpInfo  = title;
-            auto it        = names.find(id);
+            auto info            = std::make_unique<gameInfo>();
+            info->titleId        = id;
+            info->appType        = title.appType;
+            info->gamePath       = fixedString(title.path, sizeof(title.path));
+            info->mcpInfo        = title;
+            info->discoveredLate = usb.successfulScans > 1;
+            auto it              = names.find(id);
             if (it != names.end()) {
                 info->name        = it->second.name;
                 info->longName    = it->second.longName;

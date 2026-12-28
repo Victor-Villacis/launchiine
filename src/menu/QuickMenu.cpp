@@ -1,3 +1,4 @@
+#include "GameSuggestions.h"
 #include "MainWindow.h"
 #include "game/Folders.h"
 #include "game/Sounds.h"
@@ -88,28 +89,37 @@ void MainWindow::openQuickMenu(bool fromSettings) {
     quickFromSettings = fromSettings;
     const auto &prefs = QuickSettings::get();
     const auto id     = activeGrid()->getSelectedGame();
-    auto order        = std::make_shared<const std::vector<uint64_t>>(activeGrid()->getDisplayOrder());
     MenuActions menu;
     if (fromSettings) menu.back = [this] { openSettings(); };
     menu.detail = id ? gridLabel(id) : "Choose a game to add a favorite";
-    menu.add("Favorites   (" + std::to_string(prefs.favorites.size()) + ")", [this] { openSavedTitles(false); });
-    if (prefs.history) menu.add("Recent launches   (" + std::to_string(prefs.recent.size()) + ")", [this] { openSavedTitles(true); });
-    // Pick the last available game other than the highlighted title. Keep
-    // one explicit Start confirmation and bind the ID even if USB arrives.
-    if (prefs.history) {
-        for (auto previous : prefs.recent) {
-            if (id == previous || !isCatalogTitleId(previous) || !gameList.getGameInfo(previous)) continue;
+    // Bind a small snapshot to the displayed labels. A late USB title
+    // must never replace the game under a button in an open dialog.
+    auto games = GameSuggestions::recentGames(prefs, [this](uint64_t game) { return gameList.getGameInfo(game) != nullptr; });
+    if (!games.empty()) {
+        auto titles = std::make_shared<const std::vector<uint64_t>>(std::move(games));
+        menu.add("Continue Playing   ·   " + gridLabel(titles->front()), [this, titles] { openContinuePlaying(titles); });
+        for (auto previous : *titles) {
+            if (previous == id) continue;
             menu.add("Previous game   ·   " + gridLabel(previous), [this, previous] { openSavedTitle(true, previous); });
             break;
         }
+    } else if (prefs.history) {
+        menu.add("Recent launches   (" + std::to_string(prefs.recent.size()) + ")", [this] { openSavedTitles(true); });
     }
+    menu.add("Favorites   (" + std::to_string(prefs.favorites.size()) + ")", [this] { openSavedTitles(false); });
     if (QuickMenu::eligible(id)) {
         menu.add(favoriteLabel(id), [this, id] { changeFavorite(id, [this] { openQuickMenu(quickFromSettings); }); });
     }
-    const auto count = QuickMenu::pages(order->size());
+    // The full order only belongs to the actual page chooser. Opening
+    // the Quick menu needs just two scalar values, even at 1,000 tiles.
+    const auto count = activeGrid()->pageCount();
     if (count > 1) {
-        const auto page = QuickMenu::current(*order, id);
-        menu.add("Jump to page   ·   " + std::to_string(page + 1) + " / " + std::to_string(count), [this, order] { choosePage(order); });
+        const auto page = std::max(0, activeGrid()->resultPosition()) / GamePicker::PER_PAGE;
+        menu.add("Jump to page   ·   " + std::to_string(page + 1) + " / " + std::to_string(count), [this] {
+            auto order = std::make_shared<const std::vector<uint64_t>>(activeGrid()->getDisplayOrder());
+            if (order->empty()) return showNotice("Library changed. Choose a page again.");
+            choosePage(order);
+        });
     }
     menu.add("Search library", [this] {
         onFolderName          = {};
@@ -118,6 +128,7 @@ void MainWindow::openQuickMenu(bool fromSettings) {
     if (activeGrid()->isSearching()) menu.add("Refine results", [this] { openSearchTools(); });
     else if (!prefs.pinnedSearch.empty())
         menu.add("Pinned search   ·   " + prefs.pinnedSearch, [this] { applySearch(QuickSettings::get().pinnedSearch); });
+    menu.add("Discover games", [this] { openSuggestions(false); });
     menu.add("Menu preferences", [this] { openPreferences(); });
     openListMenu("Quick menu", std::move(menu));
 }
@@ -161,6 +172,77 @@ void MainWindow::jumpToId(uint64_t id) {
     Sounds::play(Sounds::Id::Page);
 }
 
+void MainWindow::openContinuePlaying(GridSnapshot titles, size_t slot) {
+    const auto &prefs = QuickSettings::get();
+    if (!prefs.history || !titles || slot >= titles->size()) return openQuickMenu(quickFromSettings);
+    const auto id = titles->at(slot);
+    if (!GameSuggestions::contains(prefs.recent, id) || !isCatalogTitleId(id)) return openQuickMenu(quickFromSettings);
+
+    MenuActions menu;
+    menu.back                = [this] { openQuickMenu(quickFromSettings); };
+    auto *info               = gameList.getGameInfo(id);
+    const auto count         = titles->size();
+    const std::string device = info ? storageLabel(*info) : "Missing";
+    menu.detail              = std::to_string(slot + 1) + " / " + std::to_string(count) + "   ·   " + device + "   ·   " + titleIdText(id);
+    menu.hint                = count > 1 ? "Left / Right to browse · Starts normally" : "Opens the game from its normal start screen";
+    if (info) {
+        menu.add("Start", [this, id] { OnGameLaunchSplashScreen(nullptr, id); });
+    } else {
+        menu.add("Check again", [this, titles, slot] { openContinuePlaying(titles, slot); });
+    }
+    if (count > 1) {
+        const auto next = (slot + 1) % count;
+        menu.rightRow   = menu.size();
+        menu.add("Next   ·   " + gridLabel(titles->at(next)), [this, titles, next] { openContinuePlaying(titles, next); });
+        if (count == 2) {
+            menu.leftRow = menu.rightRow;
+        } else {
+            const auto previous = slot ? slot - 1 : count - 1;
+            menu.leftRow        = menu.size();
+            menu.add("Previous   ·   " + gridLabel(titles->at(previous)), [this, titles, previous] { openContinuePlaying(titles, previous); });
+        }
+    }
+    menu.add("All recent launches", [this, id] { openSavedTitles(true, id); });
+    menu.add(favoriteLabel(id), [this, titles, slot, id] {
+        changeFavorite(id, [this, titles, slot] { openContinuePlaying(titles, slot); });
+    });
+    openListMenu(gridLabel(id), std::move(menu));
+}
+
+void MainWindow::openSuggestions(bool arrivals, uint64_t focus) {
+    MenuActions menu;
+    menu.back     = [this] { openQuickMenu(quickFromSettings); };
+    int32_t index = 0;
+    auto add      = [&](uint64_t id, const std::string &reason) {
+        if (id == focus) index = menu.size();
+        menu.add(reason + "   ·   " + gridLabel(id), [this, arrivals, id] { openSavedEntry(id, [this, arrivals, id] { openSuggestions(arrivals, id); }); });
+    };
+    if (arrivals) {
+        // Only the loader's live snapshots can supply this shelf. These
+        // are late detections, never inferred dates of installation.
+        const auto titles = gameList.snapshot();
+        for (auto it = titles.rbegin(); it != titles.rend() && menu.size() < QuickSettings::MAX_RECENT; ++it) {
+            const auto *game = *it;
+            if (game->discoveredLate && isCatalogTitleId(game->titleId)) add(game->titleId, storageLabel(*game));
+        }
+        menu.detail = menu.size() ? "Up to 12 found after the first scan" : "No later arrivals yet";
+        menu.hint   = "Discovery order can differ from install date";
+        menu.add("Refresh", [this] { openSuggestions(true); });
+        menu.add("For you", [this] { openSuggestions(false); });
+    } else {
+        const auto &prefs = QuickSettings::get();
+        const auto picks  = GameSuggestions::suggest(
+                 prefs, QuickSettings::personal(),
+                 [this](uint64_t id) { return gameList.getGameInfo(id) != nullptr; }, PlayStats::mostPlayed);
+        for (auto id : picks) add(id, QuickMenu::favorite(prefs, id) ? "Favorite" : "Most played");
+        menu.detail = picks.empty() ? "No other games to suggest yet" : prefs.history ? "Games outside your recent list"
+                                                                                      : "From your favorites";
+        menu.hint   = prefs.history && QuickSettings::personal() ? "Favorites and available local play records" : "Add favorites from the Quick menu";
+        menu.add("Later arrivals", [this] { openSuggestions(true); });
+    }
+    openListMenu(arrivals ? "Later arrivals" : "For you", std::move(menu), index);
+}
+
 void MainWindow::openSavedTitles(bool recent, uint64_t focus) {
     const auto &prefs = QuickSettings::get();
     const auto &ids   = recent ? prefs.recent : prefs.favorites;
@@ -181,8 +263,13 @@ void MainWindow::openSavedTitles(bool recent, uint64_t focus) {
 }
 
 void MainWindow::openSavedTitle(bool recent, uint64_t id) {
+    openSavedEntry(id, [this, recent, id] { openSavedTitles(recent, id); });
+}
+
+void MainWindow::openSavedEntry(uint64_t id, MenuActions::Action back) {
+    if (!QuickMenu::eligible(id)) return back();
     MenuActions menu;
-    menu.back   = [this, recent, id] { openSavedTitles(recent, id); };
+    menu.back   = std::move(back);
     auto *info  = gameList.getGameInfo(id);
     menu.detail = titleIdText(id);
     if (info) {
@@ -190,7 +277,7 @@ void MainWindow::openSavedTitle(bool recent, uint64_t id) {
         menu.add("Start", [this, id] { OnGameLaunchSplashScreen(nullptr, id); });
     } else {
         menu.hint = "Missing from the current scan";
-        menu.add("Check again", [this, recent, id] { openSavedTitle(recent, id); });
+        menu.add("Check again", [this, id, back = menu.back] { openSavedEntry(id, back); });
     }
     if (info || QuickMenu::favorite(QuickSettings::get(), id)) {
         menu.add(favoriteLabel(id), [this, id, back = menu.back] { changeFavorite(id, back); });
@@ -237,6 +324,9 @@ void MainWindow::openPreferences(int32_t focus) {
     } else {
         option(toggle("Recent launches", false), [] { return QuickSettings::setHistory(true); });
     }
+    if (QuickSettings::usingPrevious()) menu.detail = "Previous settings · read only";
+    menu.hint = "Skip fade · audio starts after the grid";
+    option(toggle("Fast startup (next boot)", prefs.ultraFast), [enabled = !prefs.ultraFast] { return QuickSettings::setUltraFast(enabled); });
     openListMenu("Menu preferences", std::move(menu), focus);
 }
 

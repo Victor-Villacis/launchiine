@@ -81,12 +81,20 @@ Application::Application()
     const auto &prefs = QuickSettings::get();
     DEBUG_FUNCTION_LINE("Menu layout: %s", prefs.layout == QuickSettings::Layout::Rows ? "rows" : prefs.layout == QuickSettings::Layout::Covers ? "covers"
                                                                                                                                                 : "classic");
-    if (prefs.music) loadMusic();
-    if (prefs.effects) Sounds::init();
-    if (bgMusic) bgMusic->Play();
+    audioPending = prefs.ultraFast && (prefs.music || prefs.effects);
+    if (!audioPending) startMenuAudio();
     if (!prefs.music && !prefs.effects) DEBUG_FUNCTION_LINE("Audio disabled at startup");
 
     ProcUIInit(OSSavesDone_ReadyToRelease);
+}
+
+void Application::startMenuAudio() {
+    const auto &prefs = QuickSettings::get();
+    if (prefs.music && !bgMusic) {
+        loadMusic();
+        if (bgMusic) bgMusic->Play();
+    }
+    if (prefs.effects) Sounds::init();
 }
 
 void Application::loadMusic() {
@@ -240,16 +248,23 @@ bool Application::procUI() {
 void Application::executeThread() {
     DEBUG_FUNCTION_LINE("Entering main loop, cores=%u render_core=%u budget_us=%u", OSGetCoreCount(), OSGetCoreId(), FrameMetrics::BUDGET_US);
     uint32_t renderedFrames = 0;
+    OSTime previousStart    = 0;
     bool reportedLibrary    = false;
-    bool reportedDetails    = false;
+    bool reportedDetails = false, interactive = false;
+    uint32_t stableFrames = 0, previousIcons = 0;
+    size_t previousDeferred = 0;
+    const bool fast         = QuickSettings::get().ultraFast;
 
     //! main GX2 loop (60 Hz cycle with max priority on core 1)
     while (!exitApplication) {
         if (!procUI()) {
+            previousStart = 0;
             continue;
         }
 
         OSTime frameStart = OSGetTime();
+        if (previousStart) mainWindow->recordInterval(OSTicksToMicroseconds(frameStart - previousStart));
+        previousStart = frameStart;
         mainWindow->process(video);
         OSTime processDone = OSGetTime();
 
@@ -313,6 +328,21 @@ void Application::executeThread() {
             reportedDetails = true;
             DEBUG_FUNCTION_LINE("Menu first details batch at %lld ms, %u titles", OSTicksToMilliseconds(frameEnd - startedAt), (unsigned) mainWindow->readyTitles());
         }
+        if (!interactive && mainWindow->gridInteractive()) {
+            interactive = true;
+            DEBUG_FUNCTION_LINE("Menu first interactive grid at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
+        }
+        if (fast && reportedDetails) {
+            const auto uploaded = mainWindow->uploadedIcons();
+            const auto deferred = mainWindow->deferredIcons();
+            if (uploaded != previousIcons || deferred != previousDeferred) {
+                previousIcons    = uploaded;
+                previousDeferred = deferred;
+                stableFrames     = 0;
+            } else if (stableFrames < 120 && (++stableFrames == 30 || stableFrames == 120)) {
+                DEBUG_FUNCTION_LINE("Fast grid settled: %u textures, %u deferred", uploaded, (unsigned) deferred);
+            }
+        }
         if (mainWindow->recordFrame(OSTicksToMicroseconds(frameEnd - frameStart))) {
             DEBUG_FUNCTION_LINE("Slow frame: %lld ms (process %lld, input %lld, GamePad %lld, TV %lld, TV done %lld)", OSTicksToMilliseconds(frameEnd - frameStart),
                                 OSTicksToMilliseconds(processDone - frameStart), OSTicksToMilliseconds(inputDone - processDone),
@@ -320,6 +350,14 @@ void Application::executeThread() {
         }
 
         video->waitForVSync();
+        // Keep decoder startup off the critical path to the first usable
+        // frame. Empty libraries and the account picker still get audio.
+        if (audioPending && (interactive || renderedFrames >= 119) && mainWindow->canStartAudio()) {
+            audioPending      = false;
+            const auto before = OSGetTime();
+            startMenuAudio();
+            DEBUG_FUNCTION_LINE("Deferred audio startup took %lld ms", OSTicksToMilliseconds(OSGetTime() - before));
+        }
 
         //! GUI objects removed during the last frames are deleted here, on this thread
         AsyncExecutor::processDeletes();
