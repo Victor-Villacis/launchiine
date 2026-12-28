@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,13 @@ namespace QuickSettings {
     namespace {
         constexpr const char *DIRECTORY = "fs:/vol/external01/wiiu/launchiine";
         constexpr size_t MAX_BYTES      = 2048;
+
+        // Off is encoded by the original v1–v4 formats.
+        constexpr std::pair<Plaza, std::string_view> PLAZA_MODES[] = {
+                {Plaza::Background, "plaza=background\n"},
+                {Plaza::Companion, "plaza=companion\n"},
+                {Plaza::Both, "plaza=both\n"},
+                {Plaza::Gallery, "plaza=gallery\n"}};
 
         bool eligible(uint64_t id) {
             return isCatalogTitleId(id) || isHomebrewTitle(id);
@@ -50,16 +58,23 @@ namespace QuickSettings {
 
         std::string encode(const State &state) {
             // Keep files with the original defaults readable by earlier builds.
-            std::string text  = "quick-v1\n";
             const bool pinned = !state.pinnedSearch.empty();
-            if (state.ultraFast || pinned || state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) {
-                text = state.ultraFast ? "quick-v4\nlayout=" : pinned ? "quick-v3\nlayout="
-                                                                      : "quick-v2\nlayout=";
+            unsigned version  = 1;
+            if (state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) version = 2;
+            if (pinned) version = 3;
+            if (state.ultraFast) version = 4;
+            if (state.plaza != Plaza::Off) version = 5;
+            std::string text = "quick-v" + std::to_string(version) + "\n";
+            if (version >= 2) {
+                text += "layout=";
                 text += state.layout == Layout::Classic ? "classic\n" : state.layout == Layout::Rows ? "rows\n"
                                                                                                      : "covers\n";
                 text += "first=";
                 text += state.firstRow == FirstRow::Favorites ? "favorites\n" : state.firstRow == FirstRow::Recent ? "recent\n"
                                                                                                                    : "library\n";
+            }
+            for (const auto &[mode, line] : PLAZA_MODES) {
+                if (state.plaza == mode) text += line;
             }
             if (state.ultraFast) text += "fast=1\n";
             if (pinned) text += "pin=" + state.pinnedSearch + "\n";
@@ -113,9 +128,11 @@ namespace QuickSettings {
         // overwrite a future version, an unknown field or a truncated file.
         bool decode(std::string_view text, State &out) {
             State state;
-            const bool v4 = consume(text, "quick-v4\nlayout=");
-            const bool v3 = !v4 && consume(text, "quick-v3\nlayout=");
-            if (v4 || v3 || consume(text, "quick-v2\nlayout=")) {
+            if (!consume(text, "quick-v") || text.size() < 2 || text[0] < '1' || text[0] > '5' || text[1] != '\n') return false;
+            const int version = text[0] - '0';
+            text.remove_prefix(2);
+            if (version >= 2) {
+                if (!consume(text, "layout=")) return false;
                 if (consume(text, "rows\n")) state.layout = Layout::Rows;
                 else if (consume(text, "covers\n"))
                     state.layout = Layout::Covers;
@@ -126,15 +143,20 @@ namespace QuickSettings {
                     state.firstRow = FirstRow::Library;
                 else if (!consume(text, "first=favorites\n"))
                     return false;
-            } else if (!consume(text, "quick-v1\n")) {
-                return false;
             }
-            if (v4) {
-                if (!consume(text, "fast=1\n")) return false;
-                state.ultraFast = true;
+            if (version == 5) {
+                for (const auto &[mode, line] : PLAZA_MODES) {
+                    if (consume(text, line)) {
+                        state.plaza = mode;
+                        break;
+                    }
+                }
+                if (state.plaza == Plaza::Off) return false;
             }
-            const bool pinned = (v3 || v4) && consume(text, "pin=");
-            if (v3 && !pinned) return false;
+            state.ultraFast = version >= 4 && consume(text, "fast=1\n");
+            if (version == 4 && !state.ultraFast) return false;
+            const bool pinned = version >= 3 && consume(text, "pin=");
+            if (version == 3 && !pinned) return false;
             if (pinned) {
                 const auto end = text.find('\n');
                 if (end == text.npos || !validPin(text.substr(0, end))) return false;
@@ -359,6 +381,11 @@ namespace QuickSettings {
 
     bool setLayout(Layout value) {
         return (value == Layout::Classic || value == Layout::Rows || value == Layout::Covers) && set(&State::layout, value);
+    }
+
+    bool setPlaza(Plaza value) {
+        if (value != Plaza::Off && std::none_of(std::begin(PLAZA_MODES), std::end(PLAZA_MODES), [value](const auto &mode) { return mode.first == value; })) return false;
+        return set(&State::plaza, value);
     }
 
     bool setFirstRow(FirstRow value) {

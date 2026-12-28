@@ -4,7 +4,7 @@
 
 Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is running. Browse a large library on the GamePad or TV, search across folders, and see the selected game's cover and details on the other screen. Its own 15-icon pages let you browse past the original menu's 300-icon cutoff. Switching back leaves the original menu and its limit in place.
 
-**Beta for hardware testing.** Host tests exercise navigation through 700 entries, deferred icon scheduling through 1,000, and launch decisions around the 300-title boundary. This fork still needs testing on a physical Wii U. Start with your existing library and a known-working game. Listing a title cannot establish that it will launch, repair damaged data or restore a missing purchase authorization.
+**Beta for hardware testing.** Host tests exercise page edges through 4,096 entries, deferred icon scheduling through 1,000, and launch decisions around the 300-title boundary. This fork still needs testing on a physical Wii U. Start with your existing library and a known-working game. Listing a title cannot establish that it will launch, repair damaged data or restore a missing purchase authorization.
 
 | Midnight | Retro 90s |
 | --- | --- |
@@ -20,6 +20,8 @@ These design previews use sample icons and a fictional game. Launchiine displays
 See the [desktop beta guide](docs/desktop.md) for startup, account and return behavior. [System apps](docs/system-integration.md) explains native shortcuts, original-menu handoffs and the hardware checks for each one.
 
 **ZL → Library and layout → Dashboard and profiles** switches between **Classic**, **Rows** and **Covers**. Classic is the default. Rows gives Favorites, Recent and Library separate horizontal lists. Choose which comes first. In Rows, L/R and the side arrows move five places within the active collection. Page dots and **Jump to page** still use the full list in groups of 15. Covers shows cached posters with icon fallbacks. Use **Next** for more settings on long menus.
+
+**Keep Classic and change the other screen.** Flick the right stick left or right for game details, a [living plaza or a cover gallery](docs/plaza.md). Flick up or choose **ZL → Library and layout → Change view** to save your choice. You can also put visitors behind the grid. The default is unchanged.
 
 | Midnight · Rows | Retro 90s · Covers |
 | --- | --- |
@@ -78,13 +80,15 @@ The table gives Wii U button names. The hint strip follows the last controller u
 | Quick menu | ZR outside search or ZL → Quick menu | B on the main grid → Quick menu |
 | Previous or next page | L or R | − or + |
 | Move a title, edit a folder or choose a controller profile | Y | 2 |
-| Swap grid and details | X or the GamePad corner button | 1 |
+| Swap grid and companion | X or the GamePad corner button | 1 |
 | Search or edit the current query | + or tap the search field | B on the grid → Quick menu → Search library → My Library → Search and filters → Enter search |
 | Refine an active search | ZR or tap Refine | Point at Refine on the TV and press A |
 | Switch user | − or tap the Mii | B on the main grid → Users |
 | System HOME Menu | HOME | HOME |
 
-When a Wii Remote points at the TV while it shows details, pressing A first brings the grid to the TV. In a dialog, point at the desired row. Use **Next** and **Previous** for long lists.
+Press **Right** from any last-column tile to enter the next page on the same row. On a short final page, use the closest available row. Press **Left** at the first column to cross back.
+
+When a Wii Remote points at the TV while it shows the companion, pressing **A** brings the grid to the TV. Point at a tile and press **A** to select. Release and press **A** again on the same tile with the same Remote to open it. The explicit **Start** hint acts on the current selection. With no pointer, use the D-pad and **A**. In a dialog, point at the desired row. Use **Next** and **Previous** for long lists.
 
 ## Quick menu
 
@@ -111,7 +115,7 @@ Open **Quick menu → Menu preferences**. Settings belong to the selected shared
 | Button hints | **Auto** shows shortcuts for about four seconds after input at 60 fps. Press again in preferences to cycle through **Always**, **Off** and **Auto**. The row follows the active grid and the last controller. Tap a visible action on the GamePad or point and press A on the TV. Tapping **Pages** opens the page chooser. |
 | Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on and affect only Launchiine. Starting with both off skips audio initialization. Turning either back on loads it on demand. |
 | Fast startup (next boot) | Optional. Skip the initial grid fade, prioritize visible game icons and start enabled audio after the grid appears. The optional homebrew splash also follows this preference. |
-| Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles. This also skips the optional homebrew splash and its two image reads. Installed games already go straight to their launch checks. Theme previews and system animations are unchanged. |
+| Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles and plaza motion. This also skips the optional homebrew splash and its two image reads. Installed games already go straight to their launch checks. Theme previews and system animations are unchanged. |
 | Recent launches | **Clear recent launches** empties the list. Turning it off clears the list and stops recording new entries. Both ask for confirmation. Last selection for startup, system activity and favorites remain separate. |
 
 The hint row yields to folders, searches, dialogs, update notices and messages. If it has faded, move the selection or tap unused space to bring it back. Physical shortcuts work with hints off. Settings and favorites stay in `quick-settings.txt`. If a save fails, check free space and card access. A malformed or newer settings file is left untouched. Move it aside with the console powered off to try the defaults.
@@ -183,7 +187,7 @@ The browser never installs, deletes or modifies game packages. Rebuild the index
 | --- | --- |
 | Edit or create a regular Mii | Choose **Mii Maker** when detected. Launchiine’s top-left Mii opens the user picker. |
 | Change a user’s own Mii | Choose **Edit user Mii** and open the original menu once. Select the user at top left, then **Change Mii → OK → Edit User Mii**. [Nintendo's Mii guide](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1092) |
-| See the moving Miis | Choose **WaraWara Plaza**. The plaza is part of Nintendo’s original menu. **X** swaps the plaza and grid there. Launchiine shows game details in the corresponding view. [Nintendo's screen guide](https://en-americas-support.nintendo.com/app/answers/detail/a_id/15800/) |
+| See the moving Miis | Choose **WaraWara Plaza**. The plaza is part of Nintendo’s original menu. **X** swaps the plaza and grid there. Launchiine also offers a separate [local plaza](docs/plaza.md) with the active profile portrait when available. [Nintendo's screen guide](https://en-americas-support.nintendo.com/app/answers/detail/a_id/15800/) |
 | Open Wii channels | Choose **Wii Menu and channels**, then **Wii Menu** in the original menu. Have a synced Wii Remote ready. In regular Wii mode the GamePad can show the picture. Use Wii controllers for input. [Nintendo's Wii Menu guide](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1271) |
 | Use a physical disc | Choose **Game discs**, then use the original menu’s disc icon. Wii discs require Wii mode. |
 | Manage the console | Use **System Settings**, **Daily Log**, **Parental Controls** or **Notifications** when detected. Check parental restrictions separately on the console. |

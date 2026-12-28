@@ -87,6 +87,8 @@ Both catalogs stream decompressed XML in 128 KiB blocks. Incomplete game records
 
 ## Screen swaps and startup cost
 
+[PlazaView](../src/gui/PlazaView.cpp) belongs to the window. The grid and TV frame borrow the view. The active portrait outlives both. The optional gallery borrows the selected cover only while drawing and retires its side thumbnails through the same deferred queue as the dashboard. The scene reads the current display order only when the selected ID matches its slot. Decorative tiles have no hit targets. [Plaza](../src/gui/Plaza.h) handles paths and temporary views independently of GX2. The host tests are `plaza` and `gallery`.
+
 A single grid owns the page, motion, search results, icon buttons and poster textures. Swapping exchanges the grid and details pointers in the two display lists. The badge and user controls stay on the correct screen. Input routing samples the original orientation to avoid applying a GamePad tap twice. Both widgets stay attached, including during a TV-first startup. The TV corner badge rejoins the display list for destruction when detached. Screen changes settle for 45 frames before writing. Returning to the saved position cancels the pending write.
 
 For a warm library, [IconBytes](../src/game/IconBytes.h) shares the aligned LIC1 allocation across validated TGA ranges. A pending render event holds the file alive even if a refreshed icon replaces that range in the cache. Fresh icons own their sanitized vectors. A 315-entry synthetic cache with 128 × 128 RGBA icons avoids copying 20,649,510 bytes of image data into a second set of vectors. The initial file read, texture uploads and occasional cache rewrites still cost time. Measure total RAM and wall-clock time independently on hardware.

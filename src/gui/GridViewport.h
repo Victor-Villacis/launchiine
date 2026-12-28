@@ -4,6 +4,56 @@
 #include <cstdlib>
 
 namespace GamePicker {
+    // The first pointed press selects, even on the initially highlighted tile.
+    // Only the same Remote can confirm after releasing A. Reacquiring IR or
+    // reconnecting the controller must never confirm an earlier selection.
+    class GridPointer {
+    public:
+        enum class Target { None,
+                            Tile,
+                            Selection };
+
+        // A pressed as IR tracking drops must not fall through to whatever
+        // tile happened to be selected. GamePad touch stays independent.
+        static Target target(bool wireless, bool pressA, bool touch, bool valid, bool previousValid) {
+            if (!wireless && touch && valid) return Target::Tile;
+            if (!pressA) return Target::None;
+            if (wireless && valid) return Target::Tile;
+            if (wireless && previousValid) return Target::None;
+            return Target::Selection;
+        }
+
+        void clear() { *this = {}; }
+
+        void observe(int channel, bool continuous, bool held) {
+            if (channel != owner) return;
+            if (!continuous) clear();
+            else if (!held)
+                released = true;
+        }
+
+        bool confirm(int channel, uint64_t id, int index) {
+            if (channel < 1 || channel > 4 || !id || index < 0) {
+                clear();
+                return false;
+            }
+            if (channel == owner && id == title && index == slot && released) {
+                clear();
+                return true;
+            }
+            owner    = channel;
+            title    = id;
+            slot     = index;
+            released = false;
+            return false;
+        }
+
+    private:
+        int owner = 0, slot = -1;
+        uint64_t title = 0;
+        bool released  = false;
+    };
+
     // Both screens use 1280x720 layout units. Keep the slivers of adjacent
     // pages, including the largest hover effect, without attaching every tile.
     class GridViewport {

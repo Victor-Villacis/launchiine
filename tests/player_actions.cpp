@@ -104,10 +104,11 @@ namespace PlayStats {
 }
 namespace Controllers {
     Device devices[5];
+    unsigned refreshes = 0;
     const Device &get(int channel) { return devices[channel + 1]; }
     const std::string &bloopairStatus() { static const std::string text = "Bloopair"; return text; }
     void activate(int channel) { assert(channel == -1); }
-    void refresh() {}
+    void refresh() { ++refreshes; }
 }
 // Service doubles only. The dashboard reads a snapshot, without connecting
 // or touching a real path. Failures must leave the other fields usable.
@@ -147,8 +148,9 @@ int FSGetFreeSpaceSize(FSClient *, FSCmdBlock *, char *path, uint64_t *size, int
     return 0;
 }
 
-bool paired = false;
-void SYSSwitchToSyncControllerOnHBM() { paired = true; }
+// The pinned WUT function reports neither confirmation nor cancellation.
+unsigned syncRequests = 0;
+void SYSSwitchToSyncControllerOnHBM() { ++syncRequests; }
 
 struct GuiTrigger {
     enum { CHANNEL_1 = 1, BUTTON_A = 1, BUTTON_B = 2, BUTTON_X = 4, BUTTON_Y = 8,
@@ -251,6 +253,49 @@ struct MainWindow {
 #define _MAIN_WINDOW_H_
 #include "menu/PlayerMenus.cpp"
 #include "menu/SearchMenus.cpp"
+
+static void controllerPairing() {
+    MainWindow w;
+    unsigned returns = 0;
+    const auto back = [&] { ++returns; };
+    auto &remote = Controllers::devices[2];
+    w.openControllerCenter(back);
+    assert(w.menu.label(0).find("Pair Wii Remote") == 0);
+    assert(w.menu.label(1).find("Pair Bluetooth") == 0);
+    const auto before = Controllers::refreshes;
+    w.pick("Pair Wii Remote");
+    assert(syncRequests == 1 && w.title == "Wii Remote or Wii U Pro");
+    assert(w.menu.detail.find("SYNC") != std::string::npos && w.menu.label(w.focus) == "Refresh connected devices");
+    assert(Controllers::refreshes == before && !returns && !w.launched);
+    // A canceled system flow still returns through Controller Center.
+    w.OnListMenuCancelled(w.listMenu);
+    assert(w.title == "Controller Center" && Controllers::refreshes == before + 1 && !returns);
+    w.pick("Pair Wii Remote");
+    w.pick("Pairing tips");
+    assert(w.title == "Wii Remote pairing" && w.menu.detail.find("red SYNC") != std::string::npos);
+    remote.connected = remote.remote = true;
+    remote.name = "Wii Remote";
+    w.pick("Refresh connected devices");
+    assert(w.title == "Controller Center" && Controllers::refreshes == before + 2);
+    w.pick("P2  Wii Remote");
+    w.OnListMenuCancelled(w.listMenu);
+    assert(w.title == "Controller Center" && !returns);
+    w.OnListMenuCancelled(w.listMenu);
+    assert(returns == 1 && syncRequests == 2 && !w.launched);
+    // A full wireless roster must keep both pairing actions on page one.
+    for (auto &pad : Controllers::devices) pad.connected = true;
+    w.openControllerCenter(back);
+    assert(w.menu.label(0).find("Pair Wii Remote") == 0 && w.menu.label(1).find("Pair Bluetooth") == 0);
+    w.pick("Pair Bluetooth");
+    assert(syncRequests == 3 && w.menu.detail.find("Bloopair") != std::string::npos);
+    w.pick("Pairing tips");
+    assert(w.menu.hint.find("Koopair") != std::string::npos);
+    w.OnListMenuCancelled(w.listMenu);
+    assert(w.title == "Controller Center" && returns == 1);
+    w.OnListMenuCancelled(w.listMenu);
+    assert(returns == 2 && syncRequests == 3 && !w.launched);
+    for (auto &pad : Controllers::devices) pad = {};
+}
 
 static void searchTools() {
     using namespace SearchUi;
@@ -439,6 +484,7 @@ int main() {
     systemSnapshot();
     pluginStatus();
     searchTools();
+    controllerPairing();
     MainWindow w;
     Title a{game, "USB game", true}, b{game + 1, "Internal", false};
     Title c{app, "Koopair", false}, d{0x0005000C11223300ULL, "DLC", true};
@@ -498,7 +544,12 @@ int main() {
     w.pick("Edit mappings in Koopair");
     assert(w.launched == app);
     w.openControllerCenter();
+    const auto requests = syncRequests;
     w.pick("Pair Bluetooth");
-    assert(paired);
+    assert(syncRequests == requests + 1);
+    w.pick("Refresh connected devices");
+    assert(w.title == "Controller Center");
+    w.OnListMenuCancelled(w.listMenu);
+    assert(w.title.find("System dashboard") == 0);
     std::cout << "PASS player dialogs, profiles, filters, activity, inventory and controller transitions\n";
 }

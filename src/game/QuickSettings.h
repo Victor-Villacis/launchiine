@@ -23,6 +23,14 @@ namespace QuickSettings {
         Covers
     };
 
+    enum class Plaza {
+        Off,
+        Background,
+        Companion,
+        Both,
+        Gallery
+    };
+
     enum class FirstRow {
         Favorites,
         Recent,
@@ -38,6 +46,7 @@ namespace QuickSettings {
         FirstRow firstRow = FirstRow::Favorites;
         std::string pinnedSearch;
         bool ultraFast = false;
+        Plaza plaza    = Plaza::Off;
     };
 
     // Call before reading preferences, including after an account change.
@@ -56,6 +65,7 @@ namespace QuickSettings {
     const State &get();
     bool setHints(Hints value);
     bool setLayout(Layout value);
+    bool setPlaza(Plaza value);
     bool setFirstRow(FirstRow value);
     // One explicit shortcut per library. Empty removes it.
     bool setPinnedSearch(const std::string &query);

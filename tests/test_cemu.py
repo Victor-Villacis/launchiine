@@ -134,7 +134,7 @@ class EmulatorTest(unittest.TestCase):
             log += ("SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
                     f"Lifecycle restored={index} dialog={index - 1}\nEnabled TV and GamePad on first frame\n"
                     "Menu first restored frame in 12 ms\n")
-        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
+        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
                 "Menu workers stopped in 20 ms\nStop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
         with redirect_stdout(io.StringIO()):
             cemu.check_lifecycle(log, 30)
@@ -209,6 +209,24 @@ class EmulatorTest(unittest.TestCase):
             cemu.verify(self.args)
             marker.write_bytes(b"")
             with self.assertRaisesRegex(ValueError, "recovery marker"):
+                cemu.verify(self.args)
+
+    def test_plaza_requires_successful_asset_load_and_honors_motion(self):
+        original = self.log.read_text()
+        for mode in ("both", "companion", "background"):
+            self.args.plaza = mode
+            self.args.motion = mode == "both"
+            data = cemu.preferences(self.args)
+            self.assertTrue(data.startswith(b"quick-v5\nlayout=classic\nfirst=favorites\nplaza="))
+            (self.prefs / "quick-settings.txt").write_bytes(data)
+            self.log.write_text(original)
+            with self.assertRaisesRegex(ValueError, "View ready"):
+                cemu.verify(self.args)
+            self.log.write_text(original + f"View ready mode={cemu.PLAZA[mode]} motion={int(self.args.motion)}\n")
+            with redirect_stdout(io.StringIO()):
+                cemu.verify(self.args)
+            self.log.write_text(original + "Optional plaza artwork unavailable\n")
+            with self.assertRaisesRegex(ValueError, "assets failed"):
                 cemu.verify(self.args)
 
     def test_fast_start_requires_interactive_grid_and_all_titles(self):

@@ -40,7 +40,7 @@ bool MainWindow::handleGridTap(const GuiController &controller) {
     const bool pad = controller.chan & GuiTrigger::CHANNEL_1;
     if (pad == gridOnTv) return false;
     if (pad ? !QuickMenu::newTouch(controller.data.touched, controller.data.validPointer, controller.lastData.touched)
-            : (!controller.data.validPointer || !(controller.data.buttons_d & GuiTrigger::BUTTON_A))) return false;
+            : (!controller.data.validPointer || controller.data.buttons_d != GuiTrigger::BUTTON_A)) return false;
     auto *grid   = activeGrid();
     const auto x = controller.data.x, y = controller.data.y;
     if (PageDots::inBand(y)) {

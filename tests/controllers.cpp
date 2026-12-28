@@ -4,6 +4,8 @@
 #include <cstdio>
 #include <cstring>
 #include <string_view>
+#include <limits>
+#include "gui/WPadInput.h"
 
 using IOSHandle = int;
 using IOSOpenMode = int;
@@ -72,7 +74,46 @@ extern "C" int32_t __real_VPADRead(int chan, VPADStatus *out, uint32_t count, in
 
 using namespace Controllers;
 using namespace std::literals;
+static void wirelessSamples() {
+    constexpr int remote = 0, classic = 2;
+    constexpr uint32_t a = 1, right = 2;
+    WirelessSamples pad;
+    assert(pad.changed(remote));
+    pad.read(remote, a);
+    assert(!pad.pressed && !pad.released && pad.held == a && !pad.changed(remote));
+    pad.read(remote, 0);
+    assert(pad.released == a && !pad.pressed);
+    pad.read(remote, a | right);
+    assert(pad.pressed == (a | right));
+    assert(!pad.missing() && !pad.missing());
+    assert(!pad.pressed && !pad.released && pad.held == (a | right));
+    pad.read(remote, a);
+    assert(!pad.pressed && pad.released == right);
+    assert(!pad.missing() && !pad.missing() && pad.missing());
+    for (int i = 0; i < 1000; ++i) assert(pad.missing() && !pad.held && !pad.pressed && !pad.released);
+    pad.read(remote, a);
+    assert(!pad.pressed && pad.held == a);
+    pad.read(remote, 0);
+    pad.read(classic, a);
+    assert(!pad.pressed && !pad.released && pad.changed(remote));
+    pad.disconnect();
+    assert(!pad.held && !pad.pressed && !pad.released && pad.changed(classic));
+    pad.read(classic, a);
+    assert(!pad.pressed);
+    pad.read(classic, 0);
+    pad.read(classic, a);
+    assert(pad.pressed == a);
+    assert(WirelessSamples::validPosition(1, -1.0f, 1.0f));
+    assert(WirelessSamples::validPosition(2, 1.0f, -1.0f));
+    for (int invalid : {-1, 0, 3}) assert(!WirelessSamples::validPosition(invalid, 0, 0));
+    for (float invalid : {-1.01f, 1.01f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        assert(!WirelessSamples::validPosition(1, invalid, 0) && !WirelessSamples::validPosition(2, 0, invalid));
+    }
+    puts("Wireless samples, dropout, reconnect, extension changes and IR bounds PASS");
+}
+
 int main() {
+    wirelessSamples();
     VPADStatus sample{};
     int error = -1;
     assert(__wrap_VPADRead(0,&sample,1,&error) == 1 && sample.battery == 5 && error == 0);
