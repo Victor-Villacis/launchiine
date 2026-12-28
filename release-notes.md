@@ -1,5 +1,12 @@
 **Launchiine beta for Aroma** builds on [Maschell’s original project](https://github.com/wiiu-env/launchiine) and the [vbarros22 continuation](https://github.com/vbarros22/launchiine).
 
+## System apps and faster switching beta
+
+- Find Mii Maker and other detected system titles under **ZL → System apps**. Open the original Wii U Menu once for Wii channels, the profile Mii, WaraWara Plaza or physical discs.
+- Swap one live grid with the details pane. Page, search context and loaded artwork move together. Repeated swaps no longer trigger an immediate write for each press.
+- Open **ZR → Previous game** to check another recent game's ID and location before starting. Save and close the running game via HOME first.
+- Share validated icon cache bytes, load only needed Mii portraits and signal background jobs to finish together. Disabling Grid animation now skips the homebrew splash. Console timings and real app launches still need [hardware validation](https://github.com/Victor-Villacis/launchiine/blob/master/docs/usb-startup.md#system-shortcuts-and-switching).
+
 ## Search and readability beta
 
 - Press **+** to search by name or initials and again to edit. Use **ZR** in results to change platform, storage or sort order. Tap **Clear** or press **B** to leave.

@@ -131,6 +131,25 @@ class EmulatorTest(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     cemu.preferences(self.args)
 
+    def test_tv_and_gamepad_orientation(self):
+        self.args.grid_on_tv = True
+        with redirect_stdout(io.StringIO()):
+            self.args.root = self.root.parent / "tv"
+            cemu.prepare(self.args)
+            profile = self.args.root / "portable"
+            prefs = profile / "sdcard/wiiu/launchiine"
+            for name in ("icons.bin", "names.txt"):
+                (prefs / name).write_bytes((self.prefs / name).read_bytes())
+            log = profile / "log.txt"
+            log.write_text(self.log.read_text())
+            with self.assertRaisesRegex(ValueError, "Icon grid on the TV"):
+                cemu.verify(self.args)
+            log.write_text(self.log.read_text() + "Icon grid on the TV\n")
+            cemu.verify(self.args)
+            (prefs / "screens.txt").write_text("gridOnTv=0\ntvInfo=1\n")
+            with self.assertRaisesRegex(ValueError, "screen preference"):
+                cemu.verify(self.args)
+
     def test_custom_layout_profiles(self):
         with redirect_stdout(io.StringIO()):
             self.args.layout = "rows"

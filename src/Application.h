@@ -35,6 +35,7 @@ private:
     void loadMusic();
     bool procUI();
     void executeThread();
+    int64_t startedAt    = 0;
     bool exitApplication = false;
     GuiSound *bgMusic;
     CVideo *video;

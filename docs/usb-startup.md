@@ -58,6 +58,16 @@ Record the initial USB baseline before changing any options. Then follow the [pl
 8. If an original-menu handoff fails, check for `wiiu/launchiine/restore-men.txt` and `men.rpx.launchiine-off` alongside the menu. Never overwrite either menu file. Keep any pre-existing versions separate. The helper accepts only a matching file pair in one environment and keeps the marker on an I/O failure.
 9. If the menu hangs or regresses, power down fully before handling the SD. Rename the test `wiiu/environments/aroma/men.rpx` and remove the test helper from the active plugins folder. Restore any pre-existing versions. Leave games, saves and the USB filesystem alone.
 
+### System shortcuts and switching
+
+- Open **ZL → System apps** once during discovery and again after it settles. Check Mii Maker and Daily Log against the installed system apps. Open Mii Maker, exit without changing a Mii and check that the launcher returns. Verify the current portrait and switch users with the picker.
+- Check **Wii Menu and channels**, **Edit user Mii**, **WaraWara Plaza** and **Game discs**. Each guide should highlight Cancel. Try Back and Cancel. With the matching helper installed, confirm one handoff to the original menu and verify Launchiine returns after the following menu start. Use a Wii Remote to test the Wii Menu.
+- With animation on and the grid on TV, restart. Move several pages, switch to GamePad and immediately move one icon. Confirm focus, current page, search words, favorite row and loaded artwork follow the grid. Repeat during a page animation and with the touch button. Check that each input advances only once and that touches on details cannot start games.
+- Swap back and forth rapidly, ending on the original screen. Check for no preference write. Swap once and either let 45 menu frames pass or immediately launch a known-working title. Check the saved orientation on return. A failed preference save should show a message without blocking the swap.
+- Launch two known working games in turn, saving and closing each via HOME. When the latest game is highlighted, open **ZR → Previous game**. Verify the other title and storage before pressing **Start**. Repeat with history off and a missing USB title. No shortcut should start a different title when a drive becomes ready.
+- Time the same game in three phases. Measure power-on to first usable menu, launch request to title screen and HOME close to first usable menu. Compare repeated runs with the same user, library, display and plugin set. The launcher logs first frame, scan, classification, worker shutdown and launch preparation. The system's own transitions need an external timer.
+- With **Grid animation** off, open a known homebrew app and check that the launcher skips its splash. Turn the setting back on to check the splash and handoff. Try a returning applet and confirm a failed launch leaves the library responsive.
+
 ### Quick menu checks on the console
 
 1. Wait for the first usable grid. Check the hint strip on Light, Dark, Midnight and Retro 90s. Test Auto, Always and Off. Check for clipping on the GamePad and TV and verify that folder bars, update text and dialogs have priority.

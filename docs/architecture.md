@@ -23,6 +23,8 @@ The loader discovers installed titles. The render thread owns visible state. A s
 | Platform filters, startup health and paired updates | [SearchTags](../src/game/SearchTags.h), [StartupHealth](../src/system/StartupHealth.h), [LauncherUpdate](../src/system/LauncherUpdate.h) | `player_tools`, `tests/test_prepare_update.py` |
 | Favorites, recents, quick actions and touch targets | [QuickMenu](../src/menu/QuickMenu.cpp), [QuickSettings](../src/game/QuickSettings.cpp), [HintTargets](../src/gui/HintTargets.h), [PageDots](../src/gui/PageDots.h) | `quick_menu`, `quick_actions`, `quick_settings` |
 | Theme selection, artwork and preference recovery | [Theme](../src/game/Theme.cpp), [ThemeMenu](../src/menu/ThemeMenu.h), [ListMenuFrame](../src/menu/ListMenuFrame.cpp) | `theme`, `menu`, `covers` |
+| System app routing and user portraits | [System apps](../src/menu/SystemApps.h), [Accounts](../src/game/Accounts.cpp) | `system_apps`, `accounts` |
+| Grid ownership, swaps and screen preferences | [Screen elements](../src/menu/ScreenElements.h), [Screen preference](../src/menu/ScreenPreference.h) | `menu`, `runtime`, `tests/cemu.py --grid-on-tv` |
 | Platform handoff and return to the menu | [TitleLauncher](../src/game/TitleLauncher.cpp), [LaunchCheck](../src/game/LaunchCheck.h), [WiiDisplay](../src/game/WiiDisplay.cpp) | `launch`, `boundary` |
 | Patch versions, cache and refresh | [Updates](../src/game/Updates.cpp), [UpdateList](../src/game/UpdateList.h), [UpdateBadges](../src/game/UpdateBadges.h) | `updates`, `updates_worker`, `threaded` |
 
@@ -59,9 +61,9 @@ The guard admits one frame at a time after the singleton is published. The rende
 
 ## Runtime and diagnostics
 
-The GX2 thread owns widget changes. Advance both grids before deriving the current page, details and next cover requests. Invalidate the details on selection, title data, folder or catalog-key changes. A database generation change separately refreshes a displayed description or cover. The title index is protected by the list mutex. The loader and pending events share immutable icon bytes and swap event batches. Texture creation stays capped at three per frame.
+The GX2 thread owns widget changes. Advance the shared grid once before deriving the current page, details and next cover requests. Invalidate the details on selection, title data, folder or catalog-key changes. A database generation change separately refreshes a displayed description or cover. The title index is protected by the list mutex. The loader and pending events share immutable icon bytes and swap event batches. Texture creation stays capped at three per frame.
 
-Both grids and the details view share a 64-byte-aligned, 17,600-byte vertex and UV mesh. The arrays have process lifetime and are read-only after the initial GPU cache invalidation. Never assign them to an owning GUI buffer. The deferred deletion queue retires removed widgets after two frame boundaries. A destructor can queue another widget. Only the renderer drains the queue. The main thread may discard remaining pointers once the renderer joins.
+The grid and the details view share a 64-byte-aligned, 17,600-byte vertex and UV mesh. The arrays have process lifetime and are read-only after the initial GPU cache invalidation. Never assign them to an owning GUI buffer. The deferred deletion queue retires removed widgets after two frame boundaries. A destructor can queue another widget. Only the renderer drains the queue. The main thread may discard remaining pointers once the renderer joins.
 
 A system app can return with a new video object and a different display mode. Release the cached text layer after GX2 has finished its work. Pass the current video pointer into the next frame and recreate the texture and context on demand.
 
@@ -69,7 +71,18 @@ The render loop records the duration of each foreground frame in microseconds be
 
 Both catalogs stream decompressed XML in 128 KiB blocks. Incomplete game records are bounded to 1 MiB. Matches remain provisional until decompression and archive validation finish. Check cancellation between records. A worker that successfully initializes network services must finalize them after failed setup or at shutdown. The cover counters are independent 32-bit atomic values sampled on demand. They count operations and can change between reads. Avoid per-frame logging, network telemetry or metrics writes to SD.
 
+## Screen swaps and startup cost
+
+A single grid owns the page, motion, search results, icon buttons and poster textures. Swapping exchanges the grid and details pointers in the two display lists. The badge and user controls stay on the correct screen. Input routing samples the original orientation to avoid applying a GamePad tap twice. Both widgets stay attached, including during a TV-first startup. The TV corner badge rejoins the display list for destruction when detached. Screen changes settle for 45 frames before writing. Returning to the saved position cancels the pending write.
+
+For a warm library, [IconBytes](../src/game/IconBytes.h) shares the aligned LIC1 allocation across validated TGA ranges. A pending render event holds the file alive even if a refreshed icon replaces that range in the cache. Fresh icons own their sanitized vectors. A 315-entry synthetic cache with 128 × 128 RGBA icons avoids copying 20,649,510 bytes of image data into a second set of vectors. The initial file read, texture uploads and occasional cache rewrites still cost time. Measure total RAM and wall-clock time independently on hardware.
+
+Account headers request just the current portrait. Text-only lists request none. The picker can request every portrait. Boot markers and small preference reads have size limits. Only the current account's chosen privacy settings control recent launches.
+
 ## Launch and storage behavior
+
+The launcher signals the loader and artwork worker before joining the version check. It still joins all workers before a permanent handoff. Returning applets and failed preflight checks keep the workers available. Logging separates the first menu frame, the first observed successful scan, launch classification, worker shutdown and total launch preparation. The preparation measurement includes worker shutdown. It excludes the operating system handoff, game loading and player time in a Wii display prompt.
+
 
 Use a new launch plan for each attempt. A fresh MCP record supplies the target ID, type and exact metadata path. A Wii app type is conclusive. For other games, read the two Wii flags from the title directory or use a matching ACP metadata record. A display prompt retains that choice by value. After the prompt, revalidate ID, path and type before changing the screen setting. Never infer Wii mode from cover art or a name. Applets keep the worker threads running. System handoff does not establish playability.
 

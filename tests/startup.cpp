@@ -100,6 +100,15 @@ namespace {
         constexpr size_t first = 4 + 12, stride = 12 + 22;
         check(data.size() == 4 + 4 * stride, "unexpected fixture layout");
         const auto valid = data;
+        {
+            auto warm = loadIconCache();
+            check(warm.size() == 4, "complete warm cache");
+            auto survivor = warm.at(gameId(0));
+            check(warm.at(gameId(3)).data() == survivor.data() + 3 * stride, "warm icons should share the cache allocation");
+            warm.clear();
+            check(survivor.size() == 22 && survivor.matches(Bytes(data.begin() + first, data.begin() + first + 22)), "last queued event must retain the cache bytes");
+            check(!survivor.matches(Bytes(21, 0)), "different icon length");
+        }
         data[first + 2] = 10;          // RLE is never used in sanitized entries
         data[first + stride + 13] = 8; // declared width exceeds both cache and TGA limits
         data[first + 2 * stride + 18] = 73; // changed on disk before the refresh
@@ -119,7 +128,7 @@ namespace {
         check(!loader.getGameInfo(0) && !loader.getGameInfo(gameId(4)), "unknown title returned from index");
 
         IconCache oversized;
-        const auto image = std::make_shared<const Bytes>(18 + 1024 * 1024 * 4);
+        const IconBytes image(Bytes(18 + 1024 * 1024 * 4));
         for (int i = 0; i < 16; ++i) oversized.emplace(gameId(i), image);
         writes.clear();
         saveIconCache(oversized);

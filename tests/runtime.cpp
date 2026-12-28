@@ -1,5 +1,6 @@
 // Execute the production render helpers with console calls replaced in memory.
 #include "fs/FileIO.h"
+#include "menu/ScreenPreference.h"
 #include "gui/GameIconModel.h"
 #include <fstream>
 #include <thread>
@@ -47,6 +48,29 @@ struct GuiElement {
 GuiElement::~GuiElement() {
     ++deleted;
     AsyncExecutor::pushForDelete(child);
+}
+
+static void testSwaps() {
+    ScreenPreference swap;
+    int writes = 0;
+    bool onTv = true;
+    swap.load(onTv);
+    auto remember = [&](bool choice) { ++writes; onTv = choice; return true; };
+    for (int n = 0; n < 100; ++n) {
+        swap.change(n % 2 != 0);
+        assert(swap.advance(remember));
+    }
+    assert(swap.advance(remember, true) && !writes);
+    swap.change(false);
+    for (unsigned n = 1; n < ScreenPreference::SETTLE_FRAMES; ++n) assert(swap.advance(remember) && !writes);
+    assert(swap.advance(remember) && !onTv && writes == 1);
+    swap.change(true);
+    assert(!swap.advance([](bool) { return false; }, true));
+    for (int n = 0; n < 100; ++n) assert(swap.advance(remember) && writes == 1);
+    swap.change(true);
+    assert(swap.advance(remember, true) && writes == 2 && onTv);
+    assert(swap.advance(remember, true) && writes == 2);
+    puts("Screen swaps PASS (100 rapid swaps with zero writes, settled and exit flush, failure without retry loop)");
 }
 
 static void testLifecycle() {
@@ -126,6 +150,7 @@ int main(int argc, char **argv) {
     static_assert(sizeof(cfGameIconPosVtxs) % 48 == 0);
     assert(reinterpret_cast<uintptr_t>(cfGameIconPosVtxs) % 64 == 0);
     assert(reinterpret_cast<uintptr_t>(cfGameIconTexCoords) % 64 == 0);
+    testSwaps();
     testLifecycle();
     testWindow();
     std::printf("Runtime PASS (shared %zu-byte icon mesh, frame window, log cooldown, thread startup and deferred deletion)\n",

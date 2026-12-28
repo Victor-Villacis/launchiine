@@ -22,6 +22,7 @@
 #include "ListMenuFrame.h"
 #include "MenuActions.h"
 #include "QuickMenu.h"
+#include "ScreenPreference.h"
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
@@ -63,14 +64,6 @@ public:
     void append(GuiElement *e) {
         appendTv(e);
         appendDrc(e);
-    }
-
-    void insertDrc(uint32_t pos, GuiElement *e) {
-        if (!e)
-            return;
-
-        removeDrc(e);
-        drcElements.insert(drcElements.begin() + pos, e);
     }
 
     void removeTv(GuiElement *e) {
@@ -151,7 +144,7 @@ private:
 
     void connectGridSignals();
     GuiTitleBrowser *activeGrid() const {
-        return gridOnTv ? currentTvFrame : currentDrcFrame;
+        return libraryGrid;
     }
 
     //! current user (top right) and the user picker
@@ -166,12 +159,6 @@ private:
     void OnAccountChosen(AccountSelectFrame *frame, uint8_t slot);
 
     void OnAccountSelectCancelled(AccountSelectFrame *frame);
-
-    void OnFolderOpened(GuiTitleBrowser *element, uint64_t folder);
-
-    void OnFolderMembershipChanged(GuiTitleBrowser *element);
-
-    void OnSearchCleared(GuiTitleBrowser *element);
 
     //! Y: move a title / rename or delete a user folder
     void OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleId);
@@ -250,7 +237,6 @@ private:
     bool handleGridTap(const GuiController &controller);
     void openThemes();
 
-    void openSystemSettings();
     //! starts the original Wii U Menu once (needs the launchiine helper plugin to come back)
     void openOriginalMenu();
 
@@ -270,8 +256,7 @@ private:
     QuickMenu::VisibleHints visibleHints;
     bool quickFromSettings = false;
 
-    GuiTitleBrowser *currentTvFrame;
-    GuiTitleBrowser *currentDrcFrame;
+    GuiTitleBrowser *libraryGrid = nullptr;
 
     GuiImageData *pointerImgData[4];
     GuiImage *pointerImg[4];
@@ -279,6 +264,7 @@ private:
 
     GameList gameList;
     std::future<void> titleLoader;
+    uint64_t sharedLaunchId          = 0;
     uint64_t startTitle              = 0;
     uint32_t displayOrderVersionSent = 0xFFFFFFFF;
 
@@ -314,7 +300,8 @@ private:
     bool gridOnTv = false;
     void setGridOnTv(bool onTv, bool remember = true);
     void loadScreenSettings();
-    void saveScreenSettings();
+    void flushScreenSettings(bool leaving = false);
+    ScreenPreference screenPreference;
     void setupSwapButton();
     void OnSwapButtonClicked(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
     GuiFrame *swapFrame      = nullptr; // GamePad: round button top right

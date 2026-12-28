@@ -53,7 +53,7 @@
 #include <utility>
 
 MainWindow::MainWindow(int32_t w, int32_t h)
-    : width(w), height(h), currentTvFrame(nullptr), currentDrcFrame(nullptr) {
+    : width(w), height(h) {
     for (int32_t i = 0; i < 4; i++) {
         std::string filename = "player" + std::to_string(i + 1) + "_point.png";
         pointerImgData[i]    = Resources::GetImageData(filename.c_str());
@@ -92,7 +92,7 @@ MainWindow::MainWindow(int32_t w, int32_t h)
 }
 
 void MainWindow::setupUserButton() {
-    auto accounts   = Accounts::list();
+    auto accounts   = Accounts::list(Accounts::Images::CurrentOnly);
     uint8_t current = Accounts::currentSlot();
     DEBUG_FUNCTION_LINE("%d accounts, current slot %u, default slot %u", (int) accounts.size(), current, Accounts::defaultSlot());
     const Accounts::Account *account = nullptr;
@@ -219,7 +219,7 @@ uint64_t MainWindow::loadLastTitle() {
     }
     uint8_t *buffer = nullptr;
     uint32_t size   = 0;
-    if (FSUtils::LoadFileToMem(LAST_TITLE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
+    if (FSUtils::LoadFileToMem(LAST_TITLE_FILE, &buffer, &size, 64) <= 0 || buffer == nullptr) {
         return 0;
     }
     std::string text((const char *) buffer, size);
@@ -243,24 +243,26 @@ void MainWindow::saveLastTitle(uint64_t titleId) {
 }
 
 void MainWindow::stopTitleLoader() {
+    if (!titleLoader.valid()) return;
+    // Start cancellation for independent transfers together. A failed
+    // preflight or a returning applet never enters this path.
+    const auto before = OSGetTime();
     gameList.stopLoading();
+    GameDb::requestStop();
+    flushScreenSettings(true);
     Updates::stop();
     GameDb::stop();
-    if (titleLoader.valid()) {
-        DEBUG_FUNCTION_LINE("Waiting for the title loader to stop");
-        titleLoader.wait();
-        DEBUG_FUNCTION_LINE("Title loader stopped");
-    }
+    titleLoader.wait();
+    titleLoader = {};
+    DEBUG_FUNCTION_LINE("Menu workers stopped in %lld ms", OSTicksToMilliseconds(OSGetTime() - before));
 }
 
 MainWindow::~MainWindow() {
     stopTitleLoader();
     gameList.titleListChanged.disconnect(this);
     gameList.titleUpdated.disconnect(this);
-    // A screen swap detaches one of these views. Reunite them for shutdown.
-    if (gridOnTv) appendDrc(currentDrcFrame);
-    else
-        appendTv(swapTvFrame);
+    // Only the TV corner badge can be detached at shutdown.
+    if (!gridOnTv) appendTv(swapTvFrame);
     while (!tvElements.empty()) {
         auto *element = tvElements.back();
         remove(element);
@@ -291,6 +293,7 @@ void MainWindow::updateEffects() {
 void MainWindow::process(CVideo *video) {
     //! apply results of the background title loader on this (the render) thread
     gameList.pollEvents();
+    flushScreenSettings();
     auto *grid = activeGrid();
     // Give the first usable grid its full hint interval, even on slow boots.
     hintTimer.advance(dialogActive() || !grid->canShowHints());
@@ -304,9 +307,6 @@ void MainWindow::process(CVideo *video) {
             reportRefresh = false;
             showNotice(GameDb::lookupIncomplete() ? "GameTDB incomplete. Kept cached details." : "GameTDB matched " + std::to_string(catalog.matched()) + " of " + std::to_string(catalog.size()));
         }
-    }
-    if (currentTvFrame->isVisible() != gridOnTv) {
-        currentTvFrame->setVisible(gridOnTv);
     }
     ScreenElements::forEach(drcElements, tvElements, [this](GuiElement *element) {
         if (element != tvInfo) element->process();
@@ -345,8 +345,7 @@ void MainWindow::processKeyboard() {
         return;
     }
 
-    currentTvFrame->clearState(GuiElement::STATE_DISABLED);
-    currentDrcFrame->clearState(GuiElement::STATE_DISABLED);
+    libraryGrid->clearState(GuiElement::STATE_DISABLED);
     inputCooldown   = 15;
     auto submitName = std::exchange(onFolderName, {});
     if (!keyboardInstance->wasConfirmed()) {
@@ -371,18 +370,12 @@ bool MainWindow::isKeyboardOpen() const {
 
 void MainWindow::OnGameTitleListChanged(GameList *list) {
     detailsDirty = true;
-    currentTvFrame->OnGameTitleListUpdated(list);
-    if (currentTvFrame != currentDrcFrame) {
-        currentDrcFrame->OnGameTitleListUpdated(list);
-    }
+    libraryGrid->OnGameTitleListUpdated(list);
 }
 
 void MainWindow::OnGameTitleUpdated(gameInfo *info) {
     if (info->titleId == detailsTitle) detailsDirty = true;
-    currentTvFrame->OnGameTitleUpdated(info);
-    if (currentTvFrame != currentDrcFrame) {
-        currentDrcFrame->OnGameTitleUpdated(info);
-    }
+    libraryGrid->OnGameTitleUpdated(info);
 }
 
 void MainWindow::update(GuiController *controller) {
@@ -400,10 +393,9 @@ void MainWindow::update(GuiController *controller) {
 
     //! buttons for every controller (Pro Controller / Wii Remote too, without a GamePad)
     bool idle = !dialogActive() && !isInputBlocked();
-    if (idle && currentDrcFrame != nullptr && tvInfo != nullptr) {
+    if (idle && libraryGrid != nullptr && tvInfo != nullptr) {
         if (activeGrid()->isSearching() && (controller->data.buttons_d || newTouch)) {
-            currentDrcFrame->anchorSearch();
-            currentTvFrame->anchorSearch();
+            libraryGrid->anchorSearch();
         }
         if (handleGridTap(*controller)) return;
         if (controller->data.buttons_d & GuiTrigger::BUTTON_ZR) {
@@ -446,19 +438,20 @@ void MainWindow::update(GuiController *controller) {
     } else if (listMenu != nullptr) {
         listMenu->update(controller);
     } else if (controller->chan & GuiTrigger::CHANNEL_1) {
-        uint32_t drcSize = drcElements.size();
+        const bool startedOnTv = gridOnTv;
+        uint32_t drcSize       = drcElements.size();
 
         for (uint32_t i = 0; (i < drcSize) && (i < drcElements.size()); ++i) {
             drcElements[i]->update(controller);
         }
         //! grid on the TV: the GamePad buttons drive it, touches on the GamePad stay there
-        if (gridOnTv && currentTvFrame != nullptr) {
+        if (startedOnTv && gridOnTv && libraryGrid) {
             auto *pad              = const_cast<GuiController *>(controller);
             bool touched           = pad->data.touched;
             bool validPointer      = pad->data.validPointer;
             pad->data.touched      = false;
             pad->data.validPointer = false;
-            currentTvFrame->update(controller);
+            libraryGrid->update(controller);
             pad->data.touched      = touched;
             pad->data.validPointer = validPointer;
         }
@@ -554,23 +547,19 @@ void MainWindow::SetupMainView() {
     //! start on the title that was launched last
     uint64_t lastTitle = loadLastTitle();
     startTitle         = lastTitle;
+    if (QuickSettings::usesSharedStore()) sharedLaunchId = lastTitle;
 
-    auto makeGrid = [&]() {
-        auto *grid = new GuiIconGrid(width, height, lastTitle);
-        grid->setCatalog(&catalog);
-        grid->setEffect(EFFECT_FADE, 10, 255);
-        grid->setState(GuiElement::STATE_DISABLED);
-        grid->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
-        return grid;
-    };
-    currentTvFrame  = makeGrid();
-    currentDrcFrame = makeGrid();
-    appendTv(currentTvFrame);
+    auto *grid = new GuiIconGrid(width, height, lastTitle);
+    grid->setCatalog(&catalog);
+    grid->setEffect(EFFECT_FADE, 10, 255);
+    grid->setState(GuiElement::STATE_DISABLED);
+    grid->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
+    libraryGrid = grid;
     connectGridSignals();
     const auto &pinned = QuickSettings::get().pinnedSearch;
     if (!pinned.empty()) applySearch(pinned);
 
-    appendDrc(currentDrcFrame);
+    appendDrc(libraryGrid);
 
     tvInfo = new TvInfoFrame(width, height);
     appendTv(tvInfo);
@@ -648,34 +637,27 @@ void MainWindow::OnSwapButtonClicked(GuiButton *button, const GuiController *con
 }
 
 void MainWindow::setGridOnTv(bool onTv, bool remember) {
-    if (tvInfo == nullptr || currentTvFrame == nullptr || currentDrcFrame == nullptr) {
-        return;
-    }
-    auto selected           = activeGrid()->getSelectedGame();
-    gridOnTv                = onTv;
-    displayOrderVersionSent = 0xFFFFFFFF;
-    if (onTv) {
-        //! TV: the grid and the corner hint. GamePad: the game info under its buttons
-        removeTv(tvInfo);
-        insertDrc(0, tvInfo);
-        removeDrc(currentDrcFrame);
-        appendTv(swapTvFrame);
-    } else {
-        removeDrc(tvInfo);
+    if (onTv == gridOnTv || !tvInfo || !libraryGrid) return;
+    GuiElement *grid    = libraryGrid;
+    GuiElement *details = tvInfo;
+    if (!ScreenElements::swapViews(drcElements, tvElements, onTv ? grid : details, onTv ? details : grid)) return;
+    gridOnTv = onTv;
+    // Other controllers are still sampled this frame. Do not let them
+    // activate a tile on the new screen before it has been drawn.
+    if (remember && !inputCooldown) inputCooldown = 1;
+    if (onTv) appendTv(swapTvFrame);
+    else
         removeTv(swapTvFrame);
-        insertDrc(0, currentDrcFrame);
-        appendTv(tvInfo);
-    }
-    //! the same selection on both grids
-    (onTv ? currentTvFrame : currentDrcFrame)->setSelectedGame(selected);
     DEBUG_FUNCTION_LINE("Icon grid on the %s", onTv ? "TV" : "GamePad");
-    if (remember) saveScreenSettings();
+    if (!remember) screenPreference.load(onTv);
+    else if (!StartupHealth::session().recovering())
+        screenPreference.change(onTv);
 }
 
 void MainWindow::loadScreenSettings() {
     uint8_t *buffer = nullptr;
     uint32_t size   = 0;
-    if (FSUtils::LoadFileToMem(SCREEN_SETTINGS, &buffer, &size) <= 0 || buffer == nullptr) {
+    if (FSUtils::LoadFileToMem(SCREEN_SETTINGS, &buffer, &size, 256) <= 0 || buffer == nullptr) {
         return;
     }
     std::string text((const char *) buffer, size);
@@ -685,11 +667,16 @@ void MainWindow::loadScreenSettings() {
     }
 }
 
-void MainWindow::saveScreenSettings() {
-    std::string text = std::string("gridOnTv=") + (gridOnTv ? "1" : "0") + "\ntvInfo=1\n";
-    FSUtils::CreateSubfolder("fs:/vol/external01/wiiu/launchiine");
-    if (FSUtils::saveBufferToFile(SCREEN_SETTINGS, text.data(), text.size()) != (int32_t) text.size()) {
-        showNotice("Screen change is temporary. Check the SD card.");
+void MainWindow::flushScreenSettings(bool leaving) {
+    const bool ok = screenPreference.advance([](bool onTv) {
+        const std::string text = std::string("gridOnTv=") + (onTv ? "1" : "0") + "\ntvInfo=1\n";
+        FSUtils::CreateSubfolder(SETTINGS_DIR);
+        return FSUtils::saveBufferToFile(SCREEN_SETTINGS, text.data(), text.size()) == (int32_t) text.size();
+    },
+                                             leaving);
+    if (!ok) {
+        DEBUG_FUNCTION_LINE("Failed to save screen preference");
+        if (!leaving) showNotice("Screen change is temporary. Check the SD card.");
     }
 }
 
@@ -713,7 +700,7 @@ void MainWindow::updateTvInfo(uint64_t titleId) {
 }
 
 void MainWindow::search() {
-    if (!currentTvFrame || !currentDrcFrame) {
+    if (!libraryGrid) {
         return;
     }
 
@@ -731,8 +718,7 @@ void MainWindow::openTextKeyboard(int32_t maxTextLength) {
     }
     if (keyboardInstance->isReady() && !keyboardInstance->isOpen()) {
         if (keyboardInstance->openKeyboard(maxTextLength, lastWpadChannel, onFolderName ? std::string() : activeGrid()->filterText())) {
-            currentTvFrame->setState(GuiElement::STATE_DISABLED);
-            currentDrcFrame->setState(GuiElement::STATE_DISABLED);
+            libraryGrid->setState(GuiElement::STATE_DISABLED);
             return;
         }
     }
@@ -884,41 +870,10 @@ void MainWindow::openThemes() {
     picker.open();
 }
 
-void MainWindow::openSystemSettings() {
-    //! _SYSLaunchSettings() blocks forever when called from the menu. Launch the System
-    //! Settings title the same way as tapping its icon instead.
-    uint64_t settingsTitleId = 0;
-    for (auto *info : gameList.snapshot()) {
-        if (info->appType == MCP_APP_TYPE_SYSTEM_SETTINGS) {
-            settingsTitleId = info->titleId;
-            break;
-        }
-    }
-
-    if (settingsTitleId == 0) {
-        DEBUG_FUNCTION_LINE("System Settings not found");
-        showNotice("System Settings not found yet");
-        return;
-    }
-    DEBUG_FUNCTION_LINE("Open System Settings %016llX", settingsTitleId);
-    OnGameLaunchSplashScreen(nullptr, settingsTitleId);
-}
-
 void MainWindow::connectGridSignals() {
-    for (auto *frame : {currentTvFrame, currentDrcFrame}) {
-        frame->gameSelectionChanged.disconnect(this);
-        frame->gameLaunchClicked.disconnect(this);
-        frame->gameSelectionChanged.connect(this, &MainWindow::OnGameSelectionChange);
-        frame->gameLaunchClicked.connect(this, &MainWindow::OnGameLaunchSplashScreen);
-        frame->folderOpened.disconnect(this);
-        frame->folderMembershipChanged.disconnect(this);
-        frame->searchCleared.disconnect(this);
-        frame->folderMenuRequested.disconnect(this);
-        frame->folderOpened.connect(this, &MainWindow::OnFolderOpened);
-        frame->folderMembershipChanged.connect(this, &MainWindow::OnFolderMembershipChanged);
-        frame->searchCleared.connect(this, &MainWindow::OnSearchCleared);
-        frame->folderMenuRequested.connect(this, &MainWindow::OnFolderMenuRequested);
-    }
+    libraryGrid->gameSelectionChanged.connect(this, &MainWindow::OnGameSelectionChange);
+    libraryGrid->gameLaunchClicked.connect(this, &MainWindow::OnGameLaunchSplashScreen);
+    libraryGrid->folderMenuRequested.connect(this, &MainWindow::OnFolderMenuRequested);
 }
 
 void MainWindow::OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleId) {
@@ -1053,47 +1008,12 @@ void MainWindow::moveTitle(uint64_t titleId, uint64_t folder, uint64_t neighbor)
 
 void MainWindow::refreshFolderViews(const std::vector<uint64_t> &preferred, const std::string &message) {
     detailsDirty = true;
-    currentDrcFrame->refreshFolders(preferred);
-    if (currentTvFrame != currentDrcFrame) {
-        currentTvFrame->refreshFolders(preferred);
-    }
+    libraryGrid->refreshFolders(preferred);
     showNotice(message);
 }
 
-void MainWindow::OnFolderOpened(GuiTitleBrowser *element, uint64_t folder) {
-    GuiTitleBrowser *other = element == currentDrcFrame ? currentTvFrame : currentDrcFrame;
-    if (other && other != element) {
-        other->openFolder(folder);
-    }
-}
-
-void MainWindow::OnSearchCleared(GuiTitleBrowser *element) {
-    GuiTitleBrowser *other = element == currentDrcFrame ? currentTvFrame : currentDrcFrame;
-    if (other && other != element) {
-        other->setFilter("");
-        other->setSelectedGame(element->getSelectedGame());
-    }
-}
-
-void MainWindow::OnFolderMembershipChanged(GuiTitleBrowser *element) {
-    GuiTitleBrowser *other = element == currentDrcFrame ? currentTvFrame : currentDrcFrame;
-    if (other && other != element) {
-        other->refreshFolders();
-    }
-}
-
-void MainWindow::OnGameSelectionChange(GuiTitleBrowser *element, uint64_t selectedIdx) {
-    if (!currentDrcFrame || !currentTvFrame)
-        return;
-
-    //! load icons around what the user is looking at first
+void MainWindow::OnGameSelectionChange(GuiTitleBrowser *, uint64_t selectedIdx) {
     gameList.setFocusTitle(selectedIdx);
-
-    if (element == currentDrcFrame && currentDrcFrame != currentTvFrame) {
-        currentTvFrame->setSelectedGame(selectedIdx);
-    } else if (element == currentTvFrame && currentDrcFrame != currentTvFrame) {
-        currentDrcFrame->setSelectedGame(selectedIdx);
-    }
 }
 
 void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t titleID) {
@@ -1107,11 +1027,16 @@ void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t tit
         launchFailure(titleID, TitleLauncher::Result::Unavailable);
         return;
     }
-    if (isHomebrewTitle(titleID)) {
-        startHomebrew(info);
+    const auto before = OSGetTime();
+    const auto plan   = TitleLauncher::inspect(titleID, info->mcpInfo);
+    DEBUG_FUNCTION_LINE("Launch check route %d in %lld ms", (int) plan.route, OSTicksToMilliseconds(OSGetTime() - before));
+    if (plan.route == TitleLauncher::Route::Homebrew) {
+        Sounds::play(Sounds::Id::Launch);
+        if (QuickSettings::get().motion) startHomebrew(info);
+        else
+            dispatch(plan);
         return;
     }
-    const auto plan = TitleLauncher::inspect(titleID, info->mcpInfo);
     if (plan.route == TitleLauncher::Route::Wii) {
         askWiiDisplay(plan);
     } else {
@@ -1140,7 +1065,6 @@ void MainWindow::askWiiDisplay(const TitleLauncher::Plan &plan) {
 void MainWindow::startHomebrew(gameInfo *info) {
     launchInProgress = true;
     gameList.setPaused(true);
-    Sounds::play(Sounds::Id::Launch);
     auto splash = [&](bool onTv) {
         auto *screen = new GameSplashScreen(width, height, info, onTv);
         screen->setEffect(EFFECT_FADE, 15, 255);
@@ -1170,26 +1094,25 @@ void MainWindow::OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo 
 }
 
 void MainWindow::showNotice(const std::string &message) {
-    currentDrcFrame->showMessage(message);
-    if (currentTvFrame != currentDrcFrame) {
-        currentTvFrame->showMessage(message);
-    }
+    libraryGrid->showMessage(message);
 }
 
 void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display) {
     const auto id    = plan.id;
     launchInProgress = true;
     gameList.setPaused(true);
-    auto result = TitleLauncher::launch(
-            plan, [this, id] {
+    const auto before = OSGetTime();
+    auto result       = TitleLauncher::launch(
+                  plan, [this, id, before] {
                 setMusicEnabled(false);
                 stopTitleLoader();
                 if (!isSystemTitleId(id)) {
-                    saveLastTitle(id);
+                    if (id != sharedLaunchId) saveLastTitle(id);
                     if (!QuickSettings::remember(id)) DEBUG_FUNCTION_LINE("Could not save recent launch");
                 }
-            },
-            display);
+                DEBUG_FUNCTION_LINE("Launch preparation took %lld ms", OSTicksToMilliseconds(OSGetTime() - before));
+                  },
+                  display);
     if (result == TitleLauncher::Result::HandoffRequested) {
         return;
     }

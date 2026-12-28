@@ -46,6 +46,7 @@ static constexpr int32_t LAYOUT_HEIGHT = 720;
 
 Application::Application()
     : bgMusic(nullptr), video(nullptr), mainWindow(nullptr), fontSystem(nullptr) {
+    startedAt = OSGetTime();
     //! Select the resource set before any image enters the shared texture cache.
     StartupHealth::session().begin();
     if (StartupHealth::session().recovering()) {
@@ -225,6 +226,7 @@ bool Application::procUI() {
 void Application::executeThread() {
     DEBUG_FUNCTION_LINE("Entering main loop");
     uint32_t renderedFrames = 0;
+    bool reportedLibrary    = false;
 
     //! main GX2 loop (60 Hz cycle with max priority on core 1)
     while (!exitApplication) {
@@ -279,6 +281,13 @@ void Application::executeThread() {
 
         //! a frame has ~16 ms; log the ones that make the menu stutter and where the time went
         OSTime frameEnd = OSGetTime();
+        if (!renderedFrames) {
+            DEBUG_FUNCTION_LINE("Menu first frame at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
+        }
+        if (!reportedLibrary && mainWindow->hasScannedLibrary()) {
+            reportedLibrary = true;
+            DEBUG_FUNCTION_LINE("Menu first successful scan observed at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
+        }
         if (mainWindow->recordFrame(OSTicksToMicroseconds(frameEnd - frameStart))) {
             DEBUG_FUNCTION_LINE("Slow frame: %lld ms (process %lld, input %lld, GamePad %lld, TV %lld, TV done %lld)", OSTicksToMilliseconds(frameEnd - frameStart),
                                 OSTicksToMilliseconds(processDone - frameStart), OSTicksToMilliseconds(inputDone - processDone),

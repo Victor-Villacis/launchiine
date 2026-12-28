@@ -385,7 +385,6 @@ void GuiIconGrid::OnBackClick(GuiButton *button, const GuiController *controller
         if (button == folderBackButton) return;
         Sounds::play(Sounds::Id::Back);
         setFilter("");
-        searchCleared(this);
         gameSelectionChanged(this, selectedGame);
         return;
     }
@@ -394,7 +393,6 @@ void GuiIconGrid::OnBackClick(GuiButton *button, const GuiController *controller
     }
     Sounds::play(Sounds::Id::Back);
     openFolder(0);
-    folderOpened(this, 0);
 }
 
 void GuiIconGrid::OnFolderMenuClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
@@ -688,7 +686,6 @@ void GuiIconGrid::activateSelection() {
     if (Folders::isFolder(titleId)) {
         Sounds::play(Sounds::Id::Folder);
         openFolder(titleId);
-        folderOpened(this, titleId);
         return;
     }
     {

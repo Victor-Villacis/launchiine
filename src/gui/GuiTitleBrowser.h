@@ -52,7 +52,7 @@ public:
         return 0;
     }
 
-    //! show the content of a folder (0: main grid) without emitting folderOpened
+    //! show the content of a folder (0: main grid)
     virtual void openFolder(uint64_t folder) {}
 
     //! the open folder, 0 on the main grid
@@ -73,11 +73,6 @@ public:
 
     //! Y on a title or a user folder
     sigslot::signal2<GuiTitleBrowser *, uint64_t> folderMenuRequested;
-
-    sigslot::signal2<GuiTitleBrowser *, uint64_t> folderOpened;
-    sigslot::signal1<GuiTitleBrowser *> folderMembershipChanged;
-    //! Pressing B exits search on both grids.
-    sigslot::signal1<GuiTitleBrowser *> searchCleared;
 
     sigslot::signal2<GuiTitleBrowser *, uint64_t> gameLaunchClicked;
     sigslot::signal2<GuiTitleBrowser *, uint64_t> gameSelectionChanged;

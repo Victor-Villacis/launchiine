@@ -36,6 +36,12 @@ python3 -B tests/cemu.py verify "$trial" "${options[@]}"
 
 The verifier checks the saved preferences, selected font in the log, scans and icon bytes. Inspect the actual controls, focus and posters visually. Expect Fixture 300 as the first match once names load. For an empty state use a fresh folder with `--pin NoSuchTitle`. The other typeface options are `automatic` and `classic`. With `--recovery` expect the original font, a Classic grid and no search strip until the next normal start.
 
+## Start on the TV and repeat with a warm cache
+
+Use the Covers example above with a fresh directory and add `--grid-on-tv` to both prepare and verify. Check for the library on the TV and the selected poster and details on the GamePad. Launch the wrapped RPX a second time using the same profile. Verify again with the same arguments. Confirm that the log reports 315 cached icons, zero rejected records, a shared byte count and the menu's first-frame and first-scan times. Check that both displays agree on the selected result.
+
+Cold and warm describe the generated menu cache. Cemu's own shader cache, host scheduling and startup time are independent. Never infer real USB startup time from these measurements. Use the [console checklist](usb-startup.md#system-shortcuts-and-switching) for physical controls and game launches.
+
 ## Exercise the audio callback
 
 Use a fresh folder for each mode. Pass the same `--audio` option to both commands. Use `both` for the standard launcher settings, `music` or `effects` to isolate one path, or `off` to skip audio initialization.

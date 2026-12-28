@@ -3,8 +3,7 @@
 #include "gui/SearchUi.h"
 
 void MainWindow::applySearch(const std::string &filter) {
-    currentTvFrame->setFilter(filter);
-    if (currentDrcFrame != currentTvFrame) currentDrcFrame->setFilter(filter);
+    activeGrid()->setFilter(filter);
     gameList.setFocusTitle(activeGrid()->getSelectedGame());
 }
 
@@ -77,8 +76,7 @@ void MainWindow::openSearchOrder() {
         const bool selected = activeGrid()->resultOrder() == mode;
         if (selected) focus = static_cast<int32_t>(menu.size());
         menu.add(std::string(selected ? "Current   ·   " : "") + SearchUi::name(mode), [this, mode] {
-            currentDrcFrame->setResultOrder(mode);
-            currentTvFrame->setResultOrder(mode);
+            activeGrid()->setResultOrder(mode);
             gameList.setFocusTitle(activeGrid()->getSelectedGame());
         });
     }

@@ -7,7 +7,7 @@
 
 namespace {
     // GX2 takes raw pointers. These aligned arrays live for the whole process,
-    // are never modified and are shared by both grids and the details screen.
+    // are never modified and are shared by the grid and the details screen.
     static_assert(64 % GX2_VERTEX_BUFFER_ALIGNMENT == 0);
     constexpr uint32_t vertexCount = sizeof(cfGameIconPosVtxs) / Shader3D::cuVertexAttrSize;
     static_assert(vertexCount % 4 == 0);

@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "SystemApps.h"
 #include "game/Folders.h"
 #include "game/GameDb.h"
 #include "game/GridOrder.h"
@@ -209,20 +210,15 @@ void MainWindow::openCoverActivity() {
 }
 
 void MainWindow::openApplets() {
-    using TitleLauncher::Applet;
-    const auto titles = gameList.snapshot();
-    MenuActions menu;
+    auto menu = SystemApps::build(
+            gameList.snapshot(), [this](uint64_t id) { OnGameLaunchSplashScreen(nullptr, id); },
+            [this](SystemApps::Guide guide) {
+                auto confirmation = SystemApps::confirm(
+                        guide, [this] { openOriginalMenu(); }, [this] { openApplets(); });
+                openListMenu(guide.label, std::move(confirmation), SystemApps::CANCEL);
+            },
+            [] { SYSSwitchToSyncControllerOnHBM(); });
     menu.back = [this] { openSettings(); };
-    menu.add("System Settings", [this] { openSystemSettings(); });
-    menu.add("Pair controllers", [] { SYSSwitchToSyncControllerOnHBM(); });
-    for (auto applet : {Applet::Downloads, Applet::Friends, Applet::Browser, Applet::Miiverse, Applet::EShop, Applet::TVii}) {
-        const auto found = std::find_if(titles.begin(), titles.end(), [applet](const auto *game) {
-            return TitleLauncher::appletFor(game->titleId) == applet;
-        });
-        if (found != titles.end()) {
-            menu.add(TitleLauncher::appletName(applet), [this, id = (*found)->titleId] { OnGameLaunchSplashScreen(nullptr, id); });
-        }
-    }
     openListMenu("System apps", std::move(menu));
 }
 
@@ -313,7 +309,7 @@ void MainWindow::openUsers() {
     menu.back           = [this] { openSettings(); };
     const auto current  = Accounts::currentSlot();
     const auto primary  = Accounts::defaultSlot();
-    const auto accounts = Accounts::list();
+    const auto accounts = Accounts::list(Accounts::Images::None);
     auto name           = [&](uint8_t slot) {
         for (const auto &user : accounts) {
             if (user.slot == slot && !user.name.empty()) return user.name;

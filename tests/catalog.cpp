@@ -335,6 +335,11 @@ namespace {
         GameDb::submit(all, true);
         waitUntil([] { return Fixture::waiting.load(); });
         GameDb::submit(first);
+        // A pending update task can still be joining while the catalog
+        // transfer is asked to exit. Cancellation alone must wake it.
+        GameDb::requestStop();
+        GameDb::requestStop();
+        waitUntil([] { return !Fixture::waiting.load(); });
         GameDb::stop();
         assert(!Fixture::waiting && !GameDb::busy());
         Fixture::pause = false;

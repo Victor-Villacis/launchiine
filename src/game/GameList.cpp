@@ -6,6 +6,7 @@
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <coreinit/userconfig.h>
+#include <cstdlib>
 #include <iterator>
 #include <malloc.h>
 #include <map>
@@ -198,7 +199,7 @@ namespace {
     constexpr const char *ICON_CACHE_FILE = "fs:/vol/external01/wiiu/launchiine/icons.bin";
     constexpr uint32_t ICON_CACHE_MAGIC   = 0x4C494331; // "LIC1"
 
-    using IconCache = std::map<uint64_t, std::shared_ptr<const std::vector<uint8_t>>>;
+    using IconCache = std::map<uint64_t, IconBytes>;
 
     // Only accept the uncompressed 32-bit layout produced by sanitizeTga.
     // A damaged SD cache must never send arbitrary bytes to libgui's decoder.
@@ -213,9 +214,11 @@ namespace {
 
     IconCache loadIconCache() {
         IconCache result;
-        uint8_t *buffer = nullptr;
-        uint32_t size   = 0;
-        if (FSUtils::LoadFileToMem(ICON_CACHE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
+        uint8_t *buffer   = nullptr;
+        uint32_t size     = 0;
+        const auto loaded = FSUtils::LoadFileToMem(ICON_CACHE_FILE, &buffer, &size);
+        std::shared_ptr<uint8_t> file(buffer, std::free);
+        if (loaded <= 0 || !buffer) {
             return result;
         }
         auto read32 = [&](uint32_t pos) {
@@ -233,15 +236,14 @@ namespace {
                     break; // truncated file, keep what was complete
                 }
                 if (titleId && validCachedIcon(buffer + pos, length)) {
-                    result[titleId] = std::make_shared<const std::vector<uint8_t>>(buffer + pos, buffer + pos + length);
+                    result[titleId] = IconBytes(file, pos, length);
                 } else {
                     ++rejected;
                 }
                 pos += length;
             }
         }
-        free(buffer);
-        DEBUG_FUNCTION_LINE("Loaded %d cached icons, rejected %u", (int) result.size(), rejected);
+        DEBUG_FUNCTION_LINE("Loaded %d cached icons, rejected %u (shared %u bytes)", (int) result.size(), rejected, size);
         return result;
     }
 
@@ -252,11 +254,11 @@ namespace {
             // FSUtils::LoadFileToMem rejects larger files. Preserve the last
             // usable cache and skip a large allocation that could never load.
             constexpr size_t MAX_CACHE_BYTES = 64 * 1024 * 1024;
-            if (12 + x.second->size() > MAX_CACHE_BYTES - total) {
+            if (12 + x.second.size() > MAX_CACHE_BYTES - total) {
                 DEBUG_FUNCTION_LINE("Icon cache exceeds the 64 MiB read limit, leaving the existing file intact");
                 return;
             }
-            total += 12 + x.second->size();
+            total += 12 + x.second.size();
         }
         data.reserve(total);
         auto put32 = [&](uint32_t v) {
@@ -269,8 +271,8 @@ namespace {
         for (auto const &x : icons) {
             put32((uint32_t) (x.first >> 32));
             put32((uint32_t) x.first);
-            put32(x.second->size());
-            data.insert(data.end(), x.second->begin(), x.second->end());
+            put32(x.second.size());
+            data.insert(data.end(), x.second.data(), x.second.data() + x.second.size());
         }
         FSUtils::CreateSubfolder(NAME_CACHE_DIR);
         if (FSUtils::saveBufferToFile(ICON_CACHE_FILE, data.data(), data.size()) != (int32_t) data.size()) {
@@ -391,7 +393,7 @@ void GameList::pollEvents() {
                     texturesCreated++;
                     if (info->imageData == nullptr) {
                         DEBUG_FUNCTION_LINE_VERBOSE("%016llX: creating texture", info->titleId);
-                        auto *imageData = new GuiImageData(event.iconTga->data(), event.iconTga->size(), GX2_TEX_CLAMP_MODE_MIRROR);
+                        auto *imageData = new GuiImageData(event.iconTga.data(), event.iconTga.size(), GX2_TEX_CLAMP_MODE_MIRROR);
                         if (imageData->getTexture() != nullptr) {
                             DEBUG_FUNCTION_LINE_VERBOSE("%016llX: texture ok", info->titleId);
                             info->imageData = imageData;
@@ -705,7 +707,7 @@ private:
         } else {
             std::vector<uint8_t> tga;
             if (readTitleIcon(job.titleId, job.metaDir, tga)) {
-                event.iconTga      = std::make_shared<const std::vector<uint8_t>>(std::move(tga));
+                event.iconTga      = IconBytes(std::move(tga));
                 icons[job.titleId] = event.iconTga;
                 iconsDirty         = true;
             }
@@ -764,10 +766,10 @@ private:
         }
         job.cachedIcon = false;
         std::vector<uint8_t> tga;
-        if (!readTitleIcon(job.titleId, job.metaDir, tga) || (previous != icons.end() && tga == *previous->second)) {
+        if (!readTitleIcon(job.titleId, job.metaDir, tga) || (previous != icons.end() && previous->second.matches(tga))) {
             return;
         }
-        auto icon = std::make_shared<const std::vector<uint8_t>>(std::move(tga));
+        auto icon = IconBytes(std::move(tga));
         if (previous == icons.end()) {
             PendingEvent event{PendingEvent::TITLE_UPDATED};
             event.info    = job.info;

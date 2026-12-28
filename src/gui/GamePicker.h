@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-// Pure picker logic used by both grids. No controller, graphics or filesystem calls.
+// Pure picker logic shared by all layouts. No controller, graphics or filesystem calls.
 namespace GamePicker {
     constexpr int32_t COLS     = 5;
     constexpr int32_t ROWS     = 3;

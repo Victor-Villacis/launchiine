@@ -122,6 +122,26 @@ static void testThemePicker() {
 }
 
 static void testSharedScreens() {
+    // Swap during navigation without rebuilding the page or displacing
+    // overlays. A detached or stale destination must leave both lists intact.
+    {
+        int grid = 301, details = 1, badge = 2, modal = 3;
+        std::vector<int *> pad{&grid, &badge, &modal}, tv{&details, &modal};
+        for (int i = 0; i < 100; ++i) {
+            assert(ScreenElements::swapViews(pad, tv, &grid, &details));
+            assert(!ScreenElements::swapViews(pad, tv, &grid, &details));
+            assert(pad.front() == &details && tv.front() == &grid && pad[1] == &badge);
+            ++*tv.front();
+            int updates = 0, overlays = 0;
+            ScreenElements::forEach(pad, tv, [&](int *view) {
+                updates += view == &grid;
+                overlays += view == &modal;
+            });
+            assert(updates == 1 && overlays == 1);
+            assert(ScreenElements::swapViews(pad, tv, &details, &grid));
+            assert(pad.front() == &grid && *pad.front() == 302 + i && tv.front() == &details);
+        }
+    }
     int padOnly = 1, dialog = 2, tvOnly = 3, queued = 4;
     std::vector<int *> pad{&padOnly, &dialog};
     std::vector<int *> tv{&tvOnly, &dialog};

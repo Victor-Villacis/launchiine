@@ -71,8 +71,7 @@ struct MainWindow {
         int resultPosition() const { return 1; }
         std::string searchNotice() const { return {}; }
         uint64_t getSelectedGame() const { return game; }
-    } drc, tv;
-    Grid *currentDrcFrame = &drc, *currentTvFrame = &tv;
+    } drc;
     Grid *activeGrid() { return &drc; }
     struct {
         std::vector<Title *> titles;
@@ -178,11 +177,11 @@ static void searchTools() {
     w.pick("Filter by");
     w.pick("Next");
     w.pick("Super NES");
-    assert(w.drc.filter == "@snes super kart" && w.tv.filter == w.drc.filter);
+    assert(w.drc.filter == "@snes super kart");
     w.openSearchTools();
     w.pick("Sort");
     w.pick("Favorites first");
-    assert(w.tv.order == Order::Favorites && w.drc.order == w.tv.order);
+    assert(w.drc.order == Order::Favorites);
     w.openSearchTools();
     w.pick("Pin search");
     assert(w.menu.label(w.focus) == "Cancel");
@@ -197,7 +196,7 @@ static void searchTools() {
     w.pick("Edit search");
     assert(w.pendingKeyboardFrames && w.drc.filter == "@snes super kart");
     assert(w.handleSearchTap(428, Y));
-    assert(w.drc.filter.empty() && w.tv.filter.empty() && w.inputCooldown && !w.launched);
+    assert(w.drc.filter.empty() && w.inputCooldown && !w.launched);
 }
 
 
@@ -216,7 +215,7 @@ int main() {
         w.pick("Browse by platform");
         w.pick("Next");
         w.pick("Super NES");
-        assert(w.drc.filter == "@snes" && w.tv.filter == "@snes");
+        assert(w.drc.filter == "@snes");
     }
     w.openDashboardSettings();
     w.pick("Use my own library");

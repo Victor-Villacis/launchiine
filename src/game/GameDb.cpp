@@ -803,12 +803,16 @@ GameDb::Metrics GameDb::metrics() {
     return {memoryHits, diskHits, downloads, requests, failures};
 }
 
-void GameDb::stop() {
+void GameDb::requestStop() {
     {
         std::lock_guard<std::mutex> guard(lock);
         stopRequested = true;
     }
     wake.notify_all();
+}
+
+void GameDb::stop() {
+    requestStop();
     if (worker.valid()) {
         worker.wait();
         worker            = {};

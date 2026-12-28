@@ -143,6 +143,8 @@ def prepare(args):
     prefs = portable / "sdcard/wiiu/launchiine"
     prefs.mkdir(parents=True)
     (prefs / "theme.txt").write_text(args.theme + "\n")
+    if getattr(args, "grid_on_tv", False):
+        (prefs / "screens.txt").write_text("gridOnTv=1\ntvInfo=1\n")
     if getattr(args, "typeface", None):
         (prefs / "typeface.txt").write_text(args.typeface + "\n")
     (prefs / "lastTitle.txt").write_text(f"{FIRST + args.count - 1:016X}\n")
@@ -183,6 +185,10 @@ def verify(args):
             raise ValueError("Typeface preference changed")
         font = "atkinson.ttf" if not args.recovery and args.typeface == "atkinson" else "font.ttf"
         expected += ("Bundled typeface: " + font,)
+    if getattr(args, "grid_on_tv", False):
+        expected += ("Icon grid on the TV",)
+        if (prefs / "screens.txt").read_text() != "gridOnTv=1\ntvInfo=1\n":
+            raise ValueError("Saved screen preference changed")
     for message in expected:
         if message not in log:
             raise ValueError("Missing startup evidence for " + message)
@@ -258,6 +264,7 @@ if __name__ == "__main__":
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
     parser.add_argument("--recovery", action="store_true",
                         help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
+    parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")
     parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
     parser.add_argument("--typeface", choices=("automatic", "classic", "atkinson"))
     parser.add_argument("--count", type=int, default=317)

@@ -236,6 +236,8 @@ namespace WiiDisplay {
 
     void saveChoice(uint64_t titleId, Option option) {
         auto choices     = loadChoices();
+        const auto saved = choices.find(titleId);
+        if (saved != choices.end() && saved->second == (int32_t) option) return;
         choices[titleId] = (int32_t) option;
         std::string text;
         char line[48];
