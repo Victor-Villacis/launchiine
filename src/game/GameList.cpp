@@ -26,6 +26,14 @@
 
 extern "C" int32_t ACPGetTitleMetaXmlByDevice(uint32_t titleIdUpper, uint32_t titleIdLower, ACPMetaXml *out, uint32_t device, uint32_t unk);
 
+namespace TitleCache {
+    struct Name {
+        std::string name;
+        std::string longName;
+        std::string productCode;
+    };
+} // namespace TitleCache
+
 namespace {
     //! Size of the buffer handed to ACPGetTitleMetaXml. The struct in wut is smaller than
     //! what the system writes, so keep the generous size from the original code.
@@ -115,12 +123,6 @@ namespace {
     constexpr const char *NAME_CACHE_DIR  = "fs:/vol/external01/wiiu/launchiine";
     constexpr const char *NAME_CACHE_FILE = "fs:/vol/external01/wiiu/launchiine/names.txt";
 
-    struct CachedName {
-        std::string name;
-        std::string longName;
-        std::string productCode;
-    };
-
     std::string sanitizeCacheField(const std::string &in) {
         std::string out = in;
         for (auto &c : out) {
@@ -132,8 +134,8 @@ namespace {
     }
 
     //! "TITLEID\tshort name\tlong name\n" per line
-    std::map<uint64_t, CachedName> loadNameCache() {
-        std::map<uint64_t, CachedName> result;
+    std::map<uint64_t, TitleCache::Name> loadNameCache() {
+        std::map<uint64_t, TitleCache::Name> result;
         uint8_t *buffer = nullptr;
         uint32_t size   = 0;
         if (FSUtils::LoadFileToMem(NAME_CACHE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
@@ -169,7 +171,7 @@ namespace {
         return result;
     }
 
-    void saveNameCache(const std::map<uint64_t, CachedName> &names) {
+    void saveNameCache(const std::map<uint64_t, TitleCache::Name> &names) {
         std::string text;
         char id[20];
         for (auto &entry : names) {
@@ -676,7 +678,7 @@ private:
     TitleLoadOrder pending;
     std::vector<Job> jobs;
     size_t published = 0, nextName = 0, nextIcon = 0;
-    std::map<uint64_t, CachedName> names = loadNameCache();
+    std::map<uint64_t, TitleCache::Name> names = loadNameCache();
     std::map<uint64_t, std::vector<uint8_t>> icons;
     bool namesDirty = false, iconsDirty = false;
 };
