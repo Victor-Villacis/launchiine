@@ -134,6 +134,7 @@ namespace GamePicker {
             }
         }
 
+        bool acceptsInitials() const { return initials; }
         bool sameAs(const Query &other) const { return text == other.text && tag == other.tag; }
 
         // Both names are normalized once when metadata arrives. Keep them

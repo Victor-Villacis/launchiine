@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <map>
+#include <numeric>
 #include <utility>
 #include <zlib.h>
 
@@ -210,8 +211,11 @@ namespace OfflineLibrary {
             return i + 1 < a.size() && a[i] == b[i + 1] && a[i + 1] == b[i] && a.substr(i + 2) == b.substr(i + 2);
         }
 
+        bool canCorrect(View word) {
+            return word.size() >= 4 && word.size() <= 32 && word.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == word.npos;
+        }
+
         bool similar(View names, View word) {
-            if (word.size() < 4 || word.size() > 32 || word.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != word.npos) return false;
             while (!names.empty()) {
                 const auto end = names.find_first_of(" |");
                 if (oneEdit(names.substr(0, end), word)) return true;
@@ -246,21 +250,28 @@ namespace OfflineLibrary {
 
         Rank phraseRank(View text, View phrase) {
             if (text.empty()) return Count;
-            const auto pos = text.find(phrase);
-            if (pos == text.npos) return Count;
-            if (pos && text[pos - 1] != '|') {
-                if (text.find('|', pos) != text.npos && hasName(text, phrase)) return Exact;
-                return text[pos - 1] == ' ' ? Word : Part;
+            Rank best = Count;
+            for (auto pos = text.find(phrase); pos != text.npos; pos = text.find(phrase, pos + 1)) {
+                if (!pos || text[pos - 1] == '|') {
+                    const auto end = pos + phrase.size();
+                    if (end == text.size() || text[end] == '|') return Exact;
+                    best = Prefix;
+                } else {
+                    best = std::min(best, text[pos - 1] == ' ' ? Word : Part);
+                }
+                // A word or prefix can only be improved at another alias.
+                if (best <= Word) {
+                    pos = text.find('|', pos);
+                    if (pos == text.npos) break;
+                }
             }
-            const auto end = pos + phrase.size();
-            return end == text.size() || text[end] == '|' ? Exact : Prefix;
+            return best;
         }
 
         struct Matcher {
             GamePicker::Query query;
             std::string phrase;
             View literal;
-            bool acronym  = false;
             uint32_t mask = 0;
 
             explicit Matcher(const std::string &text) : query(prepareName(text)) {
@@ -273,9 +284,6 @@ namespace OfflineLibrary {
                     phrase += word;
                 }
                 if (!query.titleId) mask = letters(phrase);
-                acronym = query.words.size() == 1 && phrase.size() >= 3 && phrase.size() <= 8 &&
-                          phrase.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == phrase.npos &&
-                          phrase.find_first_not_of("0123456789") != phrase.npos;
             }
 
             Rank rank(const Entry &entry, const Label &label) const {
@@ -285,7 +293,7 @@ namespace OfflineLibrary {
                 if ((phrase.size() == 4 || phrase.size() == 6) && equal(entry.product.substr(0, phrase.size()), phrase)) return Identity;
                 auto best = std::min(phraseRank(label.names, phrase), phraseRank(label.live, phrase));
                 if (best != Count) return best;
-                if (acronym && (initials(label.names, phrase) || initials(label.live, phrase))) return Initials;
+                if (query.acceptsInitials() && (initials(label.names, phrase) || initials(label.live, phrase))) return Initials;
                 if (query.words.size() > 1) {
                     auto combined = Word;
                     for (const auto &word : query.words) {
@@ -304,7 +312,7 @@ namespace OfflineLibrary {
                 bool changed = false;
                 for (const auto &word : query.words) {
                     if (label.names.find(word) != View::npos || label.live.find(word) != View::npos) continue;
-                    if (changed || (!similar(label.names, word) && !similar(label.live, word))) return false;
+                    if (changed || !canCorrect(word) || (!similar(label.names, word) && !similar(label.live, word))) return false;
                     changed = true;
                 }
                 return changed;
@@ -527,8 +535,19 @@ namespace OfflineLibrary {
                                                                                                           : nullptr;
         const auto count   = subset ? subset->size() : d.rows.size();
         if (!count || (query.wishlistOnly && wishlist.empty()) || query.text.size() > 256) return {};
+        // Opening a scope without filters already has a complete, ordered
+        // result. Avoid touching every catalog row just to accept it.
         Matcher matcher(query.text);
+        const bool unfiltered = !query.year && !query.players && query.platform.empty() && query.publisher.empty() &&
+                                query.genre.empty() && !query.wishlistOnly && matcher.query.tag.empty();
+        if (unfiltered && matcher.phrase.empty()) {
+            if (subset) return *subset;
+            std::vector<uint32_t> all(count);
+            std::iota(all.begin(), all.end(), 0u);
+            return all;
+        }
         const auto filter = [&](const Entry &e) {
+            if (unfiltered) return true;
             return (!query.year || e.year == query.year) && e.players >= query.players &&
                    (query.platform.empty() || equal(e.platform, query.platform)) &&
                    (query.publisher.empty() || equal(e.publisher, query.publisher)) &&
@@ -549,7 +568,7 @@ namespace OfflineLibrary {
             }
         }
         for (const auto &group : ranks) result.insert(result.end(), group.begin(), group.end());
-        if (!result.empty() || matcher.phrase.size() < 4 || matcher.query.titleId) return result;
+        if (!result.empty() || matcher.query.titleId || std::none_of(matcher.query.words.begin(), matcher.query.words.end(), canCorrect)) return result;
         // Avoid spelling work on normal matches. Only one misspelled token
         // may be corrected in the entire query.
         for (uint32_t i = 0; i < count; ++i) {
