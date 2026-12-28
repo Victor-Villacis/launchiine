@@ -1,5 +1,6 @@
 // Small host stand-ins for the Wii U APIs used by GameList.cpp. No hardware or disk I/O.
 #pragma once
+#include "usb_platform.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -20,8 +21,8 @@ using MCPError = int32_t;
 using Bytes    = std::vector<uint8_t>;
 using Cache    = std::map<std::string, Bytes>;
 enum MCPAppType : uint32_t {
-    MCP_APP_TYPE_GAME,
-    MCP_APP_TYPE_GAME_WII,
+    MCP_APP_TYPE_GAME     = 0x80000000,
+    MCP_APP_TYPE_GAME_WII = 0x8000002E,
     MCP_APP_TYPE_SYSTEM_APPS,
     MCP_APP_TYPE_SYSTEM_SETTINGS,
     MCP_APP_TYPE_FRIEND_LIST,
@@ -47,6 +48,8 @@ struct __attribute__((packed)) MCPTitleListType {
 static_assert(sizeof(MCPTitleListType) == 0x61);
 #define LANG(x) char shortname_##x[64], longname_##x[128]
 struct ACPMetaXml {
+    uint64_t title_id;
+    uint32_t drc_use, reserved_flag2, reserved_flag6;
     LANG(ja);
     LANG(en);
     LANG(fr);
@@ -118,6 +121,7 @@ namespace sim {
     inline int64_t ms = 0;
     inline std::function<Scenario()> active;
     inline std::function<void()> step;
+    inline std::function<void(ACPMetaXml &)> customizeMetadata;
     inline std::vector<std::pair<int64_t, Scenario>> scanLog;
     inline std::vector<std::pair<std::string, size_t>> writes;
     inline int64_t filesAvailableAt = 0;
@@ -203,6 +207,8 @@ inline int ACPGetTitleMetaXml(uint64_t id, ACPMetaXml *meta) {
     ++sim::acps;
     sim::advance(130);
     if (sim::ms < sim::filesAvailableAt) return -1;
+    meta->title_id = id;
+    if (sim::customizeMetadata) sim::customizeMetadata(*meta);
     std::snprintf(meta->shortname_en, sizeof(meta->shortname_en), "%s", sim::gameName(id).c_str());
     std::snprintf(meta->longname_en, sizeof(meta->longname_en), "Long\n%s", sim::gameName(id).c_str());
     std::strcpy(meta->product_code, "WUP-P-GAME");

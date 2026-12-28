@@ -1,4 +1,5 @@
 #include "Folders.h"
+#include "GridOrder.h"
 #include "fs/FSUtils.h"
 #include "game/GameList.h"
 #include "utils/logger.h"
@@ -8,6 +9,7 @@
 #include <malloc.h>
 #include <map>
 #include <set>
+#include <string_view>
 
 namespace {
     constexpr const char *SETTINGS_DIR   = "fs:/vol/external01/wiiu/launchiine";
@@ -17,8 +19,9 @@ namespace {
     bool sLoaded = false;
     std::vector<Folders::UserFolder> sUserFolders;
     std::map<uint64_t, uint32_t> sColors; // folder -> 0xRRGGBB chosen by the user
-    //! titles that are not in their natural folder: title id -> folder (0 = main grid)
+    //! Explicit assignments always win, including a move back to the main grid.
     std::map<uint64_t, uint64_t> sMoved;
+    std::map<uint64_t, uint64_t> sStorage; // session only, no changes to folders.txt
 
     std::string readFile(const char *path) {
         uint8_t *buffer = nullptr;
@@ -129,6 +132,20 @@ namespace {
     }
 } // namespace
 
+void Folders::observeStorage(const gameInfo &info) {
+    if (!isCatalogTitleId(info.titleId)) {
+        return;
+    }
+    const std::string_view location = storageLabel(info);
+    if (location == "USB") {
+        sStorage[info.titleId] = FOLDER_USB;
+    } else if (location == "Console") {
+        sStorage[info.titleId] = FOLDER_CONSOLE;
+    } else {
+        sStorage.erase(info.titleId);
+    }
+}
+
 uint64_t Folders::naturalFolder(uint64_t titleId) {
     if (isFolder(titleId)) {
         return 0;
@@ -138,6 +155,12 @@ uint64_t Folders::naturalFolder(uint64_t titleId) {
     }
     if (isHomebrewTitle(titleId)) {
         return FOLDER_HOMEBREW;
+    }
+    if (GridOrder::automatic()) {
+        auto it = sStorage.find(titleId);
+        if (it != sStorage.end()) {
+            return it->second;
+        }
     }
     return 0;
 }
@@ -159,7 +182,7 @@ void Folders::moveTo(uint64_t titleId, uint64_t folder) {
         return;
     }
     const uint64_t source = folderOf(titleId);
-    if (folder == naturalFolder(titleId)) {
+    if (folder && folder == naturalFolder(titleId)) {
         sMoved.erase(titleId);
     } else {
         sMoved[titleId] = folder;
@@ -187,6 +210,12 @@ uint64_t Folders::createFolder(const std::string &name) {
     for (auto &f : sUserFolders) {
         id = std::max(id, f.id + 1);
     }
+    while (GridOrder::references(id) && isUserFolder(id)) {
+        ++id;
+    }
+    if (!isUserFolder(id)) {
+        return 0;
+    }
     sUserFolders.push_back({id, name});
     DEBUG_FUNCTION_LINE("Created folder \"%s\"", name.c_str());
     save();
@@ -207,16 +236,11 @@ void Folders::deleteFolder(uint64_t folder) {
     load();
     sUserFolders.erase(std::remove_if(sUserFolders.begin(), sUserFolders.end(), [folder](const UserFolder &f) { return f.id == folder; }),
                        sUserFolders.end());
-    for (auto it = sMoved.begin(); it != sMoved.end();) {
-        if (it->second == folder) {
-            //! back to the main grid; titles with a natural folder stay out of it
-            if (naturalFolder(it->first) == 0) {
-                it = sMoved.erase(it);
-                continue;
-            }
-            it->second = 0;
+    for (auto &entry : sMoved) {
+        if (entry.second == folder) {
+            //! This includes USB titles that have not appeared on this boot yet.
+            entry.second = 0;
         }
-        ++it;
     }
     sColors.erase(folder);
     DEBUG_FUNCTION_LINE("Deleted folder %016llX", folder);
@@ -249,6 +273,10 @@ std::string Folders::folderName(uint64_t folder) {
             return "System";
         case FOLDER_HOMEBREW:
             return "Homebrew";
+        case FOLDER_USB:
+            return "USB games";
+        case FOLDER_CONSOLE:
+            return "Console games";
         default:
             break;
     }
@@ -294,6 +322,12 @@ uint32_t Folders::folderColor(uint64_t folder) {
     }
     if (folder == FOLDER_HOMEBREW) {
         return 0xE8892B;
+    }
+    if (folder == FOLDER_USB) {
+        return 0x26A69A;
+    }
+    if (folder == FOLDER_CONSOLE) {
+        return 0xAB47BC;
     }
     //! user folders cycle through a few colors that differ from the fixed ones
     static const uint32_t palette[] = {0x4CAF50, 0xAB47BC, 0xE53935, 0x26A69A, 0xFDD835, 0x8D6E63};

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,6 +15,44 @@ public:
 
     void add(std::string label, Action action) {
         rows.push_back({std::move(label), std::move(action)});
+    }
+
+    // Up to two lines above the buttons. Status text never acts like a button.
+    std::string detail, hint;
+    Action back;
+
+    // Keep large libraries accessible by touch and pointer, with no more than
+    // six buttons allocated at once. Reopening uses the original row indices.
+    using Reopen = std::function<void(MenuActions, int32_t)>;
+    MenuActions page(int32_t &selection, const Reopen &reopen) && {
+        constexpr size_t perPage = 4;
+        if (rows.size() <= 6) {
+            return std::move(*this);
+        }
+        if (selection < 0 || (size_t) selection >= rows.size()) {
+            selection = 0;
+        }
+        auto all = std::make_shared<MenuActions>(std::move(*this));
+        MenuActions view;
+        view.detail      = all->detail;
+        view.hint        = all->hint;
+        view.back        = all->back;
+        const auto page  = selection / perPage;
+        const auto first = page * perPage;
+        const auto pages = (all->rows.size() + perPage - 1) / perPage;
+        selection -= first;
+        for (size_t i = first; i < first + perPage && i < all->rows.size(); ++i) {
+            view.rows.push_back(all->rows[i]);
+        }
+        if (page + 1 < pages) {
+            view.add("Next   " + std::to_string(page + 2) + " / " + std::to_string(pages),
+                     [all, reopen, first] { reopen(std::move(*all), first + perPage); });
+        }
+        if (page) {
+            view.add("Previous   " + std::to_string(page) + " / " + std::to_string(pages),
+                     [all, reopen, first] { reopen(std::move(*all), first - perPage); });
+        }
+        return view;
     }
 
     std::vector<std::string> labels() const {

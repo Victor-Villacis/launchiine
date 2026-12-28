@@ -65,8 +65,8 @@ MainWindow::MainWindow(int32_t w, int32_t h)
     gameList.titleAdded.connect(this, &MainWindow::OnGameTitleAdded);
     //! own thread (not the AsyncExecutor) so we can stop and join it before launching a title
     gameList.observeTitles = Updates::observe;
-    titleLoader            = std::async(std::launch::async, [this] { gameList.load(startTitle); });
     Updates::start();
+    titleLoader = std::async(std::launch::async, [this] { gameList.load(startTitle); });
 
     setupUserButton();
     //! like the Wii U Menu: no default user, ask who is playing (once per boot)
@@ -141,6 +141,7 @@ void MainWindow::openAccountSelect(bool allowCancel) {
     auto accounts = Accounts::list();
     if (accounts.empty()) {
         DEBUG_FUNCTION_LINE("No accounts found");
+        showNotice("No users found");
         return;
     }
     accountFrame = new AccountSelectFrame(width, height, accounts, Accounts::currentSlot(), allowCancel);
@@ -806,20 +807,13 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
         }
     }
     std::string header = std::to_string(games) + " games   ·   " + std::to_string(usb) + " USB";
-    std::string db     = GameDb::busy() ? "Checking GameTDB" : "Refresh GameTDB";
-    db += "  (" + std::to_string(catalog.matched()) + "/" + std::to_string(games) + ")";
     MenuActions options;
-    auto *grid        = activeGrid();
-    const auto folder = grid ? grid->getCurrentFolder() : 0;
-    if (folder != 0) {
-        options.add("Folder settings", [this, folder] {
-            OnFolderMenuRequested(activeGrid(), folder);
-        });
-    }
-    options.add("System Settings", [this] { openSystemSettings(); });
+    options.add("Library and layout", [this] { openLibraryTools(); });
+    options.add("Game updates", [this] { openUpdates(); });
+    options.add("System apps", [this] { openApplets(); });
+    options.add("Users", [this] { openUsers(); });
     options.add("Original Wii U Menu", [this] { openOriginalMenu(); });
     options.add(Theme::isDark() ? "Light theme" : "Dark theme", [this] { switchTheme(); });
-    options.add(db, [this] { requestCatalogRefresh(); });
     openListMenu(header, std::move(options));
 }
 
@@ -939,6 +933,7 @@ void MainWindow::openSystemSettings() {
 
     if (settingsTitleId == 0) {
         DEBUG_FUNCTION_LINE("System Settings not found");
+        showNotice("System Settings not found yet");
         return;
     }
     DEBUG_FUNCTION_LINE("Open System Settings %016llX", settingsTitleId);
@@ -1037,8 +1032,10 @@ void MainWindow::confirmDeleteFolder(uint64_t folder, uint64_t neighbor) {
 
 void MainWindow::openListMenu(const std::string &title, MenuActions actions, int32_t selection) {
     closeListMenu();
-    menuActions = std::move(actions);
-    listMenu    = new ListMenuFrame(width, height, title, menuActions.labels(), selection);
+    menuActions = std::move(actions).page(selection, [this, title](MenuActions all, int32_t row) {
+        openListMenu(title, std::move(all), row);
+    });
+    listMenu    = new ListMenuFrame(width, height, title, menuActions.labels(), selection, menuActions.detail, menuActions.hint);
     listMenu->optionChosen.connect(this, &MainWindow::OnListMenuChosen);
     listMenu->cancelled.connect(this, &MainWindow::OnListMenuCancelled);
     append(listMenu);
@@ -1060,7 +1057,9 @@ void MainWindow::closeListMenu() {
 
 void MainWindow::OnListMenuCancelled(ListMenuFrame *menu) {
     if (menu == listMenu) {
+        auto back = std::move(menuActions.back);
         closeListMenu();
+        if (back) back();
     }
 }
 
@@ -1136,22 +1135,27 @@ void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t tit
         DEBUG_FUNCTION_LINE("Launch already in progress, ignoring %016llX", titleID);
         return;
     }
-    if (askWiiDisplay(titleID)) {
+    auto *info = gameList.getGameInfo(titleID);
+    if (!info) {
+        launchFailure(titleID, TitleLauncher::Result::Unavailable);
         return;
     }
-    startLaunch(titleID);
+    if (isHomebrewTitle(titleID)) {
+        startHomebrew(info);
+        return;
+    }
+    const auto plan = TitleLauncher::inspect(titleID, info->mcpInfo);
+    if (plan.route == TitleLauncher::Route::Wii) {
+        askWiiDisplay(plan);
+    } else {
+        dispatch(plan);
+    }
 }
 
-bool MainWindow::askWiiDisplay(uint64_t titleId) {
-    gameInfo *info = gameList.getGameInfo(titleId);
-    if (info == nullptr || isHomebrewTitle(titleId) || isSystemTitleId(titleId)) {
-        return false;
-    }
-    if (!TitleLauncher::isWii(info->mcpInfo)) {
-        return false;
-    }
-    bool gamePad = WiiDisplay::supportsGamePad(titleId);
-    auto options = WiiDisplay::optionsFor(gamePad);
+void MainWindow::askWiiDisplay(const TitleLauncher::Plan &plan) {
+    const auto titleId = plan.id;
+    bool gamePad       = WiiDisplay::supportsGamePad(titleId);
+    auto options       = WiiDisplay::optionsFor(gamePad);
     MenuActions choices;
     int32_t selection = 0;
     WiiDisplay::Option last;
@@ -1161,39 +1165,14 @@ bool MainWindow::askWiiDisplay(uint64_t titleId) {
         if (hasLast && option == last) {
             selection = (int32_t) i;
         }
-        choices.add(WiiDisplay::label(option), [this, titleId, option] {
-            if (WiiDisplay::apply(option)) {
-                WiiDisplay::saveChoice(titleId, option);
-            } else {
-                DEBUG_FUNCTION_LINE("Could not apply the Wii display option");
-                showNotice("Display setting unavailable. Using the system default.");
-            }
-            startLaunch(titleId);
-        });
+        choices.add(WiiDisplay::label(option), [this, plan, option] { dispatch(plan, option); });
     }
-    DEBUG_FUNCTION_LINE("Wii title %016llX (GamePad %d): asking for the display option", titleId, gamePad);
     openListMenu("Select a display option", std::move(choices), selection);
-    return true;
 }
 
-void MainWindow::startLaunch(uint64_t titleID) {
-    if (launchInProgress) {
-        return;
-    }
-    gameInfo *info = gameList.getGameInfo(titleID);
-    if (!info) {
-        DEBUG_FUNCTION_LINE("Failed to find gameInfo for titleId %016llX", titleID);
-        showNotice("Title unavailable. Select it again when ready.");
-        return;
-    }
+void MainWindow::startHomebrew(gameInfo *info) {
     launchInProgress = true;
     gameList.setPaused(true);
-    DEBUG_FUNCTION_LINE("Launch requested for %016llX, loader paused", titleID);
-    if (!isHomebrewTitle(titleID)) {
-        // Installed titles already show the system splash.
-        OnGameLaunchSplashScreenFinished(nullptr, info, true);
-        return;
-    }
     Sounds::play(Sounds::Id::Launch);
     auto splash = [&](bool onTv) {
         auto *screen = new GameSplashScreen(width, height, info, onTv);
@@ -1208,18 +1187,13 @@ void MainWindow::startLaunch(uint64_t titleID) {
 }
 
 void MainWindow::OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo *info, bool launchGame) {
-    if (info == nullptr) {
-        return;
-    }
     if (launchGame) {
-        //! when a full title launch was started this process is about to exit.
-        //! For everything else (failure, applets that put us into background) allow launching again.
-        if (!OnGameLaunch(*info)) {
-            //! applets (eShop, browser, ...) come back to us, a failed launch too
+        if (info) {
+            dispatch(TitleLauncher::inspect(info->titleId, info->mcpInfo));
+        } else {
             launchInProgress = false;
             gameList.setPaused(false);
-            inputCooldown = 15;
-            DEBUG_FUNCTION_LINE("No full launch, loader resumed");
+            showNotice("The selected app is no longer available");
         }
     }
     if (element) {
@@ -1235,19 +1209,45 @@ void MainWindow::showNotice(const std::string &message) {
     }
 }
 
-bool MainWindow::OnGameLaunch(const gameInfo &info) {
-    const auto id = info.titleId;
-    auto result   = TitleLauncher::launch(id, info.mcpInfo, [this, id] {
-        stopMusic();
-        stopTitleLoader();
-        if (!isSystemTitleId(id)) {
-            saveLastTitle(id);
-        }
-      });
-    if (result == TitleLauncher::Result::Unavailable) {
-        showNotice(isHomebrewTitle(id) ? "Could not start this app. Check its SD files." : "Could not read the title. Check storage and retry.");
-        DEBUG_FUNCTION_LINE("Failed launch titleId %016llX", id);
-        Sounds::play(Sounds::Id::Error);
+void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display) {
+    const auto id    = plan.id;
+    launchInProgress = true;
+    gameList.setPaused(true);
+    auto result = TitleLauncher::launch(
+            plan, [this, id] {
+                stopMusic();
+                stopTitleLoader();
+                if (!isSystemTitleId(id)) {
+                    saveLastTitle(id);
+                }
+            },
+            display);
+    if (result == TitleLauncher::Result::HandoffRequested) {
+        return;
     }
-    return result == TitleLauncher::Result::HandoffRequested;
+    launchInProgress = false;
+    gameList.setPaused(false);
+    inputCooldown = 15;
+    if (result != TitleLauncher::Result::ResumeMenu) {
+        launchFailure(id, result);
+    }
+}
+
+void MainWindow::launchFailure(uint64_t id, TitleLauncher::Result result) {
+    DEBUG_FUNCTION_LINE("Launch failed %016llX reason %d", id, (int) result);
+    Sounds::play(Sounds::Id::Error);
+    auto *info = gameList.getGameInfo(id);
+    MenuActions options;
+    options.detail = gridLabel(id);
+    options.hint   = StringTools::strfmt("%016llX  %s", (unsigned long long) id, info ? storageLabel(*info) : "");
+    options.add("Retry", [this, id] { OnGameLaunchSplashScreen(nullptr, id); });
+    if (!info || isUsbTitle(*info) || result == TitleLauncher::Result::StorageNotReady) {
+        options.add("USB status", [this, id, result] {
+            openUsbStatus([this, id, result] { launchFailure(id, result); });
+        });
+    }
+    if (!isHomebrewTitle(id)) {
+        options.add("Original Wii U Menu", [this] { openOriginalMenu(); });
+    }
+    openListMenu(TitleLauncher::failureReason(result), std::move(options));
 }

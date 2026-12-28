@@ -51,7 +51,12 @@ static void exercise(bool warm) {
     };
     std::thread worker([&]() {ret=list.load();finished=true; });
     size_t ready = 0, frames = 0;
+    UsbStatus previous;
     auto pump = [&]() {
+        auto usb = list.usbStatus();
+        assert(usb.scans >= previous.scans && usb.successfulScans == usb.scans);
+        assert(usb.seenGames >= previous.seenGames && usb.latestGames <= usb.seenGames);
+        previous = usb;
         list.pollEvents();
         assert(list.readyTitleCount() >= ready);
         ready = list.readyTitleCount();
@@ -72,6 +77,8 @@ static void exercise(bool warm) {
     assert(sim::opens == 0 && ret == 409 && seen.size() == 409 && ready == 409);
     assert(loadNameCache().size() == 409 && loadIconCache().size() == 409);
     assert(sim::scanLog.size() == 11);
+    const auto usb = list.usbStatus();
+    assert(usb.finished && usb.scans == 11 && usb.latestGames == 387 && usb.seenGames == 387);
     std::cout << (warm ? "warm" : "cold") << " threaded visible=" << seen.size() << " ready=" << ready
               << " listEvents=" << events << " frames=" << frames << " final=" << ret << std::endl;
     sim::step   = {};

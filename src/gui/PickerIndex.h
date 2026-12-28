@@ -71,6 +71,7 @@ namespace GamePicker {
         enum class Group {
             SystemFolder,
             HomebrewFolder,
+            StorageFolder,
             UserFolder,
             SystemApp,
             Game
@@ -82,6 +83,9 @@ namespace GamePicker {
             }
             if (entry.id == Folders::FOLDER_HOMEBREW) {
                 return Group::HomebrewFolder;
+            }
+            if (Folders::isStorageFolder(entry.id)) {
+                return Group::StorageFolder;
             }
             if (Folders::isUserFolder(entry.id)) {
                 return Group::UserFolder;

@@ -1,92 +1,184 @@
 #include "TitleLauncher.h"
 #include "LaunchCheck.h"
 #include "TitleId.h"
-#include "WiiDisplay.h"
 #include "utils/logger.h"
 #include <coreinit/title.h>
 #include <cstring>
 #include <nn/acp/title.h>
 #include <sysapp/launch.h>
+#include <sysapp/switch.h>
 
 extern "C" int32_t SYSSwitchToBrowser(void *);
 extern "C" int32_t _SYSLaunchTitleByPathFromLauncher(const char *path, uint32_t pathLength);
-extern "C" int32_t SYSSwitchToEShop(void *);
 extern "C" int32_t _SYSSwitchTo(uint32_t pfid);
 
-namespace {
-    // Exact regional IDs only. Other system titles (including Settings)
-    // follow the ordinary installed-title path.
-    bool handleApplet(uint64_t id) {
-        switch (id) {
-            case 0x0005001010040000ULL:
-            case 0x0005001010040100ULL:
-            case 0x0005001010040200ULL:
-                DEBUG_FUNCTION_LINE("Skip launching the Wii U Menu");
-                return true;
-            case 0x000500301001200AULL:
-            case 0x000500301001210AULL:
-            case 0x000500301001220AULL:
-                SYSSwitchToBrowser(nullptr);
-                return true;
-            case 0x000500301001400AULL:
-            case 0x000500301001410AULL:
-            case 0x000500301001420AULL:
-                SYSSwitchToEShop(nullptr);
-                return true;
-            case 0x000500301001800AULL:
-            case 0x000500301001810AULL:
-            case 0x000500301001820AULL:
-                _SYSSwitchTo(12); // Download Management
-                return true;
-            case 0x000500301001600AULL:
-            case 0x000500301001610AULL:
-            case 0x000500301001620AULL:
-                _SYSSwitchTo(9); // Miiverse
-                return true;
-            case 0x000500301001500AULL:
-            case 0x000500301001510AULL:
-            case 0x000500301001520AULL:
-                _SYSSwitchTo(11); // Friends
-                return true;
-            case 0x000500301001300AULL:
-            case 0x000500301001310AULL:
-            case 0x000500301001320AULL:
-                _SYSSwitchTo(3); // TVii
-                return true;
+namespace TitleLauncher {
+    namespace {
+        struct Shortcut {
+            uint64_t japanId;
+            Applet applet;
+            const char *label;
+        };
+
+        constexpr Shortcut shortcuts[] = {
+                {0x0005001010040000ULL, Applet::Menu, "Wii U Menu"},
+                {0x000500301001200AULL, Applet::Browser, "Internet Browser"},
+                {0x000500301001400AULL, Applet::EShop, "Nintendo eShop"},
+                {0x000500301001800AULL, Applet::Downloads, "Download Management"},
+                {0x000500301001600AULL, Applet::Miiverse, "Miiverse"},
+                {0x000500301001500AULL, Applet::Friends, "Friend List"},
+                {0x000500301001300AULL, Applet::TVii, "Nintendo TVii"},
+        };
+
+        void switchTo(Applet applet) {
+            switch (applet) {
+                case Applet::Browser:
+                    SYSSwitchToBrowser(nullptr);
+                    break;
+                case Applet::EShop:
+                    SYSSwitchToEShop();
+                    break;
+                case Applet::Downloads:
+                    _SYSSwitchTo(12);
+                    break;
+                case Applet::Miiverse:
+                    _SYSSwitchTo(9);
+                    break;
+                case Applet::Friends:
+                    _SYSSwitchTo(11);
+                    break;
+                case Applet::TVii:
+                    _SYSSwitchTo(3);
+                    break;
+                case Applet::Menu:
+                case Applet::None:
+                    break;
+            }
+        }
+    } // namespace
+
+    Applet appletFor(uint64_t id) {
+        for (const auto &entry : shortcuts) {
+            if (id == entry.japanId || id == entry.japanId + 0x100 || id == entry.japanId + 0x200) {
+                return entry.applet;
+            }
+        }
+        return Applet::None;
+    }
+
+    const char *appletName(Applet applet) {
+        for (const auto &entry : shortcuts) {
+            if (applet == entry.applet) {
+                return entry.label;
+            }
+        }
+        return "";
+    }
+
+    Plan inspect(uint64_t id, const MCPTitleListType &cached) {
+        if (appletFor(id) != Applet::None) {
+            return {id, cached, Route::Applet};
+        }
+        if (isHomebrewTitle(id)) {
+            return {id, cached, Route::Homebrew};
+        }
+        Plan plan{id, {}, Route::Missing};
+        LaunchCheck::installed(id, [&](const MCPTitleListType &title) {
+            plan.record = title;
+            plan.route  = Route::Installed;
+            if (!isCatalogTitleId(id)) {
+                return;
+            }
+            char path[sizeof(title.path) + 1] = {};
+            std::memcpy(path, title.path, sizeof(title.path));
+            auto kind = WiiDisplay::classify(id, (uint32_t) title.appType, path);
+            if (kind == WiiDisplay::Kind::Wii) {
+                plan.route = Route::Wii;
+            } else if (kind == WiiDisplay::Kind::Unknown) {
+                plan.route = Route::UnknownMetadata;
+            }
+        });
+        return plan;
+    }
+
+    const char *failureReason(Result result) {
+        switch (result) {
+            case Result::TitleChanged:
+                return "Title changed during launch";
+            case Result::MetadataUnavailable:
+                return "Cannot read game metadata";
+            case Result::DisplayUnavailable:
+                return "Wii display setting failed";
+            case Result::HomebrewUnavailable:
+                return "Check the app files on SD";
+            case Result::Busy:
+                return "System busy. Try again.";
+            case Result::StorageNotReady:
+                return "USB storage is still starting";
+            case Result::Unavailable:
+                return "Title unavailable on storage";
             default:
-                return false;
+                return "";
         }
     }
-} // namespace
 
-bool TitleLauncher::isWii(const MCPTitleListType &record) {
-    char path[sizeof(record.path) + 1] = {};
-    std::memcpy(path, record.path, sizeof(record.path));
-    return WiiDisplay::isWiiTitle(record.titleId, (uint32_t) record.appType, path);
-}
+    Result launch(const Plan &plan, const std::function<void()> &prepare, std::optional<WiiDisplay::Option> display) {
+        const auto id = plan.id;
+        auto title    = plan.record;
+        switch (plan.route) {
+            case Route::Missing:
+                return Result::Unavailable;
+            case Route::UnknownMetadata:
+                return Result::MetadataUnavailable;
+            case Route::Applet:
+                switchTo(appletFor(id));
+                return Result::ResumeMenu;
+            case Route::Homebrew: {
+                bool sent = LaunchCheck::homebrew(id, title, [&](const char *path, uint32_t length) {
+                    prepare();
+                    _SYSLaunchTitleByPathFromLauncher(path, length);
+                });
+                return sent ? Result::HandoffRequested : Result::HomebrewUnavailable;
+            }
+            case Route::Wii:
+                // The user may have spent minutes in the prompt. Recheck identity
+                // without classifying the title a second time.
+                if (!LaunchCheck::installed(id, [&](const MCPTitleListType &fresh) { title = fresh; })) {
+                    return Result::Unavailable;
+                }
+                if (title.appType != plan.record.appType || std::strncmp(title.path, plan.record.path, sizeof(title.path)) != 0) {
+                    return Result::TitleChanged;
+                }
+                if (!display) {
+                    return Result::DisplayUnavailable;
+                }
+                break;
+            case Route::Installed:
+                break;
+        }
 
-TitleLauncher::Result TitleLauncher::launch(uint64_t id, const MCPTitleListType &record, const std::function<void()> &prepare) {
-    if (handleApplet(id)) {
-        return Result::ResumeMenu;
-    }
-    if (isHomebrewTitle(id)) {
-        // Aroma prepares the path in a copy of the original homebrew record.
-        bool sent = LaunchCheck::homebrew(id, record, [&](const char *path, uint32_t length) {
-            prepare();
-            _SYSLaunchTitleByPathFromLauncher(path, length);
-        });
-        return sent ? Result::HandoffRequested : Result::Unavailable;
-    }
-
-    bool sent = LaunchCheck::installed(id, [&](MCPTitleListType &title) {
+        // Some titles have no separate patch. Only stop on an explicit unready
+        // device or busy service, before shutting down the loader or audio.
+        const auto patch = ACPAssignTitlePatch(&title);
+        if (patch == ACP_RESULT_BUSY) {
+            return Result::Busy;
+        }
+        if (patch == ACP_RESULT_USB_STORAGE_NOT_READY || patch == ACP_RESULT_USB_MEDIA_NOT_READY) {
+            return Result::StorageNotReady;
+        }
+        if (plan.route == Route::Wii) {
+            if (!WiiDisplay::apply(*display)) {
+                return Result::DisplayUnavailable;
+            }
+            WiiDisplay::saveChoice(id, *display);
+        }
+        DEBUG_FUNCTION_LINE("Launch %016llX route %d, patch status %d", id, (int) plan.route, (int) patch);
         prepare();
-        ACPAssignTitlePatch(&title);
-        DEBUG_FUNCTION_LINE("Launching %016llX", id);
-        if (isWii(title)) {
+        if (plan.route == Route::Wii) {
             _SYSLaunchTitleWithStdArgsInNoSplash(id, nullptr);
         } else {
             SYSLaunchTitle(id);
         }
-    });
-    return sent ? Result::HandoffRequested : Result::Unavailable;
-}
+        return Result::HandoffRequested;
+    }
+} // namespace TitleLauncher

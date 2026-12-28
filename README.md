@@ -10,8 +10,28 @@ This branch builds on the community continuation by vbarros22, who directed the 
 - **See where a game lives.** The information panel shows USB, Console or SD when known. Open ZL for the current game and USB counts. Games and demos count toward this total. System apps, Aroma homebrew, updates and DLC are excluded.
 - **Find a game from anywhere.** Press + to search across folders by short or long name, four-character product code or a full 16-digit title ID. The search bar shows your position and the number of matches. Press B to return to the previous view.
 - **Catch late USB titles.** New arrivals get their own metadata pass. Installed updates from later scans also refresh the badges. The grid keeps the selected title in view as search results change.
-- **Refresh details.** ZL shows the GameTDB match count. Choose **Refresh GameTDB** to recheck the current library and retry missing covers. Covers load on demand as you browse. A match counts a catalog entry even when no cover exists.
+- **Refresh details.** **ZL → Library and layout** shows the GameTDB match count. Choose **Refresh GameTDB** to recheck the current library and retry missing covers. Covers load on demand as you browse. A match counts a catalog entry even when no cover exists.
 - **Recover from launch errors.** A failed title lookup or homebrew check leaves browsing and background loading available. A failed user switch lets you choose again. The original menu helper preserves a pending restore if the rename fails.
+
+### Using the new ZL menu
+
+The Wii Remote opens the same menu with **B** on the main grid. In long dialogs, use **Next** and **Previous** with a controller, touch or pointer. Back cancels the current step.
+
+| Goal | What to do |
+| --- | --- |
+| Move a game or folder | Highlight it outside search. Open **Library and layout → Arrange icons → Move selected icon**. Choose a page if needed, then a position. Other icons shift. If the list changes while you choose, try again. |
+| Group by storage | Turn on **Group games by storage** under **Arrange icons**. USB and console games with known locations get folders. Manual moves take priority. New games follow saved positions in alphabetical order. Search still crosses folders. |
+| Undo a layout | **Reset order here** clears the saved order of the current folder or main grid, including absent titles. It preserves folder membership. **Turn off storage groups** is separate. |
+| Check the drive | **Library and layout → USB status → Show latest scan** reads the latest background result. A device can appear before its mount path or games. A listed mount cannot guarantee that a specific game is readable. |
+| Check game patches | **Game updates → Check now** refreshes the version list. Choose **Show results** while a check is running. **Review games** shows each possible update and compares patch versions. A late scan can change the result. |
+| Open a system app | **System apps** links to System Settings, the system controller pairing screen and supported regional applets detected on the console. Network services may be unavailable. |
+| Manage users | **Users** shows the current and default users. Switch an existing user here. **Add a user** and **Change default user** explain the next step and offer a handoff to the original menu. |
+
+**Launch retries.** Wii Virtual Console and Wii-mode GameCube injects use the same launch decision for the display question and system request. Only titles reporting GamePad controller support get that option. If the storage record changes or the launcher cannot read reliable metadata, retry from the error dialog. It includes the title ID and storage when known. An OS error after handoff is outside this check. This change cannot repair accounts, licenses, missing content or broken injects.
+
+**Updates and users.** An online version list can be reused for six hours. A failed check is labeled even if a previous list is available. “No patch seen” means the scan has not reported a separate update for that game. An empty result only covers the titles discovered and matched so far. For a game you want to update, open the **Original Wii U Menu** and start that game online if it is visible there. The system handles any offered update. **Download Management** opens the system queue. It does not enqueue the selected game. An icon outside the original menu's capacity may be inaccessible there. The launcher never installs content, creates a profile or writes the console's default user.
+
+Nintendo provides [an example of the game update flow](https://en-americas-support.nintendo.com/app/answers/detail/a_id/10625/~/how-to-update-mario-kart-8), [local user setup](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1716/p/603) and [default user settings](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1093/p/603/c/737).
 
 ### Upstream screenshots
 | | |
@@ -27,7 +47,7 @@ This branch builds on the community continuation by vbarros22, who directed the 
 - **Dark and white themes:** the white Wii U Menu look or a dark one (background, tiles, name bubble, dialogs and folder bar),
   switched in the ZL menu (B on the main grid with the Wii Remote) and remembered (in `theme.txt`); launchiine restarts with the new look.
 - **Every controller:** GamePad (buttons and touch), Wii U Pro Controller, Classic Controller and Wii Remote (with or without Nunchuk, pointer on the TV) – they control the grid wherever it is. The keyboard (search, folder names) works with them too. See [Controls](#controls).
-- **Fast start:** names and icons are cached on the SD card; the menu is complete in well under a second.
+- **Startup cache.** Names and icons are cached on the SD card. Late USB titles appear as the system reports them.
 - Folders with a grid icon and their name, a colored background inside, name bar, folder settings (wrench) and back tab.
 - **Folders:** fixed *System* and *Homebrew* folders plus your own folders (create, move titles, rename, delete, change color).
 - **Game update notice:** titles with a newer update on Nintendo's servers get an orange badge and *Update available*.
@@ -52,7 +72,7 @@ This branch builds on the community continuation by vbarros22, who directed the 
   Homebrew, system apps and games without a cover show their icon.
 - **Wii and GameCube games:** Wii and GameCube injects get high quality covers and info from GameTDB, found by their name.
 - **Your own font:** a `font.ttf` on the SD card replaces the built-in font – see [Your own font](#your-own-font).
-- ZL opens a small menu: System Settings, the **original Wii U Menu** or the other theme.
+- ZL includes the **original Wii U Menu** and theme selection.
   The original menu needs the included `launchiine_helper.wps` plugin (in `wiiu/environments/aroma/plugins/`):
   launchiine steps aside for one start of the menu and the plugin brings it back right after,
   so the next time the menu starts it is launchiine again.
@@ -88,10 +108,10 @@ There are no button hints on screen, like in the Wii U Menu – only the switch 
 | L / R | - / + | Previous / next page |
 | + | – | Search (empty search shows everything again) |
 | - (or tap the Mii) | – | Choose the user |
-| ZL | B (on the main grid) | Library counts, GameTDB refresh, theme, System Settings, original Wii U Menu and folder settings |
+| ZL | B (on the main grid) | Library and layout, game updates, system apps, users, original Wii U Menu and theme |
 | HOME | HOME | Wii U HOME Menu (from the system, e.g. to pair controllers) |
 
-**Pairing new controllers** (Wii Remote, Pro Controller): press HOME to open the Wii U HOME Menu, choose *Controller Settings* → *Pair* and press the SYNC button on the controller, like on the original menu. Launchiine has no pairing screen of its own.
+**Pairing new controllers** (Wii Remote, Pro Controller) is available through **ZL → System apps → Pair controllers**. You can also press HOME to open the Wii U HOME Menu, choose *Controller Settings* → *Pair* and press the SYNC button on the controller, like on the original menu. Launchiine has no pairing screen of its own.
 
 Wii games (Wii Virtual Console and injects) ask for the display option before they start, like in the Wii U Menu: GamePad as a controller, TV only, TV and GamePad, or GamePad only. The last choice of every game is remembered.
 
@@ -123,6 +143,7 @@ Launchiine stores settings and cached data in `sd:/wiiu/launchiine/`. Preserve f
 - `lastTitle.txt` – last started title
 - `wiidisplay.txt` – last display option of every Wii game
 - `screens.txt` – screen layout (X choice)
+- `grid-order.txt` – icon positions for each folder and optional storage grouping. The launcher verifies `grid-order.tmp` before replacing its file and can recover a pending swap from `grid-order.prev`.
 - `folders.txt` – your folders, their colors and which titles were moved
 - `accountChosen.txt` – remembers that the user was already chosen since the console was turned on
 - `theme.txt` – light or dark theme
@@ -144,7 +165,7 @@ a drive that holds your library. See [testing and recovery](docs/usb-startup.md)
 
 ### Known limitations
 Things launchiine itself doesn't do (yet):
-- Updates are only announced; download them through the original menu or System Settings.
+- Software updates and account changes use Nintendo’s own screens. The paired helper must be active for the original menu handoff.
 - No Wara Wara Plaza; the TV shows the selected game's info instead.
 - Some games have no cover or description on GameTDB, especially eShop titles. Wii / GameCube injects
   are looked up by their name, so a name far from the GameTDB title is not found.

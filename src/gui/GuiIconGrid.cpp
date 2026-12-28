@@ -17,6 +17,7 @@
 #include "Application.h"
 #include "common/common.h"
 #include "game/Folders.h"
+#include "game/GridOrder.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
 #include "game/Updates.h"
@@ -259,6 +260,10 @@ GuiIconGrid::~GuiIconGrid() {
 void GuiIconGrid::setupFolders() {
     std::vector<Folders::UserFolder> wanted = {{Folders::FOLDER_SYSTEM, Folders::folderName(Folders::FOLDER_SYSTEM)},
                                                {Folders::FOLDER_HOMEBREW, Folders::folderName(Folders::FOLDER_HOMEBREW)}};
+    if (GridOrder::automatic()) {
+        wanted.push_back({Folders::FOLDER_USB, Folders::folderName(Folders::FOLDER_USB)});
+        wanted.push_back({Folders::FOLDER_CONSOLE, Folders::folderName(Folders::FOLDER_CONSOLE)});
+    }
     for (auto &folder : Folders::userFolders()) {
         wanted.push_back(folder);
     }
@@ -479,7 +484,10 @@ bool GuiIconGrid::rebuildLayout() {
         auto it = gameInfoContainers.find(id);
         return it != gameInfoContainers.end() && query.matches(it->second->searchName, id, it->second->info->productCode);
     };
-    auto result  = isSearching() ? library.search(matches) : library.browse(currentFolder);
+    auto result = isSearching() ? library.search(matches) : library.browse(currentFolder);
+    if (!isSearching()) {
+        GridOrder::apply(currentFolder, result);
+    }
     matchesDirty = false;
     if (!layout.replace(std::move(result))) {
         return false;
@@ -676,6 +684,7 @@ void GuiIconGrid::OnGameButtonClick(GuiButton *button, const GuiController *cont
 }
 
 void GuiIconGrid::OnGameTitleAdded(gameInfo *info) {
+    Folders::observeStorage(*info);
     DEBUG_FUNCTION_LINE_VERBOSE("Adding %016llX", info->titleId);
     GuiImageData *imageData = &noIcon;
     if (info->imageData != nullptr) {

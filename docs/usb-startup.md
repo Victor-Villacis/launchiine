@@ -12,7 +12,9 @@ This is startup discovery only. It does not mount a drive, handle hot removal or
 
 ## Picker and game details
 
-Open ZL to see a snapshot of game and USB counts. Reopen it to compare counts after scanning. The GameTDB count includes matches without covers. Choose **Refresh GameTDB** once to retry missing records and art. The status message reports when the catalog lookup finishes. Images for the current and adjacent pages can continue loading afterward.
+Open ZL to see a snapshot of game and USB counts. Reopen it to compare counts after scanning. Under **Library and layout → USB status**, compare the device or mount label, successful scans, latest USB game count and distinct games seen so far. **Show latest scan** rereads this snapshot without starting a new hardware scan. If a game exists on both devices, the USB report counts its USB copy while the grid retains the first record.
+
+The GameTDB count under **Library and layout** includes matches without covers. Choose **Refresh GameTDB** once to retry missing records and art. The status message reports when the catalog lookup finishes. Images for the current and adjacent pages can continue loading afterward.
 
 The optional English [Wii U catalog](https://www.gametdb.com/wiiutdb.zip?LANG=EN) and [Wii/GameCube catalog](https://www.gametdb.com/wiitdb.zip?LANG=EN&FALLBACK=TRUE&WIIWARE=TRUE&GAMECUBE=TRUE) can be placed in `sd:/wiiu/launchiine/` under the names `wiiutdb.zip` and `wiitdb.zip`. An invalid local archive will be rejected. Replace it or remove it before retrying online. Existing positive matches remain available if the lookup fails. Online catalog and cover requests use the upstream HTTP services and reveal requested cover IDs to GameTDB. The offline tests use simulated network calls.
 
@@ -29,6 +31,8 @@ The default suite runs the real loader, picker logic, catalog index, metadata wo
 
 The Build workflow also runs the real codec tests. With the libgd development headers installed, run `tests/run.sh covers` for real palette PNG decoding, JPEG front cropping and RGB565 cache checks. To compare a private library offline, pipe tab-separated GameTDB keys and display names to `tests/run.sh catalog /absolute/path/wiiutdb.zip /absolute/path/wiitdb.zip`. The comparison reports aggregate counts. Keep the catalog archives and personal exports outside the repository.
 
+The `boundary` suite walks the real picker at 299, 300, 301 and 317 titles, including late USB arrival. It changes metadata after a display decision and replaces the path or title before handoff. Final OS requests and display settings are simulated. The `order` suite exercises missing titles, partial writes and recovery. The `updates_worker` suite uses simulated network and disk services.
+
 These tests cannot verify drive electronics, GPU memory, controller events, real frame timing or successful launch on Wii U.
 
 ## Console checks before release
@@ -38,9 +42,16 @@ These tests cannot verify drive electronics, GPU memory, controller events, real
 3. Observe three full cold boots. Record the first and final menu counts from the log, including any `Discovered` lines. If necessary wait up to three minutes. Compare the same title IDs across starts. The raw system count includes non-menu records.
 4. While entries arrive, page through the grid, search for a known USB title, and open an existing folder. Check for duplicates, jumpy selection, lost folder assignments or blank icons. Verify access to the last page on a library already above 300 titles.
 5. Try a four-character product code and a full title ID. Swap screens with X and compare the selection and device label. Close an empty search with B. With the Wii Remote pointed outside a row, A must leave the current choice unchanged.
-6. Check a title with a cover and an eShop entry without one. Use ZL to refresh GameTDB and recheck the count. Verify that previously cached details appear offline. Test canceling the account picker and the Wii display dialog. Check ZL from the main grid and from a folder. Verify that the extra folder row leaves the same actions on the other labels. Cancel a folder rename and delete prompt, then confirm the original name and contents remain.
+6. Check a title with a cover and an eShop entry without one. Use ZL → Library and layout to refresh GameTDB and recheck the count. Verify that previously cached details appear offline. Test canceling the account picker and the Wii display dialog. Check ZL from the main grid and from a folder. Verify that the extra folder row leaves the same actions on the other labels. Cancel a folder rename and delete prompt, then confirm the original name and contents remain.
 7. Start a known-working game while discovery is running and return with HOME. Repeat after discovery ends. Check that the helper can reopen the original menu and that existing folders survive a reboot.
 8. If an original-menu handoff fails, check for `wiiu/launchiine/restore-men.txt` and `men.rpx.launchiine-off` alongside the menu. Never overwrite either menu file. Keep any pre-existing versions separate. The helper accepts only a matching file pair in one environment and keeps the marker on an I/O failure.
 9. If the menu hangs or regresses, power down fully before handling the SD. Rename the test `wiiu/environments/aroma/men.rpx` and remove the test helper from the active plugins folder. Restore any pre-existing versions. Leave games, saves and the USB filesystem alone.
+
+### Additional checks for this branch
+
+- Compare an existing Wii-mode inject and an ordinary game under the same account from both menus. For a title with a known working GamePad option, cancel the prompt once, then try the known setting. Record which screen or error appears. [Upstream issue 3](https://github.com/vbarros22/launchiine/issues/3) has no specific failing game to reproduce.
+- Move one icon to another page, restart, check both screens and reset the order. Turn storage grouping on and off. Verify prior folder moves and searches. Check long lists with touch or a pointer as well as buttons.
+- Open controller pairing and Download Management if present, then return. Review update versions online and offline. Confirm that merely opening a detail or a user guide initiates no changes. Compare the default account label with the original menu.
+- Test the original menu handoff with the matching helper. Confirm Launchiine returns on the following menu start before relying on the shortcut.
 
 When reporting a failure, include the app version, approximate USB startup time, initial and final counts, and whether the stock menu sees the same drive. Remove account names and device identifiers from logs.

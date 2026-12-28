@@ -26,7 +26,48 @@ static void testSharedScreens() {
     assert(calls == std::vector<int>({1, 2, 4, 3}));
 }
 
+static void testLongMenus() {
+    for (int size : {1, 6, 7, 8, 9, 15, 301, 700}) {
+        int picked    = -1;
+        int selection = size - 1;
+        int backs     = 0;
+        MenuActions view, all;
+        all.detail = "Game";
+        all.hint   = "Version";
+        all.back   = [&] { ++backs; };
+        for (int id = 0; id < size; ++id) {
+            all.add("Duplicate", [&, id] { picked = id; });
+        }
+        MenuActions::Reopen show = [&](MenuActions actions, int32_t row) {
+            view      = std::move(actions).page(row, show);
+            selection = row;
+            assert(view.detail == "Game" && view.hint == "Version");
+            assert(view.labels().size() <= 6 && selection >= 0 && (size_t) selection < view.labels().size());
+        };
+        show(all, selection);
+        view.back();
+        assert(backs == 1);
+        view.take(selection)();
+        assert(picked == size - 1);
+        show(all, 0);
+        if (size > 6) {
+            view.take(4)();                        // next
+            view.take(view.labels().size() - 1)(); // previous
+            view.take(0)();
+            assert(picked == 0);
+            show(all, 0);
+            for (int i = 4; i < size; i += 4) {
+                assert(view.labels()[4].find("Next") == 0);
+                view.take(4)();
+            }
+            view.take((size - 1) % 4)();
+            assert(picked == size - 1);
+        }
+    }
+}
+
 int main() {
+    testLongMenus();
     testSharedScreens();
     MenuActions dialog;
     uint64_t moved = 0;

@@ -389,7 +389,40 @@ void GameList::pollEvents() {
 }
 
 namespace {
-    bool readSnapshot(std::vector<MCPTitleListType> &titles) {
+    // Query the same read-only MCP session as the title list. Never select,
+    // mount or write to a drive. A device may be listed before its mount path.
+    UsbStatus::Volume usbVolume(int32_t mcp) {
+        using Volume             = UsbStatus::Volume;
+        constexpr int CAPACITY   = 16;
+        constexpr size_t BYTES   = sizeof(MCPDevice) * CAPACITY;
+        constexpr size_t ALIGNED = (BYTES + 0x3F) & ~size_t(0x3F);
+        std::unique_ptr<MCPDevice[], decltype(&free)> devices((MCPDevice *) memalign(0x40, ALIGNED), free);
+        if (!devices) {
+            return Volume::Unknown;
+        }
+        memset(devices.get(), 0, ALIGNED);
+        int count = 0;
+        if (MCP_DeviceList(mcp, &count, devices.get(), BYTES) < 0 || count <= 0 || count > CAPACITY) {
+            return Volume::Unknown;
+        }
+        // An exactly full buffer may omit devices. Never infer absence from it.
+        auto result                        = count == CAPACITY ? Volume::Unknown : Volume::NotListed;
+        constexpr std::string_view usbPath = "/vol/storage_usb";
+        for (int i = 0; i < count; ++i) {
+            const auto &device = devices[i];
+            const std::string_view path(device.path, strnlen(device.path, sizeof(device.path)));
+            if (path.rfind(usbPath, 0) == 0 && path.size() < sizeof(device.path) &&
+                path.find_first_not_of("0123456789", usbPath.size()) == std::string_view::npos) {
+                return Volume::Mount;
+            }
+            if (memcmp(device.type, "usb", 3) == 0) {
+                result = Volume::Device;
+            }
+        }
+        return result;
+    }
+
+    bool readSnapshot(std::vector<MCPTitleListType> &titles, UsbStatus::Volume &volume) {
         const auto mcp = MCP_Open();
         if (mcp < 0) {
             DEBUG_FUNCTION_LINE("MCP_Open failed");
@@ -401,6 +434,7 @@ namespace {
             ~Session() { MCP_Close(handle); }
         } session{mcp};
 
+        volume             = usbVolume(mcp);
         int32_t titleCount = MCP_TitleCount(mcp);
         if (titleCount < 0) {
             return false;
@@ -421,15 +455,15 @@ namespace {
             return false;
         }
 
-        titles.resize(std::min<uint32_t>(realTitleCount, titles.size()));
+        if (realTitleCount > titles.size()) {
+            DEBUG_FUNCTION_LINE("MCP_TitleList returned an invalid count");
+            return false;
+        }
+        titles.resize(realTitleCount);
         return true;
     }
 
-    std::vector<MCPTitleListType> readMenuTitles(GameList::SnapshotObserver observe) {
-        std::vector<MCPTitleListType> titles;
-        if (!readSnapshot(titles)) {
-            return {};
-        }
+    void filterMenuTitles(std::vector<MCPTitleListType> &titles, GameList::SnapshotObserver observe) {
         const uint32_t realTitleCount = titles.size();
         if (observe) {
             observe(titles.data(), titles.size());
@@ -460,7 +494,6 @@ namespace {
             }
         }
         DEBUG_FUNCTION_LINE("MCP_TitleList: %u titles total, %u for the menu, %u homebrew", realTitleCount, (uint32_t) titles.size(), homebrewCount);
-        return titles;
     }
 } // namespace
 
@@ -521,12 +554,47 @@ private:
         return OSTicksToMilliseconds(OSGetTime() - start);
     }
 
+    // Count each USB game ID once per snapshot, including USB copies of
+    // internal titles. The grid independently retains the first record per ID.
+    std::vector<MCPTitleListType> scanTitles() {
+        ++usb.scans;
+        usb.finished = scan.finished();
+        usb.volume   = UsbStatus::Volume::Unknown;
+        std::vector<MCPTitleListType> titles;
+        usb.scanFailed = !readSnapshot(titles, usb.volume);
+        if (usb.scanFailed) {
+            return {};
+        }
+
+        ++usb.successfulScans;
+        usb.latestGames   = 0;
+        usb.hasUsbRecords = false;
+        for (const auto &title : titles) {
+            const uint64_t id = title.titleId;
+            if (!id || !isUsbLocation(id, std::string_view(title.path, sizeof(title.path)), title)) {
+                continue;
+            }
+            usb.hasUsbRecords = true;
+            if (!isCatalogTitleId(id) || title.appType == MCP_APP_TYPE_GAME_UPDATE || title.appType == MCP_APP_TYPE_GAME_DLC) {
+                continue;
+            }
+            auto &last = lastUsbScan[id];
+            if (last != usb.scans) {
+                ++usb.latestGames;
+                last = usb.scans;
+            }
+        }
+        usb.seenGames = lastUsbScan.size();
+        filterMenuTitles(titles, list.observeTitles);
+        return titles;
+    }
+
     void discover() {
         // MCP can list games before their metadata becomes readable. Revisit
         // unfinished reads on every scan, even when no new IDs were added.
         nextName = nextIcon = 0;
         std::vector<std::unique_ptr<gameInfo>> added;
-        for (const auto &title : readMenuTitles(list.observeTitles)) {
+        for (const auto &title : scanTitles()) {
             const uint64_t id = title.titleId;
             if (!scan.accept(id)) {
                 continue;
@@ -548,11 +616,12 @@ private:
             jobs.push_back({info.get(), id, metaDirectoryFor(info.get()), it != names.end()});
             added.push_back(std::move(info));
         }
-        if (added.empty()) {
-            return;
-        }
         {
             std::lock_guard<std::mutex> guard(list.listLock);
+            list.usb = usb;
+            if (added.empty()) {
+                return;
+            }
             list.fullGameList.insert(list.fullGameList.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
         }
         list.queueEvent(PendingEvent{PendingEvent::LIST_CHANGED});
@@ -675,6 +744,8 @@ private:
     GameList &list;
     const OSTime start = OSGetTime();
     StartupScan scan;
+    UsbStatus usb;
+    std::map<uint64_t, unsigned> lastUsbScan;
     TitleLoadOrder pending;
     std::vector<Job> jobs;
     size_t published = 0, nextName = 0, nextIcon = 0;

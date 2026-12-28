@@ -34,13 +34,13 @@ namespace {
         files.clear();
         scanLog.clear();
         acps = counts = 0;
-        active = [] { return Scenario{49, 49, 0}; };
+        active        = [] { return Scenario{49, 49, 0}; };
         GameList loader;
         std::vector<uint64_t> order, shown;
         for (int i = 0; i < 49; ++i) order.push_back(gameId(i));
         loader.setDisplayOrder(order);
         loader.titleUpdated.fn = [&](gameInfo *item) { shown.push_back(item->titleId); };
-        step = [&] {
+        step                   = [&] {
             loader.pollEvents();
             if (acps == 1) {
                 loader.setFocusTitle(gameId(47));
@@ -51,7 +51,7 @@ namespace {
             }
         };
         check(loader.load(gameId(19)) == 49, "wrong priority run count");
-        step = {};
+        step   = {};
         active = {};
         loader.pollEvents();
         std::vector<uint64_t> expected{gameId(15), gameId(47), gameId(48), gameId(46)};
@@ -86,6 +86,84 @@ namespace {
         check(loader.size() == 8, "snapshot exposed mutable membership");
     }
 
+    void verifyUsbStatus() {
+        using Volume = UsbStatus::Volume;
+        MCPDevice internal{}, usb{}, mounted{};
+        std::strcpy(internal.type, "mlc");
+        std::strcpy(internal.path, "/vol/storage_mlc01");
+        std::strcpy(usb.type, "usb");
+        mounted = usb;
+        std::strcpy(mounted.path, "/vol/storage_usb01");
+        // Empty, truncated and overreported device lists cannot prove absence.
+        devices.clear();
+        check(usbVolume(5) == Volume::Unknown, "empty device list");
+        devices.assign(16, internal);
+        check(usbVolume(5) == Volume::Unknown, "truncated device list");
+        devices.push_back(mounted);
+        check(usbVolume(5) == Volume::Unknown, "invalid device count");
+        devices = {mounted};
+        std::memset(devices[0].path + 18, '0', sizeof(mounted.path) - 18);
+        check(usbVolume(5) == Volume::Device, "unterminated path treated as mounted");
+
+        ms = counts = deviceCalls = 0;
+        files.clear();
+        scanLog.clear();
+        devices = {internal};
+        Scenario scenario{7, 7, 0};
+        active = [&] { return scenario; };
+        GameList list;
+        check(list.usbStatus().summary() == "Checking USB", "expected initial USB probe");
+        std::vector<UsbStatus> states;
+        step = [&] {
+            list.pollEvents();
+            const auto status = list.usbStatus();
+            if (status.scans == states.size()) return;
+            states.push_back(status);
+            switch (status.scans) {
+                case 1:
+                    devices = {internal, usb};
+                    break;
+                case 2:
+                    devices  = {internal, mounted};
+                    scenario = {7, 9, 0}; // only an update and DLC are on USB
+                    break;
+                case 3:
+                    scenario = {9, 13, 0, true}; // one game on both devices
+                    break;
+                case 4:
+                    badList = 1;
+                    break;
+                case 5:
+                    deviceError = -1;
+                    scenario    = {8, 8, 0};
+                    break;
+                case 6:
+                    deviceError = 0;
+                    devices     = {internal};
+                    scenario    = {7, 7, 0};
+                    break;
+            }
+        };
+        check(list.load() == 9, "USB diagnostics changed menu membership");
+        step();
+        step   = {};
+        active = {};
+        devices.clear();
+        check(states.size() == 11 && deviceCalls == 11, "extra or missing device probes");
+        check(states[0].volume == Volume::NotListed && states[0].summary() == "Checking USB", "premature USB absence");
+        check(states[1].volume == Volume::Device && states[1].summary() == "USB device listed", "USB device without mount");
+        check(states[2].volume == Volume::Mount && states[2].hasUsbRecords && !states[2].latestGames, "update/DLC counted as games");
+        check(states[3].latestGames == 3 && states[3].seenGames == 3, "USB duplicate suppressed by grid");
+        check(states[4].scanFailed && states[4].latestGames == 3 && states[4].seenGames == 3, "failed scan lost USB counts");
+        check(states[4].summary().find("failed") != std::string::npos, "failed scan looked successful");
+        check(!states[5].scanFailed && states[5].volume == Volume::Unknown && states[5].latestGames == 1, "failed device query suppressed valid titles");
+        check(states[5].summary() == "USB 1 listed · 3 seen", "incomplete list hid earlier games");
+        const auto last = states.back();
+        check(last.finished && last.successfulScans == 10 && last.latestGames == 0 && last.seenGames == 3, "incorrect USB history");
+        check(last.summary() == "USB 0 listed · 3 seen" && !last.hasUsbRecords, "late empty list discarded history");
+        check(list.size() == 9 && loadNameCache().size() == 9 && loadIconCache().size() == 9, "late empty list evicted live entries");
+    }
+
     size_t observed = 0;
     Result run(const Boot &b) {
         Result result;
@@ -107,7 +185,7 @@ namespace {
         assert(isUsbTitle(probe) && std::strcmp(storageLabel(probe), "USB") == 0);
         probe.titleId = sim::hbId(0);
         assert(!isUsbTitle(probe) && std::strcmp(storageLabel(probe), "SD") == 0);
-        observed = 0;
+        observed             = 0;
         loader.observeTitles = [](const MCPTitleListType *records, size_t count) {
             assert(opens == 0);
             assert((records || !count) && count == static_cast<size_t>(scanLog.back().second.raw));
@@ -160,6 +238,12 @@ namespace {
         active        = {};
         for (int i = 0; i < 400; ++i) loader.pollEvents();
         check(observed == scanLog.size(), "missing update snapshot");
+        auto usb = loader.usbStatus();
+        check(usb.successfulScans == observed, "USB status disagrees with successful MCP scans");
+        check(usb.finished == (b.cancelAt < 0), "USB scan completion marker");
+        if (b.label == "open-count-list-errors") {
+            check(usb.scans == observed + 3 && !usb.scanFailed, "failed USB scan did not recover");
+        }
         result.count      = loader.size();
         result.elapsed    = ms;
         result.callCount  = lists;
@@ -223,6 +307,7 @@ int main() {
     try {
         verifyPagePriority();
         verifyRenderBacklog();
+        verifyUsbStatus();
         verify({"seed", fullLog, fullLog, 0});
         Boot warm{"warm-issue-4", shortLog, fullLog, 4000, -1, false, true};
         verify(warm);
