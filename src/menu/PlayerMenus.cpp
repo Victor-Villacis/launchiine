@@ -143,7 +143,7 @@ void MainWindow::openSystemDashboard() {
     MenuActions menu;
     menu.back   = [this] { openSettings(); };
     menu.detail = "USB " + std::to_string(usb) + "   ·   Console " + std::to_string(internal) + "   ·   SD apps " + std::to_string(apps);
-    menu.hint   = DashboardStatus::clock() + "   ·   GamePad " + Controllers::get(-1).battery + "   ·   " + DashboardStatus::network();
+    menu.hint   = "GamePad " + Controllers::get(-1).battery + " · " + DashboardStatus::network();
     menu.add("Controller Center", [this] { openControllerCenter(); });
     menu.add("Play activity", [this] { openStatistics(); });
     menu.add("Storage and free space", [this] {
@@ -162,7 +162,9 @@ void MainWindow::openSystemDashboard() {
     menu.add("Aroma plugin files", [this] { openPluginFiles(); });
     menu.add("Launchiine updates", [this] { openLauncherUpdates(); });
     menu.add("Refresh", [this] { openSystemDashboard(); });
-    openListMenu(StartupHealth::session().recovering() ? "System · recovery mode" : "System dashboard", std::move(menu));
+    // Keep the longer battery and network fallback strings readable together.
+    const std::string heading = StartupHealth::session().recovering() ? "System · recovery mode" : "System dashboard";
+    openListMenu(heading + " · " + DashboardStatus::clock(), std::move(menu));
 }
 
 void MainWindow::openPluginFiles() {

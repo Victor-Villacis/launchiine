@@ -246,8 +246,10 @@ static void searchTools() {
 
 static void systemSnapshot() {
     MainWindow w;
+    Controllers::devices[0].battery = "Battery unknown";
     w.openSystemDashboard();
-    assert(w.menu.hint.find("08:05") != std::string::npos && w.menu.hint.find("Network connected") != std::string::npos);
+    assert(w.title == "System dashboard · 08:05");
+    assert(w.menu.hint == "GamePad Battery unknown · Network connected");
     assert(!calls && !networkClients);
     w.pick("Storage and free space");
     assert(calls == 2 && !clients && w.menu.detail == "USB status unknown");
@@ -269,7 +271,7 @@ static void systemSnapshot() {
     calendar = {24, 1};
     networkInit = -1;
     w.pick("System dashboard");
-    assert(!networkClients && w.menu.hint.find("--:--") != std::string::npos);
+    assert(!networkClients && w.title.find("--:--") != std::string::npos);
     added = -1;
     w.pick("Storage and free space");
     assert(calls == 7 && !clients && w.menu.hint.find("Console unknown") != std::string::npos);
