@@ -271,8 +271,9 @@ private:
     bool tvInfoEnabled        = true;
     bool gameDbStarted        = false;
     std::map<uint64_t, std::string> gameDbKeys; // title -> GameTDB key (games only)
-    int32_t loaderDoneFrames = 0;
-    int64_t prefetchKey      = -1; // display order version and page of the last cover prefetch
+    size_t gameDbTitleCount = 0;
+    void refreshGameDbKeys();
+    int64_t prefetchKey = -1; // display order version and page of the last cover prefetch
     void updateTvInfo(uint64_t titleId);
     MenuKind menuKind     = MenuKind::None;
     uint64_t menuTarget   = 0; // the title or folder the menu is about

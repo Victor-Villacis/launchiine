@@ -9,6 +9,10 @@ The original was published as an unfinished work in progress; this fork picks it
 > **Beta.** It has been tested on one console with ~190 titles (Wii U games, Virtual Console, Wii and GameCube injects and 30+ homebrew apps).
 > Nothing is written to the NAND: deleting `men.rpx` from the SD card brings back the original Wii U Menu.
 
+> **Unreleased USB discovery changes.** The hardware results above refer to the upstream release.
+> This branch has host-side regression tests. It still needs a cold boot on a physical Wii U.
+> See the [USB test plan](docs/usb-startup.md).
+
 ### Screenshots
 | | |
 |:---:|:---:|
@@ -127,6 +131,16 @@ Everything lives in `sd:/wiiu/launchiine/` and can be deleted at any time:
 - `gamedb8.txt` – GameTDB info of your games (rebuilt automatically)
 - `covers/` – downloaded covers (about 600 KB each); `covers/missing.txt` lists the games GameTDB has no cover for, asked again after a week
 - `wiiutdb.zip` – optional: the GameTDB database copied by hand, if the console cannot download it
+
+### USB titles at startup
+The first list is displayed immediately. During the first three minutes, the loader checks
+for additional titles in the background. Games reported late appear without restarting the
+menu. The loader keeps the names and icons of temporarily missing titles on the SD card.
+Only titles reported by the console appear on the grid.
+
+This covers delayed enumeration of an already connected drive. If the original Wii U Menu
+also cannot see the drive, check the connection with the console powered off. Never format
+a drive that holds your library. See [testing and recovery](docs/usb-startup.md).
 
 ### Known limitations
 Things launchiine itself doesn't do (yet):

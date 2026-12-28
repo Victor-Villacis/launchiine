@@ -158,13 +158,21 @@ void Folders::moveTo(uint64_t titleId, uint64_t folder) {
     if (isFolder(titleId)) {
         return;
     }
-    load();
+    const uint64_t source = folderOf(titleId);
     if (folder == naturalFolder(titleId)) {
         sMoved.erase(titleId);
     } else {
         sMoved[titleId] = folder;
     }
     DEBUG_FUNCTION_LINE("%016llX moved to \"%s\"", titleId, folder ? folderName(folder).c_str() : "main grid");
+    //! A USB title may still be loading. Only prune the folder when there are
+    //! no saved assignments left, even if the visible grid is already empty.
+    if (isUserFolder(source) && std::none_of(sMoved.begin(), sMoved.end(), [source](const auto &entry) {
+            return entry.second == source;
+        })) {
+        deleteFolder(source);
+        return;
+    }
     save();
 }
 

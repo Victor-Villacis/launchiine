@@ -274,6 +274,49 @@ void MainWindow::updateEffects() {
     }
 }
 
+// New titles may share product codes with earlier entries, so rebuild the
+// lookup keys from the entire ready prefix. The download worker starts once.
+void MainWindow::refreshGameDbKeys() {
+    gameDbTitleCount = gameList.readyTitleCount();
+    prefetchKey      = -1;
+    //! games only (00050000, demos 00050002): homebrew and system apps never have GameTDB
+    //! data, the TV shows their icon right away. Titles sharing a product code (injects
+    //! built from the same base) get their own key and are found by name.
+    std::map<std::string, int> uses;
+    std::vector<std::pair<uint64_t, std::string>> candidates;
+    std::map<uint64_t, std::string> names;
+    gameList.lock();
+    for (size_t i = 0; i < gameDbTitleCount; ++i) {
+        const auto *info = gameList.getFullGameList()[i];
+        uint32_t type    = (uint32_t) (info->titleId >> 32);
+        if (type != 0x00050000 && type != 0x00050002) {
+            continue;
+        }
+        std::string id = GameDb::idFromProductCode(info->productCode);
+        candidates.emplace_back(info->titleId, id);
+        names[info->titleId] = info->longName.empty() ? info->name : info->longName;
+        if (!id.empty()) {
+            uses[id]++;
+        }
+    }
+    gameList.unlock();
+    std::vector<std::pair<std::string, std::string>> games;
+    char key[24];
+    for (auto &c : candidates) {
+        if (c.second.empty() || uses[c.second] > 1) {
+            snprintf(key, sizeof(key), "T%016llX", (unsigned long long) c.first);
+            c.second = key;
+        }
+        gameDbKeys[c.first] = c.second;
+        games.emplace_back(c.second, names[c.first]);
+    }
+    DEBUG_FUNCTION_LINE("GameTDB: %d games", (int) games.size());
+    if (!gameDbStarted) {
+        gameDbStarted = true;
+        GameDb::start(games);
+    }
+}
+
 void MainWindow::process() {
     //! apply results of the background title loader on this (the render) thread
     gameList.pollEvents();
@@ -287,44 +330,8 @@ void MainWindow::process() {
         inputCooldown--;
     }
 
-    //! GameTDB info for the TV once all titles (and their product codes) are known: after the
-    //! first loading pass, not after the whole loader (its background checks take ~30 s)
-    if (!gameDbStarted && gameList.isFirstPassDone()) {
-        if (++loaderDoneFrames > 10) { // let the events of the first pass reach the list
-            gameDbStarted = true;
-            //! games only (00050000, demos 00050002): homebrew and system apps never have GameTDB
-            //! data, the TV shows their icon right away. Titles sharing a product code (injects
-            //! built from the same base) get their own key and are found by name.
-            std::map<std::string, int> uses;
-            std::vector<std::pair<uint64_t, std::string>> candidates;
-            std::map<uint64_t, std::string> names;
-            gameList.lock();
-            for (auto *info : gameList.getFullGameList()) {
-                uint32_t type = (uint32_t) (info->titleId >> 32);
-                if (type != 0x00050000 && type != 0x00050002) {
-                    continue;
-                }
-                std::string id = GameDb::idFromProductCode(info->productCode);
-                candidates.emplace_back(info->titleId, id);
-                names[info->titleId] = info->longName.empty() ? info->name : info->longName;
-                if (!id.empty()) {
-                    uses[id]++;
-                }
-            }
-            gameList.unlock();
-            std::vector<std::pair<std::string, std::string>> games;
-            char key[24];
-            for (auto &c : candidates) {
-                if (c.second.empty() || uses[c.second] > 1) {
-                    snprintf(key, sizeof(key), "T%016llX", (unsigned long long) c.first);
-                    c.second = key;
-                }
-                gameDbKeys[c.first] = c.second;
-                games.emplace_back(c.second, names[c.first]);
-            }
-            DEBUG_FUNCTION_LINE("GameTDB: %d games", (int) games.size());
-            GameDb::start(games);
-        }
+    if (!launchInProgress && gameList.readyTitleCount() > gameDbTitleCount) {
+        refreshGameDbKeys();
     }
     if (tvInfo != nullptr && currentTvFrame != nullptr) {
         //! grid on the TV: the info is on the GamePad
@@ -1238,22 +1245,6 @@ void MainWindow::moveTitle(uint64_t titleId, uint64_t folder) {
     uint64_t source = Folders::folderOf(titleId);
     Folders::moveTo(titleId, folder);
     DEBUG_FUNCTION_LINE("Moved %016llX from %016llX to %016llX", titleId, source, folder);
-
-    //! a user folder that is now empty is removed
-    if (Folders::isUserFolder(source)) {
-        bool empty = true;
-        gameList.lock();
-        for (int32_t i = 0; i < gameList.size() && empty; i++) {
-            gameInfo *info = gameList.at(i);
-            if (info != nullptr && Folders::folderOf(info->titleId) == source) {
-                empty = false;
-            }
-        }
-        gameList.unlock();
-        if (empty) {
-            Folders::deleteFolder(source);
-        }
-    }
 
     std::string message = folder == 0 ? "Moved to the main grid" : "Moved to \"" + Folders::folderName(folder) + "\"";
     //! still visible (e.g. search results): keep it selected; otherwise the title next to it,

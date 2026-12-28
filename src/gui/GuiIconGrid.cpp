@@ -718,18 +718,13 @@ void GuiIconGrid::setFilter(const std::string &filter) {
     curPage          = 0;
     bUpdatePositions = true;
 
-    uint64_t first = firstTitleInLayout();
-    setSelectedGame(first);
-    if (first == 0 && !filterText.empty()) {
-        std::string text = "No matches for \"" + filter + "\"";
-        setTitleText(text);
-    }
+    setSelectedGame(firstTitleInLayout());
 }
 
 void GuiIconGrid::setSelectedGame(uint64_t idx) {
     this->selectedGame = idx;
     //! the bottom text only shows messages now, they last until the selection moves
-    setTitleText("");
+    setTitleText(idx == 0 && !filterText.empty() ? "No matches for \"" + filterLabel + "\"" : "");
     bubbleName.clear();
 
     containerMutex.lock();
@@ -760,22 +755,26 @@ uint64_t GuiIconGrid::getSelectedGame(void) {
 }
 
 void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
+    //! The loader appends titles. Existing gameInfo objects live until the loader stops
+    //! and the grids are destroyed, so only the vector needs to be copied under lock.
     gameList->lock();
+    const auto titles = gameList->getFullGameList();
+    gameList->unlock();
+
     containerMutex.lock();
     positionMutex.lock();
-    // At first delete the ones that were deleted;
+    const bool firstList = gameInfoContainers.empty();
+    std::set<uint64_t> present;
+    for (auto *info : titles) {
+        present.insert(info->titleId);
+        if (gameInfoContainers.find(info->titleId) == gameInfoContainers.end()) {
+            OnGameTitleAdded(info);
+        }
+    }
+
     auto it = gameInfoContainers.begin();
     while (it != gameInfoContainers.end()) {
-        bool wasFound = Folders::isFolder(it->first);
-        for (int32_t i = 0; i < gameList->size() && !wasFound; i++) {
-            gameInfo *info = gameList->at(i);
-            if (info != nullptr && info->titleId == it->first) {
-                wasFound = true;
-                break;
-            }
-        }
-
-        if (!wasFound) {
+        if (!Folders::isFolder(it->first) && present.count(it->first) == 0) {
             DEBUG_FUNCTION_LINE("Removing %016llX", it->first);
             remove(it->second->button);
             delete it->second;
@@ -785,49 +784,24 @@ void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
         }
     }
 
-    for (int32_t i = 0; i < gameList->size(); i++) {
-        gameInfo *info               = gameList->at(i);
-        GameInfoContainer *container = nullptr;
-
-        for (auto const &x : gameInfoContainers) {
-            if (info->titleId == x.first) {
-                container = x.second;
-                break;
-            }
-        }
-        if (container == nullptr) {
-            OnGameTitleAdded(info);
-        }
-    }
     positionMutex.unlock();
     containerMutex.unlock();
-    gameList->unlock();
 
     setupFolders();
 
     bResort = false;
     resortPositions();
 
-    //! the menu opens on the last launched title, open its folder if it is in one
-    currentFolder = Folders::folderOf(selectedGame);
-    displayOrderVersion++;
-
-    uint64_t newSelection = selectedGame;
-    containerMutex.lock();
-    bool selectionExists = gameInfoContainers.find(selectedGame) != gameInfoContainers.end();
-    containerMutex.unlock();
-    if (!selectionExists || offsetForTitleId(selectedGame) < 0) {
-        newSelection = firstTitleInLayout();
+    //! Only the initial list should open the last launched title's folder. A search
+    //! may select a title in another folder while USB titles are still appearing.
+    if (firstList && filterText.empty()) {
+        currentFolder = Folders::folderOf(selectedGame);
     }
-    setSelectedGame(newSelection);
-    gameSelectionChanged(this, selectedGame);
+    afterFolderChange(selectedGame);
 
     //! show the page of the selected title right away, without scrolling there
-    int32_t offset      = offsetForTitleId(selectedGame);
-    curPage             = offset >= 0 ? offset / (MAX_COLS * MAX_ROWS) : 0;
     targetLeftPosition  = -curPage * PAGE_STRIDE;
     currentLeftPosition = targetLeftPosition;
-    bUpdatePositions    = true;
 }
 
 void GuiIconGrid::changePage(int32_t delta) {
@@ -1105,14 +1079,9 @@ void GuiIconGrid::setUpdateBadge(GameInfoContainer *container, bool show) {
 
 void GuiIconGrid::OnGameTitleUpdated(gameInfo *info) {
     DEBUG_FUNCTION_LINE_VERBOSE("Updating infos of %016llX", info->titleId);
-    GameInfoContainer *container = nullptr;
     containerMutex.lock();
-    for (auto const &x : gameInfoContainers) {
-        if (info->titleId == x.first) {
-            container = x.second;
-            break;
-        }
-    }
+    auto it                      = gameInfoContainers.find(info->titleId);
+    GameInfoContainer *container = it == gameInfoContainers.end() ? nullptr : it->second;
 
     // keep the lock to delay the draw() until the image data is ready.
     if (container != nullptr) {
@@ -1132,6 +1101,14 @@ void GuiIconGrid::process() {
     if (bResort) {
         bResort = false;
         resortPositions();
+        //! An uncached USB title may only match the search once its name arrives.
+        if (!filterText.empty() && offsetForTitleId(selectedGame) < 0) {
+            uint64_t first = firstTitleInLayout();
+            if (first != selectedGame) {
+                setSelectedGame(first);
+                gameSelectionChanged(this, selectedGame);
+            }
+        }
     }
 
     //! ease out: fast at first, slowing down near the page
@@ -1418,12 +1395,13 @@ void GuiIconGrid::drawPageDots(CVideo *pVideo) {
     if (pageCount <= 1) {
         return;
     }
-    constexpr float SPACING = 32.0f;
-    constexpr float POS_Y   = 334.0f;
-    float first             = -(pageCount - 1) * SPACING * 0.5f;
+    //! Keep dots between the corner buttons even with many pages.
+    constexpr float POS_Y = 334.0f;
+    const float spacing   = std::min(32.0f, getWidth() * 0.75f / (pageCount - 1));
+    const float first     = -0.5f * (pageCount - 1) * spacing;
     for (uint32_t i = 0; i < pageCount; i++) {
         GuiImage *dot = i == (uint32_t) curPage ? pageDotActive : pageDot;
-        dot->setPosition(first + i * SPACING, POS_Y);
+        dot->setPosition(first + i * spacing, POS_Y);
         dot->draw(pVideo);
     }
 }

@@ -57,9 +57,9 @@ static inline std::string metaDirectoryFor(const gameInfo *info) {
  */
 class GameList {
 public:
-    //! true once the first loading pass is through (names and icons from the caches)
-    bool isFirstPassDone() const {
-        return firstPassDone;
+    //! Render thread only. Number of titles whose initial details have been applied.
+    size_t readyTitleCount() const {
+        return readyCount;
     }
 
     GameList();
@@ -157,6 +157,7 @@ protected:
     struct PendingEvent {
         enum Type {
             LIST_CHANGED,
+            DETAILS_READY,
             TITLE_UPDATED,
         } type;
         gameInfo *info          = nullptr;
@@ -168,11 +169,8 @@ protected:
         //! GuiImageData calls GX2Invalidate, which writes into the GX2 command buffer and must
         //! never run concurrently with rendering (that hung the GPU at random icons).
         std::vector<uint8_t> iconTga{};
+        size_t count = 0;
     };
-
-    int32_t readGameList();
-
-    void loadTitleDetails(uint64_t priorityTitleId);
 
     void queueEvent(PendingEvent &&event);
 
@@ -187,7 +185,7 @@ protected:
     std::deque<PendingEvent> renderQueue;
 
     std::atomic<bool> stopAsyncLoading{false};
-    std::atomic<bool> firstPassDone{false}; // every title has its (cached) name, product code and icon
+    size_t readyCount = 0;
     std::atomic<bool> pausedLoading{false};
 
     //! loader thread: wait while paused, returns false when stopped
