@@ -52,14 +52,16 @@ namespace QuickSettings {
             // Keep files with the original defaults readable by earlier builds.
             std::string text  = "quick-v1\n";
             const bool pinned = !state.pinnedSearch.empty();
-            if (pinned || state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) {
-                text = pinned ? "quick-v3\nlayout=" : "quick-v2\nlayout=";
+            if (state.ultraFast || pinned || state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) {
+                text = state.ultraFast ? "quick-v4\nlayout=" : pinned ? "quick-v3\nlayout="
+                                                                      : "quick-v2\nlayout=";
                 text += state.layout == Layout::Classic ? "classic\n" : state.layout == Layout::Rows ? "rows\n"
                                                                                                      : "covers\n";
                 text += "first=";
                 text += state.firstRow == FirstRow::Favorites ? "favorites\n" : state.firstRow == FirstRow::Recent ? "recent\n"
                                                                                                                    : "library\n";
             }
+            if (state.ultraFast) text += "fast=1\n";
             if (pinned) text += "pin=" + state.pinnedSearch + "\n";
             text += "hints=";
             text += state.hints == Hints::Auto ? "auto\n" : state.hints == Hints::Always ? "always\n"
@@ -111,8 +113,9 @@ namespace QuickSettings {
         // overwrite a future version, an unknown field or a truncated file.
         bool decode(std::string_view text, State &out) {
             State state;
-            const bool pinned = consume(text, "quick-v3\nlayout=");
-            if (pinned || consume(text, "quick-v2\nlayout=")) {
+            const bool v4 = consume(text, "quick-v4\nlayout=");
+            const bool v3 = !v4 && consume(text, "quick-v3\nlayout=");
+            if (v4 || v3 || consume(text, "quick-v2\nlayout=")) {
                 if (consume(text, "rows\n")) state.layout = Layout::Rows;
                 else if (consume(text, "covers\n"))
                     state.layout = Layout::Covers;
@@ -126,8 +129,13 @@ namespace QuickSettings {
             } else if (!consume(text, "quick-v1\n")) {
                 return false;
             }
+            if (v4) {
+                if (!consume(text, "fast=1\n")) return false;
+                state.ultraFast = true;
+            }
+            const bool pinned = (v3 || v4) && consume(text, "pin=");
+            if (v3 && !pinned) return false;
             if (pinned) {
-                if (!consume(text, "pin=")) return false;
                 const auto end = text.find('\n');
                 if (end == text.npos || !validPin(text.substr(0, end))) return false;
                 state.pinnedSearch.assign(text.data(), end);
@@ -184,7 +192,7 @@ namespace QuickSettings {
         struct Store {
             State state;
             std::string directory, current, staged, previous, original;
-            bool profile, writable, active = false;
+            bool profile, writable, active = false, fallback = false;
 
             struct Recovery {};
             explicit Store(Recovery) : profile(false), writable(false) {
@@ -197,10 +205,24 @@ namespace QuickSettings {
                 staged    = directory + "/quick-settings.tmp";
                 previous  = directory + "/quick-settings.prev";
                 auto file = read(current.c_str(), original);
-                if (file == File::Missing) file = read(previous.c_str(), original);
+                // Missing primary means a FAT swap may have been interrupted.
+                // A bad primary instead belongs to the user or a newer build.
+                // Never replace it automatically, even after a game launch.
+                const bool missing = file == File::Missing;
+                if (missing) file = read(previous.c_str(), original);
                 writable = file == File::Missing || (file == File::Present && load(original));
                 if (!writable) {
-                    DEBUG_FUNCTION_LINE("Quick settings unreadable or unsupported. Using defaults without writing.");
+                    std::string backup;
+                    // A damaged file can still explicitly opt out. Never undo
+                    // that choice by loading an older, active personal profile.
+                    const bool optedOut = profile && original.rfind("personal=0\n", 0) == 0;
+                    if (!missing && !optedOut && read(previous.c_str(), backup) == File::Present && load(backup)) {
+                        // Do not expose an inactive personal library.
+                        if (!profile || active) fallback = true;
+                        else
+                            state = State{};
+                    }
+                    DEBUG_FUNCTION_LINE("Quick settings read-only. Previous settings active: %d", (int) fallback);
                 }
             }
 
@@ -215,7 +237,7 @@ namespace QuickSettings {
 
             // On FAT, replacing an existing path with rename may fail. Keep the
             // old bytes reachable as .prev until the verified file is installed.
-            bool replace(bool hasCurrent) {
+            bool replace(bool hasCurrent, bool retainPrevious) {
                 if (hasCurrent) {
                     if ((remove(previous.c_str()) != 0 && errno != ENOENT) || rename(current.c_str(), previous.c_str()) != 0) {
                         return false;
@@ -227,8 +249,17 @@ namespace QuickSettings {
                     }
                     return false;
                 }
-                if (remove(previous.c_str()) != 0 && errno != ENOENT) {
-                    DEBUG_FUNCTION_LINE("Quick settings saved, but the previous file could not be removed");
+                if (!retainPrevious && remove(previous.c_str()) != 0 && errno != ENOENT) {
+                    // A successful privacy change must not leave an automatic
+                    // fallback containing the old profile, pin or launch history.
+                    // Move the new file back to staging for the caller to discard.
+                    // If restoration fails, .prev is still the last accepted file.
+                    if (rename(current.c_str(), staged.c_str()) != 0) {
+                        DEBUG_FUNCTION_LINE("Quick settings rollback failed. Preserving both files.");
+                    } else if (hasCurrent && rename(previous.c_str(), current.c_str()) != 0) {
+                        DEBUG_FUNCTION_LINE("Quick settings rollback left the original in .prev");
+                    }
+                    return false;
                 }
                 return true;
             }
@@ -251,9 +282,15 @@ namespace QuickSettings {
                 }
                 auto text = encode(next);
                 if (profile) text.insert(0, enabled ? "personal=1\n" : "personal=0\n");
+                // Retain one known-good version without copying the file.
+                // A profile switch, cleared history or removed pin must not
+                // leave that information in an automatic fallback.
+                const bool retain = enabled == active && (state.recent.empty() || !next.recent.empty()) &&
+                                    (state.pinnedSearch.empty() || state.pinnedSearch == next.pinnedSearch) &&
+                                    state.history == next.history;
                 if (text.size() > MAX_BYTES ||
                     FSUtils::saveBufferToFile(staged.c_str(), text.data(), text.size()) != static_cast<int32_t>(text.size()) ||
-                    read(staged.c_str(), check) != File::Present || check != text || !replace(primary == File::Present)) {
+                    read(staged.c_str(), check) != File::Present || check != text || !replace(primary == File::Present, retain)) {
                     remove(staged.c_str());
                     return false;
                 }
@@ -295,6 +332,7 @@ namespace QuickSettings {
 
     bool canPersonalize() { return player && player->writable; }
     bool usesSharedStore() { return !store().profile && store().writable; }
+    bool usingPrevious() { return store().fallback; }
     bool personal() { return canPersonalize() && player->active; }
 
     bool setPersonal(bool enabled) {
@@ -334,6 +372,7 @@ namespace QuickSettings {
     bool setMusic(bool enabled) { return set(&State::music, enabled); }
     bool setEffects(bool enabled) { return set(&State::effects, enabled); }
     bool setMotion(bool enabled) { return set(&State::motion, enabled); }
+    bool setUltraFast(bool enabled) { return set(&State::ultraFast, enabled); }
 
     bool setHistory(bool enabled) {
         if (get().history == enabled) {

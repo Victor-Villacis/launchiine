@@ -53,7 +53,11 @@ Application::Application()
     //! Select the resource set before any image enters the shared texture cache.
     StartupHealth::session().begin();
     if (StartupHealth::session().recovering()) {
-        DEBUG_FUNCTION_LINE("Recovery mode after two incomplete starts");
+        if (StartupHealth::session().manual()) {
+            DEBUG_FUNCTION_LINE("Recovery mode from safe-mode.txt");
+        } else {
+            DEBUG_FUNCTION_LINE("Recovery mode after two incomplete starts");
+        }
         QuickSettings::useRecoveryDefaults();
     } else {
         Theme::load();

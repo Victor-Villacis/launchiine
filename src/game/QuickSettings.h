@@ -37,6 +37,7 @@ namespace QuickSettings {
         Layout layout     = Layout::Classic;
         FirstRow firstRow = FirstRow::Favorites;
         std::string pinnedSearch;
+        bool ultraFast = false;
     };
 
     // Call before reading preferences, including after an account change.
@@ -46,6 +47,8 @@ namespace QuickSettings {
     bool canPersonalize();
     bool personal();
     bool usesSharedStore();
+    // A damaged primary leaves the previous settings available read-only.
+    bool usingPrevious();
     bool setPersonal(bool enabled);
 
     // Reading never creates a file. Only a verified save changes the live
@@ -59,6 +62,7 @@ namespace QuickSettings {
     bool setMusic(bool enabled);
     bool setEffects(bool enabled);
     bool setMotion(bool enabled);
+    bool setUltraFast(bool enabled);
     // Turning history off clears the recent list in the same verified save.
     bool setHistory(bool enabled);
     bool toggleFavorite(uint64_t id);

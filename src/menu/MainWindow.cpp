@@ -75,7 +75,7 @@ MainWindow::MainWindow(int32_t w, int32_t h)
     };
     if (StartupHealth::session().recovering()) {
         MenuActions menu;
-        menu.detail = "Two starts did not finish";
+        menu.detail = StartupHealth::session().manual() ? "Safe mode requested on SD" : "Two starts did not finish";
         menu.hint   = "Classic view · audio off · settings preserved";
         menu.back   = chooseUser;
         menu.add("Continue in recovery mode", chooseUser);
