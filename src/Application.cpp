@@ -234,9 +234,10 @@ bool Application::procUI() {
 }
 
 void Application::executeThread() {
-    DEBUG_FUNCTION_LINE("Entering main loop");
+    DEBUG_FUNCTION_LINE("Entering main loop, cores=%u render_core=%u budget_us=%u", OSGetCoreCount(), OSGetCoreId(), FrameMetrics::BUDGET_US);
     uint32_t renderedFrames = 0;
     bool reportedLibrary    = false;
+    bool reportedDetails    = false;
 
     //! main GX2 loop (60 Hz cycle with max priority on core 1)
     while (!exitApplication) {
@@ -303,6 +304,10 @@ void Application::executeThread() {
         if (!reportedLibrary && mainWindow->hasScannedLibrary()) {
             reportedLibrary = true;
             DEBUG_FUNCTION_LINE("Menu first successful scan observed at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
+        }
+        if (!reportedDetails && mainWindow->readyTitles()) {
+            reportedDetails = true;
+            DEBUG_FUNCTION_LINE("Menu first details batch at %lld ms, %u titles", OSTicksToMilliseconds(frameEnd - startedAt), (unsigned) mainWindow->readyTitles());
         }
         if (mainWindow->recordFrame(OSTicksToMicroseconds(frameEnd - frameStart))) {
             DEBUG_FUNCTION_LINE("Slow frame: %lld ms (process %lld, input %lld, GamePad %lld, TV %lld, TV done %lld)", OSTicksToMilliseconds(frameEnd - frameStart),

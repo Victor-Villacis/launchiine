@@ -6,6 +6,7 @@
 #include <cctype>
 #include <map>
 #include <set>
+#include <string_view>
 
 // GameTDB has two catalogs. An installed product code can identify the base of
 // an inject, so keep the catalog ID separate from the key used by the menu.
@@ -252,6 +253,107 @@ namespace GameDbMatch {
         return score;
     }
 
+    // Index the unresolved installed titles once, not the entire streamed catalog.
+    // The caller keeps the wanted words alive and unchanged for the duration of the scan.
+    class NameIndex {
+    public:
+        static constexpr float MIN_SCORE = 0.75f;
+
+        template<class Wanted>
+        explicit NameIndex(const std::vector<Wanted> &wanted) : count(wanted.size()) {
+            // Tiny sets are cheap to scan. Cap auxiliary storage at 512 KiB on
+            // 32-bit Wii U, falling back to exhaustive scoring for huge inputs.
+            constexpr size_t MAX_WORDS = 32768;
+            if (count < 8 || count > MAX_WORDS) {
+                return;
+            }
+            size_t total = 0;
+            for (const auto &w : wanted) {
+                if (w.words.size() > MAX_WORDS - total) {
+                    return;
+                }
+                total += w.words.size();
+            }
+            entries.reserve(total);
+            for (size_t i = 0; i < count; ++i) {
+                for (const auto &word : wanted[i].words) {
+                    entries.push_back({word, static_cast<uint16_t>(i), 0});
+                }
+            }
+            std::sort(entries.begin(), entries.end(), byWord);
+            for (auto first = entries.begin(); first != entries.end();) {
+                auto last = first + 1;
+                while (last != entries.end() && last->word == first->word) {
+                    ++last;
+                }
+                for (auto it = first; it != last; ++it) {
+                    it->frequency = static_cast<uint16_t>(last - first);
+                }
+                first = last;
+            }
+
+            // A score of 3/4 allows at most floor(n/4) missing occurrences.
+            // The subtitle bonus needs all n. Any match must therefore share
+            // at least one of the floor(n/4)+1 rarest occurrences, even with duplicates.
+            std::sort(entries.begin(), entries.end(), [](const Entry &a, const Entry &b) {
+                return a.title != b.title ? a.title < b.title : a.frequency < b.frequency;
+            });
+            size_t keep = 0, offset = 0;
+            for (const auto &w : wanted) {
+                size_t n = w.words.size();
+                for (size_t j = 0; j < n && j <= n / 4; ++j) {
+                    entries[keep++] = entries[offset + j];
+                }
+                offset += n;
+            }
+            entries.resize(keep);
+            std::sort(entries.begin(), entries.end(), byWord);
+            seen.resize(count);
+        }
+
+        template<class Visit>
+        void candidates(const std::vector<std::string> &words, Visit visit) {
+            if (entries.empty()) {
+                for (size_t i = 0; i < count; ++i) {
+                    visit(i);
+                }
+                return;
+            }
+            if (++generation == 0) {
+                std::fill(seen.begin(), seen.end(), 0);
+                ++generation;
+            }
+            std::string_view previous;
+            for (std::string_view word : words) {
+                if (word == previous) {
+                    continue;
+                }
+                previous = word;
+                auto it  = std::lower_bound(entries.begin(), entries.end(), word, [](const Entry &entry, std::string_view key) {
+                    return entry.word < key;
+                 });
+                for (; it != entries.end() && it->word == word; ++it) {
+                    if (seen[it->title] != generation) {
+                        seen[it->title] = generation;
+                        visit(it->title);
+                    }
+                }
+            }
+        }
+
+    private:
+        struct Entry {
+            std::string_view word;
+            uint16_t title, frequency;
+        };
+        static bool byWord(const Entry &a, const Entry &b) { return a.word < b.word; }
+
+        size_t count;
+        std::vector<Entry> entries;
+        std::vector<uint32_t> seen;
+        uint32_t generation = 0;
+    };
+
     inline int regionRank(const std::string &tdbId) {
         char r = tdbId.size() >= 4 ? tdbId[3] : '?';
         return r == 'E' ? 3 : r == 'P' ? 2
@@ -280,7 +382,10 @@ namespace GameDbMatch {
                     return pending.size() <= MAX_RECORD;
                 }
                 // A truncated record must not inherit fields from the next game.
-                start = pending.rfind("<game ", end);
+                // Restrict the reverse search to this record. Some standard
+                // libraries rescan the entire preceding chunk for every row.
+                const std::string_view record(pending.data() + start, end - start);
+                start += record.rfind("<game ");
                 if (end - start > MAX_RECORD) {
                     return false;
                 }

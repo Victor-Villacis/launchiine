@@ -25,6 +25,8 @@ class EmulatorTest(unittest.TestCase):
         self.log = self.profile / "log.txt"
         self.log.write_text(
             "Loaded module 'men'\nCPU-Mode: 1 (gameprofile)\nStarting launchiine\n"
+            "Entering main loop, cores=3 render_core=1 budget_us=16667\n"
+            "Menu first details batch at 83 ms, 3 titles\n"
             "Enabled TV and GamePad on first frame\nMenu first frame at 3 ms\n"
             "Menu first successful scan observed at 4 ms\nDetails ready: 3 titles, 3 textures, 196662 TGA bytes\n"
             "Audio disabled at startup\nTheme: midnight\nLast title: 00050000FA000003\n" +
@@ -208,13 +210,13 @@ class EmulatorTest(unittest.TestCase):
 
     def test_renderer_and_warm_evidence(self):
         original = self.log.read_text()
-        for item in ("Enabled TV", "Menu first frame", "successful scan", "3 textures", "196662 TGA bytes"):
+        for item in ("render_core=1", "first details batch", "Enabled TV", "Menu first frame", "successful scan", "3 textures", "196662 TGA bytes"):
             self.log.write_text(original.replace(item, "missing"))
             with self.assertRaisesRegex(ValueError, "startup evidence"):
                 cemu.verify(self.args)
         self.args.warm = True
         warm = original + "Loaded 3 cached icons, rejected 0 (shared 196702 bytes)\n"
-        for bad in (original, warm.replace("rejected 0", "rejected 1"), warm + "Saved 3 icons to the cache",
+        for bad in (original, warm + "USB simulation scan=", warm.replace("rejected 0", "rejected 1"), warm + "Saved 3 icons to the cache",
                     warm + "Stress begin", warm + "Cemu stress build, synthetic input only"):
             self.log.write_text(bad)
             with self.assertRaises(ValueError):
@@ -230,9 +232,10 @@ class EmulatorTest(unittest.TestCase):
         swaps = "Icon grid on the GamePad\nIcon grid on the TV\n" * 200
         final = "Stress PASS swaps=400 dialogs=40 queries=80 jumps=200\n"
         samples = "".join(f"Stress round={n} frames=300 mean_us=5012 peak_us=31001 slow=2 "
-                          f"images=77 sounds=8 disk={n * 20}\n" for n in range(1, 11))
+                          f"images=77 sounds=8 disk={n * 20} p95_us=7200 p99_us=9210 over=3\n" for n in range(1, 11))
         dialogs = "".join(f"Stress dialog {i} open_us=1601\n" for i in range(1, 41))
-        log = "Cemu stress build, synthetic input only\nStress begin\n" + swaps + dialogs + samples + final
+        trace = "Stress trace steps=192 sorts=24 mean_us=2010 p95_us=2450 peak_us=2520\n"
+        log = "Cemu stress build, synthetic input only\nStress begin\n" + trace + swaps + dialogs + samples + final
         with redirect_stdout(io.StringIO()):
             cemu.check_workload(log, True)
         for bad in (log[:-70], log + "Stress FAIL", log.replace("round=10", "round=9"),
@@ -240,11 +243,35 @@ class EmulatorTest(unittest.TestCase):
                     log.replace("frames=300", "frames=3", 1), log.replace("disk=200", "disk=1"),
                     log.replace("mean_us=5012", "mean_us=0"), log.replace("slow=2", "slow=0"),
                     log.replace("dialog 40 ", "dialog 41 "), log.replace("Cemu stress", "invalid"),
-                    log.replace("dialogs=40", "dialogs=39")):
+                    log.replace("over=3", "over=1"), log.replace("over=3", "over=4"),
+                    log.replace("p95_us=7200", "p95_us=9999"), log.replace("sorts=24", "sorts=23"),
+                    log.replace("steps=192", "steps=191"), log.replace("peak_us=2520", "peak_us=20"),
+                    log + trace, log.replace("dialogs=40", "dialogs=39")):
             with self.assertRaises(ValueError):
                 cemu.check_workload(bad, True)
         with self.assertRaises(ValueError):
             cemu.check_workload(log, False)
+
+    def test_delayed_usb_disappears_and_recovers(self):
+        for total in (181, 317):
+            log = ""
+            rows = [(7, 0, 7), (7, 0, 0), (181, 174, 174), (7, 174, 0),
+                    (total, total - 7, total - 181), (total, total - 7, 0)]
+            for i, (visible, seen, new) in enumerate(rows, 1):
+                menu = visible + int(visible > 7)
+                log += (f"USB simulation scan={i} available={visible} total={total}\n"
+                        f"MCP_TitleList: {menu + 1} titles total, {menu} for the menu, 0 homebrew\n"
+                        f"Scan {i} at 1 ms: 1 ms, USB {visible - 7} listed/{seen} seen, {new} new menu entries, failed=0\n")
+            log += f"USB simulation PASS internal=7 external={total - 7} focus={total}\n"
+            with redirect_stdout(io.StringIO()):
+                cemu.check_usb(log, total)
+            for bad in (log.replace("0 listed/174 seen", "0 listed/0 seen"),
+                        log.replace("174 new", "175 new"), log.replace("scan=5", "scan=3"),
+                        log.replace("182 for the menu", "181 for the menu"),
+                        log.replace("internal=7", "internal=8"), log + "USB simulation FAIL",
+                        log.replace("failed=0", "failed=1", 1), log.replace("Scan 4", "omitted")):
+                with self.assertRaises(ValueError):
+                    cemu.check_usb(bad, total)
 
     def test_bad_names_and_icons(self):
         for name in ("names.txt", "icons.bin"):

@@ -91,18 +91,18 @@ int main() {
     std::vector<uint64_t> order;
     for (int i = 0; i < 32; ++i) order.push_back(gameId(i));
     catalog.setDisplayOrder(order);
-    catalog.prefetch(gameId(0));
-    catalog.prefetch(gameId(1));
+    catalog.prefetch(0);
+    catalog.prefetch(14);
     assert(windows.size() == 1 && windows.back().size() == 30);
-    catalog.prefetch(gameId(15));
+    catalog.prefetch(15);
     assert(windows.size() == 2 && windows.back().size() == 32);
     assert(windows.back()[0] == catalog.keyFor(gameId(15)));
     assert(windows.back()[15] == catalog.keyFor(gameId(30)));
     assert(windows.back()[17] == catalog.keyFor(gameId(0)));
-    catalog.prefetch(gameId(31));
+    catalog.prefetch(31);
     assert(windows.back().size() == 17);
     catalog.setDisplayOrder({gameId(31), hbId(0), gameId(18)});
-    catalog.prefetch(gameId(31));
+    catalog.prefetch(0);
     assert(windows.back() == std::vector<std::string>({catalog.keyFor(gameId(31)), catalog.keyFor(gameId(18))}));
 
     auto revision = catalog.keyRevision();
@@ -113,11 +113,28 @@ int main() {
     assert(!catalog.sync(list));
     assert(catalog.keyRevision() == revision + 1);
     assert(forced && catalog.size() == 31 && catalog.keyFor(gameId(18)).empty());
-    catalog.prefetch(gameId(31));
+    catalog.prefetch(0);
     assert(windows.size() == 5 && windows.back().size() == 1);
     catalog.setDisplayOrder({});
     catalog.prefetch(0);
     assert(windows.back().empty());
+
+    // A sort, shortened search or empty result invalidates the last page,
+    // even if its slot and page number agree with the previous layout.
+    catalog.setDisplayOrder(order);
+    catalog.prefetch(-1);
+    assert(windows.back().front() == catalog.keyFor(gameId(0)));
+    const auto initial = windows.size();
+    catalog.prefetch(INT32_MAX);
+    assert(windows.size() == initial);
+    std::reverse(order.begin(), order.end());
+    catalog.setDisplayOrder(order);
+    catalog.prefetch(0);
+    assert(windows.size() == initial + 1 && windows.back().front() == catalog.keyFor(gameId(31)));
+    catalog.prefetch(30);
+    assert(windows.back().front() == catalog.keyFor(gameId(1)));
+    catalog.prefetch(32);
+    assert(windows.back().front() == catalog.keyFor(gameId(31)));
 
     // A missing product with a known short name still gets an independent key.
     unreadable->productCode.clear();

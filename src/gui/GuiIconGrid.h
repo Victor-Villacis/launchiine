@@ -27,6 +27,7 @@
 #include "utils/logger.h"
 #include <gui/GuiParticleImage.h>
 #include <map>
+#include <unordered_map>
 
 class GuiIconGrid : public GuiTitleBrowser, public sigslot::has_slots<> {
 public:
@@ -41,7 +42,7 @@ public:
     }
     void activateSelection() override;
     void jumpTo(uint64_t id) override;
-    void setSelectedGame(uint64_t idx);
+    void setSelectedGame(uint64_t idx) override { setSelectedGame(idx, -1); }
 
     uint64_t getSelectedGame(void);
 
@@ -208,6 +209,7 @@ private:
     GuiImage *pageDot               = nullptr;
     GuiImage *pageDotActive         = nullptr;
     void drawPageDots(CVideo *pVideo);
+    void setSelectedGame(uint64_t idx, int32_t slot);
     uint64_t selectedGame = 0;
     int32_t selectedSlot  = -1;
     GamePicker::GridViewport viewport;
@@ -294,7 +296,7 @@ private:
     bool messageShown             = false;
 
     std::recursive_mutex containerMutex;
-    std::map<uint64_t, GameInfoContainer *> gameInfoContainers;
+    std::unordered_map<uint64_t, GameInfoContainer *> gameInfoContainers;
     std::vector<uint64_t> visibleTitles;
 
     std::vector<GuiImage *> emptyIcons;

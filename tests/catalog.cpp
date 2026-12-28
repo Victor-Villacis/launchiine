@@ -427,6 +427,26 @@ namespace {
         assert(details("T0005000012340000").tdbId == "wii/GABE01");
         GameDb::stop();
 
+        // Force the indexed path through the real worker, with duplicate
+        // inject names, regional ties, extra subtitles and a wrong sequel.
+        Games injects;
+        for (size_t i = 0; i < 32; ++i) {
+            injects.emplace_back("inject" + std::to_string(i), "Night Sail IV");
+        }
+        injects.emplace_back("sequel", "Night Sail V");
+        injects.emplace_back("subtitle", "Bright Red Sky");
+        injects.emplace_back("threshold", "Snow Field Hill Valley");
+        Fixture::write(MANUAL_WII_ZIP, archive(wii + game("RACE01", "Winter Holiday Bright Red Sky") + game("SNWE01", "Snow Field Hill"), true));
+        refreshGames(injects, true);
+        for (size_t i = 0; i < 32; ++i) {
+            assert(details(injects[i].first).tdbId == "wii/GABE01");
+        }
+        assert(!GameDb::hasInfo("sequel"));
+        assert(details("subtitle").tdbId == "wii/RACE01");
+        assert(details("threshold").tdbId == "wii/SNWE01");
+        GameDb::stop();
+        Fixture::write(MANUAL_WII_ZIP, archive(wii, true));
+
         // A launch can interrupt an active download. No queued snapshot or
         // stale status should remain when the next menu starts.
         Fixture::write(MANUAL_ZIP, "");

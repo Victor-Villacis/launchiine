@@ -318,7 +318,7 @@ void MainWindow::process(CVideo *video) {
         detailsTitle = selected;
         detailsDirty = false;
     }
-    if (!launchInProgress) catalog.prefetch(selected);
+    if (!launchInProgress) catalog.prefetch(grid->resultPosition());
     tvInfo->process();
     tvInfo->prepareLayer(video);
     processKeyboard();

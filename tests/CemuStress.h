@@ -12,12 +12,17 @@
 #include <gui/GuiController.h>
 #include <new>
 
+#ifdef LAUNCHIINE_CEMU_USB
+#include "CemuUsb.h"
+#else
 class CemuStress : private GuiController {
     static constexpr uint64_t FIRST  = 0x00050000FA000001ULL;
     static constexpr unsigned COUNT  = 999;
     static constexpr unsigned WINDOW = 300;
     static constexpr unsigned ROUNDS = 10;
     unsigned frame = 0, rounds = 0, swaps = 0, dialogs = 0, queries = 0, jumps = 0;
+    unsigned trace = 0;
+    FrameMetrics sorting;
     unsigned imageRefs = 0, soundRefs = 0;
     bool started = false, failed = false, initialTv = false;
     bool update(int32_t, int32_t) override { return true; }
@@ -25,7 +30,72 @@ class CemuStress : private GuiController {
     void check(bool ok, const char *condition) {
         if (ok || failed) return;
         failed = true;
-        DEBUG_FUNCTION_LINE("Stress FAIL round=%u frame=%u condition=%s", rounds, frame, condition);
+        DEBUG_FUNCTION_LINE("Stress FAIL round=%u frame=%u trace=%u condition=%s", rounds, frame, trace, condition);
+    }
+
+    // Exercise the real search, layout, selection and D-pad handlers before
+    // the measured rounds. Include partial pages and the old 300-icon edge.
+    void probe(MainWindow &window) {
+        auto &grid                        = *window.libraryGrid;
+        static constexpr unsigned edges[] = {1, 15, 16, 299, 300, 301, 990, 999};
+        const auto target                 = FIRST + edges[(trace / 8) % 8] - 1;
+        lastData                          = data;
+        data                              = {};
+        switch (trace++ % 8) {
+            case 0:
+                window.jumpToId(target);
+                check(grid.getSelectedGame() == target && grid.resultPosition() == (int) (target - FIRST), "boundary");
+                break;
+            case 1:
+                window.applySearch("NoSuchTitle");
+                check(!grid.resultCount() && !grid.getSelectedGame() && grid.resultPosition() == -1, "empty slot");
+                break;
+            case 2:
+                window.applySearch("Fixture");
+                check(grid.resultCount() == COUNT, "all matches");
+                break;
+            case 3: {
+                const auto start = OSGetTime();
+                grid.setResultOrder(SearchUi::Order::Alphabetical);
+                sorting.record(OSTicksToMicroseconds(OSGetTime() - start));
+                check(grid.getSelectedGame() == FIRST && grid.resultPosition() == 0, "alphabetical");
+                break;
+            }
+            case 4:
+                data.buttons_h = data.buttons_d = GuiTrigger::BUTTON_RIGHT;
+                window.update(this);
+                check(grid.getSelectedGame() == FIRST + 1 && grid.resultPosition() == 1, "D-pad");
+                break;
+            case 5:
+                data.buttons_r = lastData.buttons_h;
+                window.update(this);
+                window.applySearch("Fixture 999");
+                check(grid.resultCount() == 1 && grid.resultPosition() == 0 && grid.getSelectedGame() == FIRST + COUNT - 1, "narrow");
+                break;
+            case 6:
+                window.applySearch("NoSuchTitle");
+                break;
+            default:
+                window.applySearch("");
+                check(grid.resultCount() == COUNT && grid.getSelectedGame() == target && grid.resultPosition() == (int) (target - FIRST), "restore after empty");
+                break;
+        }
+        if (trace == 192 && !failed) {
+            // Dense matches above have equal rank. A mixed-rank query must
+            // actually change order, even if the entire result fits two pages.
+            window.applySearch("99");
+            check(grid.resultCount() == 19 && grid.getSelectedGame() == FIRST + 989, "word beats substring");
+            grid.setResultOrder(SearchUi::Order::Alphabetical);
+            check(grid.getSelectedGame() == FIRST + 98, "A-Z beats word rank");
+            grid.setResultOrder(SearchUi::Order::Best);
+            check(grid.getSelectedGame() == FIRST + 989, "rank restored");
+            window.applySearch("NoSuchTitle");
+            window.applySearch("");
+            check(grid.getSelectedGame() == FIRST + COUNT - 1, "last restored");
+            if (failed) return;
+            auto stats = sorting.snapshot();
+            DEBUG_FUNCTION_LINE("Stress trace steps=%u sorts=%u mean_us=%u p95_us=%u peak_us=%u", trace, stats.count, stats.meanUs, stats.p95Us, stats.peakUs);
+        }
     }
 
     void measure(MainWindow &window) {
@@ -37,8 +107,8 @@ class CemuStress : private GuiController {
             for (const auto &entry : pool->imageDataMap) images += entry.second.first;
             for (const auto &entry : pool->soundDataMap) sounds += entry.second.first;
         }
-        DEBUG_FUNCTION_LINE("Stress round=%u frames=%u mean_us=%u peak_us=%u slow=%u images=%u sounds=%u disk=%u",
-                            rounds, stats.count, stats.meanUs, stats.peakUs, stats.slow, images, sounds, art.diskHits);
+        DEBUG_FUNCTION_LINE("Stress round=%u frames=%u mean_us=%u peak_us=%u slow=%u images=%u sounds=%u disk=%u p95_us=%u p99_us=%u over=%u",
+                            rounds, stats.count, stats.meanUs, stats.peakUs, stats.slow, images, sounds, art.diskHits, stats.p95Us, stats.p99Us, stats.overBudget);
         if (rounds == 1) {
             imageRefs = images;
             soundRefs = sounds;
@@ -65,6 +135,7 @@ public:
             started   = true;
             DEBUG_FUNCTION_LINE("Stress begin");
         }
+        if (trace < 192) return probe(window);
         if (frame == WINDOW) {
             ++rounds;
             measure(window);
@@ -129,3 +200,4 @@ public:
         }
     }
 };
+#endif

@@ -3,6 +3,7 @@
 #include "game/GameList.cpp"
 #include <cstdlib>
 #include <iostream>
+#include <random>
 #include <stdexcept>
 
 namespace {
@@ -60,6 +61,69 @@ namespace {
 
     // The worker should follow a moving selection, including a filtered view
     // that no longer shows every job. Change the view during a metadata read.
+    // Independent oracle: use the original rank formula and scan all remaining
+    // jobs. A focus change must never skip, duplicate or reorder a tie.
+    void verifyFocusChurn() {
+        constexpr size_t width = GamePicker::PER_PAGE;
+        TitleLoadOrder tie;
+        std::vector<uint64_t> ids;
+        for (size_t i = 0; i < 3 * width; ++i) ids.push_back(gameId(i));
+        tie.setLayout(ids);
+        tie.append(2, ids.back());
+        tie.append(1, ids.front());
+        tie.append(0, ids[2 * width]);
+        for (auto expected : {0u, 2u, 1u}) {
+            check(tie.take(ids[width]) == expected, "forward page or left-to-right tie broken");
+        }
+        check(tie.empty(), "unexpected jobs after tie");
+        tie.append(3, gameId(100));
+        check(tie.take(0) == 3 && tie.empty(), "late job after draining queue");
+
+        std::mt19937 random(227);
+        for (size_t n : {1, 14, 15, 16, 31, 181, 317, 999}) {
+            TitleLoadOrder order;
+            std::vector<size_t> jobs, positions(n);
+            std::vector<uint64_t> layout;
+            auto append = [&](size_t first, size_t last) {
+                for (size_t i = first; i < last; ++i) {
+                    jobs.push_back(i);
+                    order.append(i, gameId(i));
+                }
+            };
+            append(0, (n + 1) / 2);
+            for (size_t step = 0; step < n; ++step) {
+                if (step == n / 3) append((n + 1) / 2, n);
+                if (step % 11 == 0) {
+                    // Include empty layouts, duplicate cells, finished jobs,
+                    // missing IDs and titles published before their jobs arrive.
+                    layout.clear();
+                    if (step % 55 != 0) {
+                        for (size_t i = 0; i < n; ++i) {
+                            if (random() % 4) layout.push_back(gameId(i));
+                            if (random() % 17 == 0) layout.push_back(gameId(i));
+                        }
+                        std::shuffle(layout.begin(), layout.end(), random);
+                    }
+                    order.setLayout(layout);
+                    for (size_t i = 0; i < n; ++i) positions[i] = layout.size() + i;
+                    for (size_t i = 0; i < layout.size(); ++i) positions[layout[i] - gameId(0)] = i;
+                }
+                const size_t selected = random() % n;
+                const size_t focusPage = positions[selected] < layout.size() ? positions[selected] / width : 0;
+                auto rank = [&](size_t index) {
+                    const size_t page = positions[index] / width;
+                    const size_t distance = page > focusPage ? (page - focusPage) * 2 - 1 : (focusPage - page) * 2;
+                    return distance * width + positions[index] % width;
+                };
+                auto next = std::min_element(jobs.begin(), jobs.end(), [&](size_t a, size_t b) { return rank(a) < rank(b); });
+                check(!order.empty() && order.take(gameId(selected)) == *next, "focus churn priority mismatch");
+                jobs.erase(next);
+            }
+            check(order.empty(), "duplicate job after focus churn");
+        }
+        puts("Focus churn PASS: forward ties, late arrivals, partial layouts and per-job focus changes");
+    }
+
     void verifyPagePriority() {
         ms = 0;
         files.clear();
@@ -512,6 +576,7 @@ int main() {
     Scenario fullLog{409, 508, 16};
     try {
         verifyPagePriority();
+        verifyFocusChurn();
         verifyRenderBacklog();
         verifyDamagedIconCache();
         verifyChunkedCache();

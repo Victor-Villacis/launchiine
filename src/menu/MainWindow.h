@@ -106,6 +106,7 @@ public:
     }
 
     bool isKeyboardOpen() const;
+    size_t readyTitles() const { return gameList.readyTitleCount(); }
     bool hasScannedLibrary() const { return gameList.usbStatus().successfulScans != 0; }
 
     bool isInputBlocked() const {

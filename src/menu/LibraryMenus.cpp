@@ -6,6 +6,7 @@
 #include "game/TitleId.h"
 #include "gui/GamePicker.h"
 #include <algorithm>
+#include <coreinit/core.h>
 #include <ctime>
 #include <sysapp/switch.h>
 #include <utility>
@@ -194,6 +195,14 @@ void MainWindow::openDiagnostics() {
     menu.detail = "Mean " + ms(frames.meanUs) + " · peak " + ms(frames.peakUs);
     menu.hint   = std::to_string(frames.slow) + " of " + std::to_string(frames.count) + " above 20 ms · before VSync";
     menu.add("Refresh snapshot", [this] { openDiagnostics(); });
+    menu.add("Frame timing and CPU", [this, frames, ms] {
+        MenuActions detail;
+        detail.back   = [this] { openDiagnostics(); };
+        detail.detail = "P95 " + ms(frames.p95Us) + " · P99 " + ms(frames.p99Us);
+        detail.hint   = std::to_string(frames.overBudget) + "/" + std::to_string(frames.count) + " above 16.67 ms · before VSync";
+        detail.add("Back to diagnostics", detail.back);
+        openListMenu(std::to_string(OSGetCoreCount()) + " CPU cores · rendering on core " + std::to_string(OSGetCoreId()), std::move(detail));
+    });
     menu.add("Cover activity", [this] { openCoverActivity(); });
     menu.add("USB status", [this] { openUsbStatus([this] { openDiagnostics(); }); });
     openListMenu("Diagnostics · recent frames", std::move(menu));

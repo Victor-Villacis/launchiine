@@ -421,7 +421,6 @@ namespace {
     }
 
     void matchWiiByName(std::map<std::string, GameDb::Info> &out) {
-        constexpr float MIN_SCORE = 0.75f;
         struct Wanted {
             std::string key;
             std::vector<std::string> words;
@@ -450,6 +449,7 @@ namespace {
             wiiIncomplete = true;
             return;
         }
+        GameDbMatch::NameIndex index(wanted);
         int games = 0;
         bool ok   = forEachGameInZip(zip, [&](const std::string &game, const std::string &tdbId) {
             games++;
@@ -461,14 +461,15 @@ namespace {
                 return;
             }
             auto words = GameDbMatch::matchWords(name);
-            for (auto &w : wanted) {
+            index.candidates(words, [&](size_t i) {
+                auto &w     = wanted[i];
                 float score = GameDbMatch::nameScore(w.words, words);
-                if (score < MIN_SCORE || score < w.score) {
-                    continue;
+                if (score < GameDbMatch::NameIndex::MIN_SCORE || score < w.score) {
+                    return;
                 }
                 int rank = GameDbMatch::regionRank(tdbId);
                 if (score == w.score && rank <= w.rank) {
-                    continue;
+                    return;
                 }
                 w.score = score;
                 w.rank  = rank;
@@ -477,7 +478,7 @@ namespace {
                     w.info.title = name;
                 }
                 w.info.tdbId = "wii/" + tdbId;
-            }
+              });
           });
         if (!ok) {
             wiiIncomplete = true;

@@ -488,19 +488,16 @@ bool GuiIconGrid::rebuildLayout() {
     }
     std::vector<uint64_t> result;
     if (isSearching()) {
-        result            = GamePicker::rankedSearch(library, [this](uint64_t id) {
+        const auto score = [this](uint64_t id) {
             auto it = gameInfoContainers.find(id);
             if (it == gameInfoContainers.end()) return GamePicker::Rank::None;
             auto &entry = *it->second;
             entry.rank  = entry.score(query);
             return entry.rank;
-                   });
+        };
+        result            = GamePicker::rankedSearch(library, score, order == SearchUi::Order::Alphabetical);
         const auto &prefs = QuickSettings::get();
-        if (order == SearchUi::Order::Alphabetical) {
-            std::stable_sort(result.begin(), result.end(), [this](uint64_t a, uint64_t b) {
-                return gameInfoContainers.at(a)->sortName < gameInfoContainers.at(b)->sortName;
-            });
-        } else if (order == SearchUi::Order::Favorites)
+        if (order == SearchUi::Order::Favorites)
             SearchUi::promote(result, prefs.favorites);
         else if (order == SearchUi::Order::Recent)
             SearchUi::promote(result, prefs.recent);
@@ -551,13 +548,14 @@ void GuiIconGrid::setFilter(const std::string &filter) {
 }
 
 void GuiIconGrid::jumpTo(uint64_t id) {
-    if (layout.offset(id) < 0) return;
-    setSelectedGame(id);
+    const int32_t slot = layout.offset(id);
+    if (slot < 0) return;
+    setSelectedGame(id, slot);
     viewport.select(curPage, false);
     bUpdatePositions = true;
 }
 
-void GuiIconGrid::setSelectedGame(uint64_t idx) {
+void GuiIconGrid::setSelectedGame(uint64_t idx, int32_t slot) {
     //! Only update the two affected icons, even with hundreds of games.
     std::lock_guard<std::recursive_mutex> guard(containerMutex);
     auto previous = gameInfoContainers.find(selectedGame);
@@ -565,7 +563,7 @@ void GuiIconGrid::setSelectedGame(uint64_t idx) {
         previous->second->image->setSelected(false);
     }
     selectedGame = idx;
-    selectedSlot = layout.offset(idx);
+    selectedSlot = layout.offset(idx, slot);
     if (inRows()) {
         rows.focus(selectedSlot);
         bUpdatePositions = true;
@@ -630,18 +628,10 @@ void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
 }
 
 void GuiIconGrid::navigate(GamePicker::Move direction) {
-    uint64_t next = 0;
-    if (inRows()) {
-        int slot = rows.move(selectedSlot, direction);
-        if (slot >= 0 && (size_t) slot < layout.ids().size()) next = layout.ids()[slot];
-    } else {
-        next = layout.move(selectedGame, direction);
-    }
-    if (next == 0) {
-        return;
-    }
+    const int32_t slot = inRows() ? rows.move(selectedSlot, direction) : layout.moveSlot(selectedSlot, direction);
+    if (slot < 0 || (size_t) slot >= layout.ids().size() || !layout.ids()[slot]) return;
     int32_t pageBefore = curPage;
-    setSelectedGame(next);
+    setSelectedGame(layout.ids()[slot], slot);
     gameSelectionChanged(this, selectedGame);
     Sounds::play(curPage != pageBefore ? Sounds::Id::Page : Sounds::Id::Select);
 }
@@ -681,7 +671,7 @@ void GuiIconGrid::OnLaunchClick(GuiButton *button, const GuiController *controll
 void GuiIconGrid::activateSelection() {
     uint64_t titleId = getSelectedGame();
     //! Ignore events from the previous page, folder or filter while the view changes.
-    if (bUpdatePositions || !viewport.settled(curPage) || !layout.onPage(titleId, curPage)) {
+    if (bUpdatePositions || !viewport.settled(curPage) || !layout.onPage(titleId, curPage, selectedSlot)) {
         return;
     }
     if (Folders::isFolder(titleId)) {
@@ -714,8 +704,8 @@ void GuiIconGrid::OnGameButtonClick(GuiButton *button, const GuiController *cont
         //! page and a second click on the same selected icon.
         if (id == selectedGame) {
             OnLaunchClick(button, controller, trigger);
-        } else if (layout.offset(id) >= 0) {
-            setSelectedGame(id);
+        } else if (const int32_t slot = layout.offset(id); slot >= 0) {
+            setSelectedGame(id, slot);
             gameSelectionChanged(this, selectedGame);
             Sounds::play(Sounds::Id::Select);
         }

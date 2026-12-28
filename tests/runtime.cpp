@@ -107,7 +107,18 @@ static void testLifecycle() {
 
 static void testWindow() {
     FrameMetrics frames;
-    assert(frames.snapshot().count == 0);
+    assert(frames.snapshot().count == 0 && !frames.snapshot().p99Us);
+    FrameMetrics ranks;
+    for (unsigned i = 300; i; --i) {
+        ranks.record(16665 + i);
+        if (i == 300) assert(ranks.snapshot().p95Us == 16965);
+    }
+    auto tail = ranks.snapshot();
+    assert(tail.p95Us == 16950 && tail.p99Us == 16962 && tail.overBudget == 298);
+    for (int i = 0; i < 30; ++i) ranks.record(1);
+    tail = ranks.snapshot();
+    assert(tail.p95Us == 16920 && tail.p99Us == 16932 && tail.overBudget == 268);
+    assert(tail.peakUs == 16935 && tail.slow == 0);
     assert(!frames.record(20000));
     assert(frames.record(20001));
     auto sample = frames.snapshot();
@@ -116,6 +127,7 @@ static void testWindow() {
     assert(frames.record(UINT32_MAX));
     sample = frames.snapshot();
     assert(sample.slow == FrameMetrics::WINDOW && sample.count == sample.slow);
+    assert(sample.p99Us == UINT32_MAX && sample.p95Us == UINT32_MAX);
     assert(sample.meanUs == UINT32_MAX && sample.peakUs == UINT32_MAX);
     for (unsigned i = 0; i < FrameMetrics::WINDOW; ++i) assert(!frames.record(8000));
     sample = frames.snapshot();

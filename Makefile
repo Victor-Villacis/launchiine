@@ -63,6 +63,18 @@ BUILD := build-cemu-stress
 CFLAGS += -DLAUNCHIINE_CEMU_STRESS
 endif
 
+ifeq ($(CEMU_USB),1)
+ifneq ($(strip $(LAUNCHIINE_TAG)),)
+$(error CEMU_USB cannot be used for a release)
+endif
+ifeq ($(CEMU_STRESS),1)
+$(error Choose one Cemu test profile)
+endif
+TARGET := cemu-usb
+BUILD := build-cemu-usb
+CFLAGS += -DLAUNCHIINE_CEMU_STRESS -DLAUNCHIINE_CEMU_USB
+endif
+
 CXXFLAGS	:= $(CFLAGS)
 
 ASFLAGS	:=	-g $(ARCH)
@@ -72,6 +84,9 @@ LDFLAGS	=	-g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map)
 LDFLAGS += -Wl,--wrap=AXRegisterAppFrameCallback
 # Observe GamePad battery without consuming a second input sample.
 LDFLAGS += -Wl,--wrap=VPADRead
+ifeq ($(CEMU_USB),1)
+LDFLAGS += -Wl,--wrap=MCP_TitleList -Wl,--wrap=MCP_DeviceList
+endif
 
 LIBS	:=  -lgui -lfreetype -lgd -lpng -ljpeg -lz -lmad -lvorbisidec -logg -lbz2 -lwut 
 

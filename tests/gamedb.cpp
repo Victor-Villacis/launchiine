@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <iostream>
+#include <random>
 
 namespace {
     using namespace GameDbMatch;
@@ -53,6 +54,77 @@ namespace {
         assert(normalizeName("Theatre") != normalizeName("Atre"));
     }
 
+    struct WantedName {
+        std::vector<std::string> words;
+    };
+
+    void indexedNames() {
+        // Differential oracle: preserve every passing pair from the exhaustive
+        // scan, including repeated words, numbers and the added-subtitle bonus.
+        std::mt19937 random(8602);
+        auto randomWords = [&] {
+            static const std::vector<std::string> pool{"sky", "moon", "red", "sky", "fox", "ii", "2", "3", "four", "the"};
+            std::string title;
+            for (size_t i = random() % 14; i; --i) {
+                title += pool[random() % pool.size()] + " ";
+            }
+            return matchWords(title);
+        };
+        for (size_t count : {1, 7, 8, 31, 180, 317}) {
+            std::vector<WantedName> wanted(count);
+            for (auto &name : wanted) {
+                name.words = randomWords();
+            }
+            wanted[0].words = matchWords("Red Red Fox Sky");
+            NameIndex index(wanted);
+            auto verify = [&](const std::vector<std::string> &words) {
+                std::vector<bool> visited(count);
+                index.candidates(words, [&](size_t i) {
+                    assert(i < count && !visited[i]);
+                    visited[i] = true;
+                });
+                for (size_t i = 0; i < count; ++i) {
+                    if (nameScore(wanted[i].words, words) >= 0.75f) {
+                        assert(visited[i]);
+                    }
+                }
+            };
+            verify(matchWords("Red Fox Sky")); // exactly 3/4
+            verify(matchWords("Red Red Fox Sky Plus Winter Moon Extra"));
+            for (auto &name : wanted) {
+                verify(name.words);
+                verify(randomWords());
+            }
+        }
+
+        // A shared franchise word used to require count squared comparisons.
+        // The rare term must select one title per query without rescoring peers.
+        for (size_t count : {8, 180, 317, 999, 4096}) {
+            std::vector<WantedName> wanted;
+            for (size_t i = 0; i < count; ++i) {
+                wanted.push_back({matchWords("Series Edition" + std::to_string(i))});
+            }
+            NameIndex index(wanted);
+            size_t calls = 0;
+            for (size_t i = 0; i < count; ++i) {
+                index.candidates(wanted[i].words, [&](size_t j) {
+                    assert(i == j);
+                    ++calls;
+                });
+            }
+            assert(calls == count);
+        }
+
+        // An over-budget index must fall back without dropping the last title.
+        std::vector<WantedName> large(8, WantedName{{"sky"}});
+        large[0].words.assign(32768, "moon");
+        large.back().words = {"fox"};
+        NameIndex fallback(large);
+        size_t calls = 0;
+        fallback.candidates(large.back().words, [&](size_t i) { assert(i == calls++); });
+        assert(calls == large.size());
+    }
+
     void codeAndNamePriority() {
         // Both installed games share a name. One has a real ID, the other
         // has a synthetic key from an inject with a duplicated product code.
@@ -101,6 +173,26 @@ namespace {
         assert(target.title == "Traduction" && target.synopsis == "English");
     }
 
+    void chunkBoundaries() {
+        const std::string broken = "<game name=\"Skip\"><id>SKIP01</id>";
+        const auto xml = record("FIRST1", "Left") + broken + broken + record("GOOD01", "Good") + record("LAST01", "Right");
+        const std::vector<std::string> expected{"FIRST1", "GOOD01", "LAST01"};
+        // Try every split width, including a whole chunk with two damaged
+        // opening tags. Only the innermost complete record should survive.
+        for (size_t width = 1; width <= xml.size(); ++width) {
+            RecordStream stream;
+            std::vector<std::string> ids;
+            for (size_t pos = 0; pos < xml.size(); pos += width) {
+                assert(stream.feed(xml.data() + pos, std::min(width, xml.size() - pos),
+                                   [&](const auto &game, const auto &id) {
+                                       assert(game.find("SKIP01") == std::string::npos);
+                                       ids.push_back(id);
+                                   }, [] { return false; }));
+            }
+            assert(stream.complete() && ids == expected);
+        }
+    }
+
     void invalidRecords() {
         Results out;
         auto xml = record("../x", "Old Star") + record("", "Old Star") + record("T000", "Other Game") + record("LAST01", "Last Star");
@@ -116,8 +208,10 @@ namespace {
 int main() {
     entitiesAndBounds();
     namesAndSequels();
+    indexedNames();
     codeAndNamePriority();
     translationCannotReplaceRematchedGame();
     invalidRecords();
+    chunkBoundaries();
     std::cout << "GameTDB matching PASS\n";
 }

@@ -23,7 +23,8 @@ public:
     }
 
     void setDisplayOrder(std::vector<uint64_t> titles);
-    void prefetch(uint64_t selection);
+    // Slot in the same compact layout supplied to setDisplayOrder.
+    void prefetch(int32_t slot);
 
 private:
     std::map<uint64_t, std::string> keys;
@@ -32,6 +33,5 @@ private:
     uint32_t nameRevision  = 0;
     uint32_t changedFrames = 0;
     std::vector<uint64_t> order;
-    uint64_t lastSelection = 0;
     int32_t prefetchedPage = -1;
 };
