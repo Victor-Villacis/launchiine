@@ -9,7 +9,7 @@
 #include <string>
 
 namespace {
-    enum class Fault { None, Directory, Read, Write, Verify, Corrupt, RemoveOld, Stage, Commit, Rollback };
+    enum class Fault { None, Directory, Read, Write, Verify, Corrupt, RemoveOld, Purge, Stage, Commit, Rollback };
     Fault fault = Fault::None;
     std::map<std::string, std::string> files;
     const std::string path = "fs:/vol/external01/wiiu/launchiine/quick-settings.txt";
@@ -57,7 +57,13 @@ namespace FSUtils {
 
 namespace QuickSettings {
     int remove(const char *name) {
-        if (fault == Fault::RemoveOld && name == previous) {
+        // Fail only the post-commit deletion. The pre-swap removal still
+        // succeeds, even when a prior generation already exists.
+        const std::string file(name);
+        const auto dot = file.rfind('.');
+        const bool purge = fault == Fault::Purge && dot != file.npos && file.substr(dot) == ".prev" &&
+                           !files.count(file.substr(0, dot) + ".tmp") && files.count(file);
+        if (purge || (fault == Fault::RemoveOld && name == previous)) {
             errno = EIO;
             return -1;
         }
@@ -154,7 +160,7 @@ namespace {
 
     void defaults() {
         const auto &state = get();
-        assert(state.hints == Hints::Auto && state.music && state.effects && state.motion && state.history);
+        assert(!state.ultraFast && state.hints == Hints::Auto && state.music && state.effects && state.motion && state.history);
         assert(state.favorites.empty() && state.recent.empty() && state.pinnedSearch.empty());
     }
 
@@ -164,7 +170,7 @@ namespace {
         const auto first = reads;
         defaults();
         assert(first && reads == first && files.empty());
-        assert(setMusic(true) && setEffects(true) && setMotion(true) && setHistory(true) && setHints(Hints::Auto));
+        assert(setMusic(true) && setEffects(true) && setMotion(true) && setHistory(true) && setUltraFast(false) && setHints(Hints::Auto));
         assert(!setHints(static_cast<Hints>(42)) && clearRecent());
         for (auto id : {0ULL, 0x0005001010000000ULL, 0x0005003010000000ULL, 0x0005000E10000000ULL, 0x0005000C10000000ULL}) {
             assert(!remember(id) && !toggleFavorite(id));
@@ -248,6 +254,7 @@ namespace {
         restart();
         assert(get().favorites.back() == APP && get().favorites.front() == GAME + 1);
         assert(get().recent.size() == MAX_RECENT && get().recent.front() == GAME + 48 && get().recent.back() == GAME + 49);
+        files.erase(previous); // malformed inputs with no fallback
         const auto full = files.at(path);
         auto overflow = full;
         overflow.insert(overflow.find("recent="), "favorite=0005000010000000\n");
@@ -334,6 +341,7 @@ namespace {
         assert(get().pinnedSearch == maxPin && get().layout == Layout::Rows);
         assert(setPinnedSearch("") && files.at(path) == v2);
 
+        files.erase(previous); // malformed inputs with no fallback
         const auto before = writes;
         const std::vector<std::string> invalid{
             maxPin + "x", std::string("a\0b", 3), "a\nb", "\t", "\r", "\x7F", "\xC2\x81", "\u2028", "\u2029",
@@ -355,6 +363,100 @@ namespace {
         }
     }
 
+    void fastBootAndFallback() {
+        files.clear();
+        restart();
+        assert(setUltraFast(true));
+        const auto first = files.at(path);
+        assert(first.find("quick-v4\nlayout=classic\nfirst=favorites\nfast=1\nhints=auto\n") == 0);
+        restart();
+        assert(get().ultraFast && get().motion && get().music && !usingPrevious());
+        assert(setUltraFast(false) && files.at(path).find("quick-v1\n") == 0);
+        assert(setLayout(Layout::Rows) && setPinnedSearch("@usb"));
+        const auto regular = files.at(path);
+        assert(setUltraFast(true) && files.at(previous) == regular);
+        const auto fast = files.at(path);
+        restart();
+        assert(get().ultraFast && get().pinnedSearch == "@usb" && get().layout == Layout::Rows);
+        assert(setUltraFast(false) && files.at(path) == regular && files.at(previous) == fast);
+        for (const auto &bad : {std::string(), std::string("quick-v5\n"), regular.substr(0, regular.size() - 1),
+                               std::string(2049, 'q'), std::string(first).replace(first.find("fast=1"), 6, "fast=?")}) {
+            files[path] = bad;
+            const auto snapshot = files;
+            const auto before = writes;
+            restart();
+            assert(usingPrevious() && !usesSharedStore() && get().ultraFast && get().pinnedSearch == "@usb");
+            assert(!remember(GAME) && !setUltraFast(false) && !toggleFavorite(GAME));
+            assert(files == snapshot && writes == before);
+        }
+        // Exhaustively cut the active file at every byte. The verified
+        // fallback is the only source and neither file may be modified.
+        files[previous] = regular;
+        files[stage] = first;
+        const auto before = writes;
+        for (size_t n = 0; n < fast.size(); ++n) {
+            files[path] = fast.substr(0, n);
+            const auto snapshot = files;
+            restart();
+            assert(usingPrevious() && !get().ultraFast && get().pinnedSearch == "@usb");
+            assert(!setUltraFast(true) && !remember(GAME) && files == snapshot && writes == before);
+        }
+        files[path] = regular;
+        restart();
+        assert(!usingPrevious() && !get().ultraFast && setPinnedSearch(""));
+        assert(!files.count(previous)); // unpinned queries cannot return through fallback
+        assert(remember(GAME) && setHints(Hints::Off) && files.count(previous));
+        assert(clearRecent() && !files.count(previous));
+        assert(remember(GAME) && setUltraFast(true) && setHistory(false) && !files.count(previous));
+        assert(setMotion(false) && files.count(previous));
+        files[path] = "invalid";
+        restart();
+        assert(usingPrevious() && !get().history && get().recent.empty());
+    }
+
+    void privacyRollback() {
+        for (bool missingPrimary : {false, true}) {
+            files.clear();
+            restart();
+            assert(remember(GAME) && setPinnedSearch("@usb") && setMusic(false));
+            const auto original = files.at(path);
+            if (missingPrimary) {
+                files[previous] = original;
+                files.erase(path);
+                restart();
+            }
+            fault = Fault::Purge;
+            assert(!clearRecent() && !setHistory(false) && !setPinnedSearch("") && !setPinnedSearch("@gba"));
+            assert(!files.count(stage) && files.size() == 1 && files.at(missingPrimary ? previous : path) == original);
+            fault = Fault::None;
+            restart();
+            assert(get().history && get().recent == std::vector<uint64_t>{GAME} && get().pinnedSearch == "@usb");
+            assert(clearRecent() && !files.count(previous) && !files.count(stage));
+            files[path] = "truncated";
+            restart();
+            assert(!usingPrevious() && get().recent.empty());
+        }
+
+        files.clear();
+        restart();
+        selectUser(0x80000001);
+        assert(setPersonal(true) && remember(GAME));
+        const std::string profile = "fs:/vol/external01/wiiu/launchiine/profiles/80000001/quick-settings.";
+        const auto original = files.at(profile + "txt");
+        fault = Fault::Purge;
+        assert(!setPersonal(false) && personal() && files.at(profile + "txt") == original);
+        assert(!files.count(profile + "tmp") && !files.count(profile + "prev"));
+        fault = Fault::None;
+        assert(setPersonal(false) && !personal() && !files.count(profile + "prev"));
+        // An interrupted cleanup and a truncated opted-out record must
+        // never publish the dormant account's recent launches.
+        files[profile + "txt"] = "personal=0\nquick-v1\n";
+        files[profile + "prev"] = original;
+        selectUser(0x80000001);
+        assert(!usingPrevious() && !canPersonalize() && get().recent.empty());
+        selectUser(0);
+    }
+
     void players() {
         files.clear();
         restart();
@@ -367,35 +469,40 @@ namespace {
         const auto shared = files.at(path);
         restart();
         selectUser(0x80000001);
-        assert(canPersonalize() && !personal() && files.size() == 1);
+        assert(canPersonalize() && !personal() && files.size() == 2 && files.count(previous));
         fault = Fault::Write;
-        assert(!setPersonal(true) && !personal() && files.size() == 1);
+        assert(!setPersonal(true) && !personal() && files.size() == 2 && files.count(previous));
         fault = Fault::None;
         assert(get().pinnedSearch == "@snes");
         assert(setPersonal(true) && personal() && get().recent.empty() && get().favorites.empty() && get().pinnedSearch.empty());
         const std::string firstPin(MAX_PIN_BYTES, 'a');
         assert(setPinnedSearch(firstPin));
         assert(get().layout == Layout::Rows && get().firstRow == FirstRow::Library && !get().music);
-        assert(setLayout(Layout::Covers) && setFirstRow(FirstRow::Recent) && setMusic(true));
+        assert(setLayout(Layout::Covers) && setFirstRow(FirstRow::Recent) && setMusic(true) && setUltraFast(true));
         for (unsigned i = 0; i < MAX_FAVORITES; ++i) {
             assert(toggleFavorite(GAME + i) && remember(GAME + i));
         }
         assert(setLayout(Layout::Classic) && setFirstRow(FirstRow::Favorites) && setHints(Hints::Always));
+        // The maximum list sizes, UTF-8 pin, profile prefix and fast flag all
+        // fit the original 2 KiB cap, even with the longest field labels.
+        const std::string account = "fs:/vol/external01/wiiu/launchiine/profiles/80000001/quick-settings.";
+        assert(files.at(account + "txt").size() <= 2048 && files.count(account + "prev"));
         assert(setLayout(Layout::Covers) && setFirstRow(FirstRow::Recent));
         selectUser(0x80000002);
-        assert(!personal() && get().favorites == std::vector<uint64_t>{DEMO});
+        assert(!personal() && !get().ultraFast && get().favorites == std::vector<uint64_t>{DEMO});
         assert(setPersonal(true) && !get().music && get().recent.empty() && get().favorites.empty());
         assert(get().pinnedSearch.empty() && setPinnedSearch("@gba"));
         assert(toggleFavorite(APP) && setMotion(false) && remember(DEMO));
         selectUser(0x80000001);
-        assert(personal() && get().music && get().motion && get().layout == Layout::Covers && get().firstRow == FirstRow::Recent);
+        assert(personal() && get().ultraFast && get().music && get().motion && get().layout == Layout::Covers && get().firstRow == FirstRow::Recent);
         assert(get().favorites.size() == MAX_FAVORITES && get().recent.size() == MAX_RECENT);
         assert(get().pinnedSearch == firstPin);
         assert(setPersonal(false) && !personal() && get().favorites == std::vector<uint64_t>{DEMO});
+        assert(!files.count(account + "prev"));
         selectUser(0x80000001);
         assert(!personal() && setPersonal(true) && get().favorites.size() == MAX_FAVORITES);
         assert(get().pinnedSearch == firstPin);
-        assert(files.size() == 3 && files.at(path) == shared);
+        assert(files.size() == 5 && files.at(path) == shared && files.count(previous));
         selectUser(0x80000002);
         assert(personal() && !get().motion && get().favorites == std::vector<uint64_t>{APP});
         assert(get().recent == std::vector<uint64_t>{DEMO});
@@ -406,10 +513,15 @@ namespace {
         files.erase(playerFile);
         selectUser(0x80000002);
         assert(personal() && get().recent.front() == DEMO && get().pinnedSearch == "@gba");
-        assert(setEffects(false) && files.count(playerFile) && !files.count(backup));
+        assert(setEffects(false) && files.count(playerFile) && files.at(backup) == old);
         files[playerFile] = "personal=1\nquick-v2\nlayout=invalid\n";
         selectUser(0x80000002);
         assert(!canPersonalize() && !remember(GAME) && !toggleFavorite(GAME) && files.at(path) == shared);
+        assert(usingPrevious() && get().recent.front() == DEMO && get().pinnedSearch == "@gba");
+        // An inactive backup must never publish dormant favorites or history.
+        files[backup].replace(0, 10, "personal=0");
+        selectUser(0x80000002);
+        assert(!usingPrevious() && !canPersonalize() && get().favorites.empty() && get().recent.empty());
         files[playerFile] = old;
         const auto snapshot = files;
         const auto readsBefore = reads;
@@ -500,7 +612,9 @@ int main() {
     invalidFiles();
     interruptedSwap();
     pinnedSearch();
+    fastBootAndFallback();
+    privacyRollback();
     players();
     activity();
-    std::puts("Quick settings PASS (account isolation, pinned UTF-8 searches, layouts, recovery, read-only activity, history, failures and interrupted swaps)");
+    std::puts("Quick settings PASS (v1-v4, fast startup, per-account fallback, every truncated prefix, UTF-8 pins, history, failures and interrupted swaps)");
 }

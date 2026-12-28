@@ -13,10 +13,16 @@ namespace StartupHealth {
         explicit Monitor(std::string root) : directory(std::move(root)) {}
 
         void begin() {
+            // Read before creating any crash markers. The owner can leave
+            // this file in place across boots, including on read-only media.
+            if (matches(directory + "/safe-mode.txt", "launchiine safe v1\n")) {
+                requested = recovery = true;
+                return;
+            }
             if (!FileIO::ensureDirectory(directory)) return;
             for (const auto *name : {"startup-1.pending", "startup-2.pending"}) {
                 const auto path = directory + "/" + name;
-                if (ours(path)) {
+                if (matches(path, token)) {
                     tracked = true;
                     continue;
                 }
@@ -37,27 +43,29 @@ namespace StartupHealth {
             if (!tracked) return;
             for (const auto *name : {"startup-2.pending", "startup-1.pending"}) {
                 const auto path = directory + "/" + name;
-                if (ours(path)) std::remove(path.c_str());
+                if (matches(path, token)) std::remove(path.c_str());
             }
             tracked = false;
         }
 
         bool pending() const { return tracked; }
         bool recovering() const { return recovery; }
+        bool manual() const { return requested; }
 
     private:
         static constexpr char token[] = "launchiine startup v1\n";
-        static bool ours(const std::string &path) {
+        template<size_t N>
+        static bool matches(const std::string &path, const char (&expected)[N]) {
             FILE *file = fopen(path.c_str(), "rb");
             if (!file) return false;
-            char data[sizeof(token)];
+            char data[N];
             const size_t count = fread(data, 1, sizeof(data), file);
-            const bool valid   = !ferror(file) && count == sizeof(token) - 1 && !memcmp(data, token, count);
+            const bool valid   = !ferror(file) && count == N - 1 && !memcmp(data, expected, count);
             return fclose(file) == 0 && valid;
         }
 
         std::string directory;
-        bool tracked = false, recovery = false;
+        bool tracked = false, recovery = false, requested = false;
     };
 
     inline Monitor &session() {

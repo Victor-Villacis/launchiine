@@ -36,11 +36,32 @@ static void boot(const std::string &root) {
     b.begin();
     assert(!b.recovering());
     c.begin();
-    assert(c.recovering());
+    assert(c.recovering() && !c.manual());
     c.healthy();
     assert(c.recovering() && !c.pending());
+    const auto marker = root + "/safe-mode.txt";
+    constexpr const char *safe = "launchiine safe v1\n";
+    put(marker, safe);
+    for (unsigned i = 0; i < 3; ++i) {
+        Monitor requested(root);
+        requested.begin();
+        assert(requested.recovering() && requested.manual() && !requested.pending());
+        requested.healthy();
+        assert(get(marker) == safe);
+        assert(access((root + "/startup-1.pending").c_str(), F_OK) != 0);
+    }
+    // A deliberate maintenance boot must not consume an unfinished
+    // startup or a foreign marker. Removing the request resumes tracking.
+    put(root + "/startup-1.pending", "launchiine startup v1\n");
+    Monitor maintenance(root);
+    maintenance.begin();
+    maintenance.healthy();
+    assert(maintenance.manual() && get(root + "/startup-1.pending") == "launchiine startup v1\n");
+    assert(access((root + "/startup-2.pending").c_str(), F_OK) != 0);
+    put(marker, std::string(safe) + "trailing");
     d.begin();
-    assert(!d.recovering());
+    assert(!d.recovering() && !d.manual() && d.pending());
+    assert(get(marker) == std::string(safe) + "trailing");
     put(root + "/startup-1.pending", "foreign");
     d.healthy();
     Monitor e(root);
