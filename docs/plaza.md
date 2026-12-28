@@ -22,13 +22,53 @@ On the grid, flick the **right stick** left or right to preview game details, pl
 
 **Game details** is the default and the lowest-cost option. **Living plaza on second screen** keeps the grid visually quiet. Turning off **Quick menu → Menu preferences → Grid animation** holds the crowd still. For the lowest rendering cost, switch back to **Game details**. Still scenes continue to draw.
 
-Choices follow the shared or personal library. Saving a decorated view writes quick-v5. Versions 1–4 are still read. Before returning to a build that only understands quick-v4, save **Game details** in each library that used a new view. Recovery skips the optional views without overwriting your settings.
-
 ![Gallery with a centered group at the end of a 300-title library](screenshots/plaza-gallery.png)
+
+## Choose who walks around the plaza
+
+Open **ZL → Library and layout → Change view → Plaza residents**. Flicking the right stick up opens **Change view** directly. The menu marks the saved cast. If you started in Game details or Gallery, pick **Living plaza on second screen**, **Plaza behind grid + details** or **Plaza on both screens** after picking a cast. Your Classic, Rows or Covers layout stays in place.
+
+| Residents | What appears |
+| --- | --- |
+| Visitors | The original walkers. Existing profiles keep this default. |
+| Arcade heroes | Eight original characters including the canyon lynx, lantern moth and twilight knight. |
+| Visitors + heroes | Alternating walkers from both sets. |
+| My character pack | One to eight of your own illustrations, repeated across the crowd. |
+
+| Arcade heroes · Light | Visitors + heroes · Midnight |
+| --- | --- |
+| ![Arcade heroes in a 300-title Cemu library](screenshots/plaza-heroes.png) | ![Heroes and visitors gathered below game icons](screenshots/plaza-mixed.png) |
+
+| Canyon lynx | Lantern moth | Elderberry scribe | Kiln guardian |
+| :---: | :---: | :---: | :---: |
+| ![Canyon lynx](../data/images/plaza_hero0.png) | ![Lantern moth](../data/images/plaza_hero1.png) | ![Elderberry scribe](../data/images/plaza_hero2.png) | ![Kiln guardian](../data/images/plaza_hero3.png) |
+
+| Tide-pool diver | Alpine owl | Comet courier | Twilight knight |
+| :---: | :---: | :---: | :---: |
+| ![Tide-pool diver](../data/images/plaza_hero4.png) | ![Alpine owl](../data/images/plaza_hero5.png) | ![Comet courier](../data/images/plaza_hero6.png) | ![Twilight knight](../data/images/plaza_hero7.png) |
+
+The active user's portrait remains separate when available. The cast is shared or personal according to the current library. There is one optional artwork file for the whole console. The launcher has no character downloads or extraction step.
+
+### Build a custom pack on a computer
+
+Start with one to eight static PNGs you created or have permission to use, ideally full-body characters on a transparent background. Use Node 22.2 or later and ImageMagick 7 with the `magick` command available. From the repository root on your Mac, run the following with your own filenames.
+
+```sh
+node tools/themes/pack-residents.mjs --output "$HOME/Desktop/residents.lpr" \
+  "$HOME/Pictures/pilot.png" "$HOME/Pictures/explorer.png"
+```
+
+Each PNG can use up to 16 MiB and 8,388,608 pixels, with a 4,096-pixel limit per side. The tool scales proportionally to fit 64 × 90, centers the artwork horizontally and leaves six transparent rows beneath the feet. Draw the subject close to the bottom of the source image to avoid floating characters. The input files stay unchanged. Use `--force` only to replace a previous output file.
+
+Build in an existing local directory. The default safe output operation needs a filesystem that supports hard links. When you are ready to install your own art, copy just `residents.lpr` to `wiiu/launchiine/residents.lpr` with the console off. Restart the menu after changing the pack, then choose **My character pack**. If the pack is missing or damaged, a notice appears and the regular visitors remain available. Choose **Visitors** to stop using it.
+
+### Compatibility
+
+The original **Visitors** choice keeps the previous quick-v1 through quick-v5 settings format, depending on the other options in use. Other casts write quick-v6. Before going back to a version that understands quick-v5, save **Visitors** in each affected library. For a quick-v4 build, also save **Game details**. Recovery skips all optional cast loading and keeps the saved preferences intact.
 
 ## Where the people come from
 
-Launchiine borrows the current profile's portrait texture from the user button when available. The portrait rides on an animated figure in the foreground. The other visitors are original illustrations. No extra accounts are queried, no portraits are exported and no community posts are fetched. Picture bubbles are local reactions. The plaza includes no spoken chat or autoplay video.
+Launchiine borrows the current profile's portrait texture from the user button when available. The portrait rides on an animated figure in the foreground. The bundled visitors and heroes are original illustrations. No extra accounts are queried, no portraits are exported and no community posts are fetched. Picture bubbles are local reactions. The plaza includes no spoken chat or autoplay video.
 
 For Nintendo's 3D Miis and original plaza, open **ZL → System apps → WaraWara Plaza** and follow the handoff to Nintendo's menu. Its own grid and title limit apply there. Launchiine has its own grid and draws its own second screen.
 
@@ -36,17 +76,18 @@ For Nintendo's 3D Miis and original plaza, open **ZL → System apps → WaraWar
 
 ## Performance and recovery
 
-- The renderer prepares at most one embedded asset per frame after the grid becomes interactive. After the first visit it can reuse the textures. A missing background disables the affected view and leaves the normal controls available.
+- The renderer prepares at most one new plaza sprite per frame after the grid becomes interactive. After the first visit it can reuse the textures. A missing background disables the affected view and leaves the normal controls available.
+- Custom artwork loads in one background read per menu session, only after a plaza opens with that option. The reader caps the file at 196,764 bytes and verifies its header, size, checksum, fixed texture dimensions and visible pixels before rendering. Switching casts keeps the current group visible until the next group is ready.
 - The plaza places 30 small visitors under five floating tiles. The optional grid layer adds six. The number of visitors does not grow with library size. Missing icons are skipped until the grid has uploaded them.
 - The gallery reuses the full-size details cover. Its four side slots use existing cached artwork, with at most one new thumbnail upload per refresh. It falls back to the game icon. Neighbor slots stop at the edge of the list. A missing side image can stay blank until the cache is filled.
 - Scene assets and a previously prepared details buffer can remain in memory until restart. Switch views only after the initial warm-up when comparing smoothness. Hiding the plaza stops its drawing work.
-- To regenerate the embedded art, run `node tools/themes/courtyard.mjs`, `node tools/themes/visitors.mjs` and `node tools/themes/plaza.mjs` with Node, rsvg-convert and ImageMagick 7 available.
+- To regenerate the embedded art, run `node tools/themes/courtyard.mjs`, `node tools/themes/visitors.mjs` `node tools/themes/heroes.mjs` and `node tools/themes/plaza.mjs` with Node, rsvg-convert and ImageMagick 7 available.
 
 ## Before daily use
 
 On your console, compare Game details and Living plaza with the same user, USB drive, theme and audio settings. Check the [diagnostics](performance.md) after the library settles. Navigate a full page, a short last page, a folder and a search. Swap the screens twice, open and cancel a dialog, then close a known working game normally. Check that the same game is selected. Verify the active user's portrait after changing accounts. If motion feels uneven or controls lag, choose Game details and compare again.
 
-## Emulator samples
+## Original visitor performance samples
 
 These short runs used Cemu 2.6 on macOS with Vulkan, two separate unobscured windows, 300 numbered titles, Classic, Midnight, fast startup, grid motion and both audio paths. Cold and warm refer to the Launchiine icon cache. The baseline and both-screen plaza used the same lifecycle executable. These samples preceded a final nameplate position adjustment. The uninstrumented package was tested separately. The portrait check used a disposable build with a synthetic account icon and selected four distinct tiles using injected pointer coordinates on channels 1–4. This extra test checks the on-screen routing. It cannot test the sensor bar or radio. No personal data or console system files were used.
 

@@ -16,14 +16,19 @@
 namespace QuickSettings {
     namespace {
         constexpr const char *DIRECTORY = "fs:/vol/external01/wiiu/launchiine";
-        constexpr size_t MAX_BYTES      = 2048;
+        constexpr size_t MAX_BYTES      = 2048 + std::string_view("residents=heroes\n").size();
 
-        // Off is encoded by the original v1–v4 formats.
+        // Omit default choices so older profiles keep their original format.
         constexpr std::pair<Plaza, std::string_view> PLAZA_MODES[] = {
                 {Plaza::Background, "plaza=background\n"},
                 {Plaza::Companion, "plaza=companion\n"},
                 {Plaza::Both, "plaza=both\n"},
                 {Plaza::Gallery, "plaza=gallery\n"}};
+
+        constexpr std::pair<Residents, std::string_view> CASTS[] = {
+                {Residents::Heroes, "residents=heroes\n"},
+                {Residents::Mixed, "residents=mixed\n"},
+                {Residents::Custom, "residents=custom\n"}};
 
         bool eligible(uint64_t id) {
             return isCatalogTitleId(id) || isHomebrewTitle(id);
@@ -64,6 +69,7 @@ namespace QuickSettings {
             if (pinned) version = 3;
             if (state.ultraFast) version = 4;
             if (state.plaza != Plaza::Off) version = 5;
+            if (state.residents != Residents::Visitors) version = 6;
             std::string text = "quick-v" + std::to_string(version) + "\n";
             if (version >= 2) {
                 text += "layout=";
@@ -75,6 +81,9 @@ namespace QuickSettings {
             }
             for (const auto &[mode, line] : PLAZA_MODES) {
                 if (state.plaza == mode) text += line;
+            }
+            for (const auto &[cast, line] : CASTS) {
+                if (state.residents == cast) text += line;
             }
             if (state.ultraFast) text += "fast=1\n";
             if (pinned) text += "pin=" + state.pinnedSearch + "\n";
@@ -128,7 +137,7 @@ namespace QuickSettings {
         // overwrite a future version, an unknown field or a truncated file.
         bool decode(std::string_view text, State &out) {
             State state;
-            if (!consume(text, "quick-v") || text.size() < 2 || text[0] < '1' || text[0] > '5' || text[1] != '\n') return false;
+            if (!consume(text, "quick-v") || text.size() < 2 || text[0] < '1' || text[0] > '6' || text[1] != '\n') return false;
             const int version = text[0] - '0';
             text.remove_prefix(2);
             if (version >= 2) {
@@ -144,14 +153,23 @@ namespace QuickSettings {
                 else if (!consume(text, "first=favorites\n"))
                     return false;
             }
-            if (version == 5) {
+            if (version >= 5) {
                 for (const auto &[mode, line] : PLAZA_MODES) {
                     if (consume(text, line)) {
                         state.plaza = mode;
                         break;
                     }
                 }
-                if (state.plaza == Plaza::Off) return false;
+                if (version == 5 && state.plaza == Plaza::Off) return false;
+            }
+            if (version == 6) {
+                for (const auto &[cast, line] : CASTS) {
+                    if (consume(text, line)) {
+                        state.residents = cast;
+                        break;
+                    }
+                }
+                if (state.residents == Residents::Visitors) return false;
             }
             state.ultraFast = version >= 4 && consume(text, "fast=1\n");
             if (version == 4 && !state.ultraFast) return false;
@@ -386,6 +404,11 @@ namespace QuickSettings {
     bool setPlaza(Plaza value) {
         if (value != Plaza::Off && std::none_of(std::begin(PLAZA_MODES), std::end(PLAZA_MODES), [value](const auto &mode) { return mode.first == value; })) return false;
         return set(&State::plaza, value);
+    }
+
+    bool setResidents(Residents value) {
+        if (value != Residents::Visitors && std::none_of(std::begin(CASTS), std::end(CASTS), [value](const auto &cast) { return cast.first == value; })) return false;
+        return set(&State::residents, value);
     }
 
     bool setFirstRow(FirstRow value) {

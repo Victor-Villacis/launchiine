@@ -76,6 +76,7 @@ def title(root, title_id, index=None, virtual_console=False):
         "<publisher_en>Launchiine test</publisher_en></menu>")
 
 
+RESIDENTS = {"visitors": 0, "heroes": 1, "mixed": 2, "custom": 3}
 PLAZA = {"off": 0, "background": 1, "companion": 2, "both": 3, "gallery": 4}
 
 
@@ -85,12 +86,15 @@ def preferences(args):
     fast = getattr(args, "fast", False)
     mode = getattr(args, "plaza", "off")
     motion = int(getattr(args, "motion", False))
-    version = 5 if mode != "off" else 4 if fast else 3 if pin else 2 if args.layout != "classic" else 1
+    cast = getattr(args, "residents", "visitors")
+    version = 6 if cast != "visitors" else 5 if mode != "off" else 4 if fast else 3 if pin else 2 if args.layout != "classic" else 1
     text = f"quick-v{version}\n"
     if version >= 2:
         text += f"layout={args.layout}\nfirst=favorites\n"
-    if version == 5:
+    if mode != "off":
         text += f"plaza={mode}\n"
+    if version == 6:
+        text += f"residents={cast}\n"
     if fast:
         text += "fast=1\n"
     if pin:
@@ -367,7 +371,7 @@ def check_lifecycle(log, count):
         markers += ["SYSSwitchToEManual called", "PROCUI_STATUS_RELEASE_FOREGROUND", "PROCUI_STATUS_IN_FOREGROUND",
                     f"Lifecycle restored={index} dialog={index - 1}", "Enabled TV and GamePad on first frame",
                     "Menu first restored frame in "]
-    markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1",
+    markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1 residents=1",
                 "Lifecycle PASS restores=2 moves=12 dialogs=5 refusals=1",
                 "Menu workers stopped in ", "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
     if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 2 or
@@ -440,6 +444,18 @@ def verify(args):
         raise ValueError("Decorative view appeared in recovery")
     if mode != "off" and not recovery:
         expected += (f"View ready mode={PLAZA[mode]} motion={int(getattr(args, 'motion', False))}",)
+    cast = getattr(args, "residents", "visitors")
+    failed = "Plaza residents unavailable=" in log
+    if recovery and ("Plaza residents ready=" in log or failed):
+        raise ValueError("Decorative cast appeared in recovery")
+    if not recovery and mode in ("background", "both", "companion") and cast != "visitors":
+        fallback = getattr(args, "expect_pack_fallback", False)
+        if failed != fallback:
+            raise ValueError("Unexpected plaza cast fallback state")
+        action = "unavailable" if fallback else "ready"
+        expected += (f"Plaza residents {action}={RESIDENTS[cast]}",)
+        if fallback and "Plaza residents ready=3" in log:
+            raise ValueError("Invalid pack was activated")
     if "Optional plaza artwork unavailable" in log:
         raise ValueError("Decorative assets failed")
     if recovery:
@@ -535,6 +551,8 @@ if __name__ == "__main__":
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
     parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
                         help="Exercise launcher audio at startup with host output muted (default off)")
+    parser.add_argument("--residents", choices=RESIDENTS, default="visitors", help="Select a plaza cast")
+    parser.add_argument("--expect-pack-fallback", action="store_true", help="Expect a missing or invalid character pack")
     parser.add_argument("--plaza", choices=PLAZA, default="off", help="Optional grid or second-screen scene")
     parser.add_argument("--motion", action="store_true", help="Enable animation in the test profile")
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
@@ -558,6 +576,8 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
     options.recovery = options.recovery or options.manual
+    if options.expect_pack_fallback and (options.residents != "custom" or options.recovery or options.plaza in ("off", "gallery")):
+        parser.error("Pack fallback needs a custom cast and visible plaza outside recovery")
     if options.library_index and options.action != "prepare":
         parser.error("Use --library-index only for preparation and tests/verify_library.py for verification")
     if options.lifecycle and (options.count < 30 or options.usb or options.stress or options.recovery or

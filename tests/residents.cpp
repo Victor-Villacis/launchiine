@@ -1,0 +1,192 @@
+#include "gui/ResidentPack.h"
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <thread>
+#include <vector>
+
+using namespace Plaza;
+using Bytes = std::vector<uint8_t>;
+static Bytes file;
+static std::atomic<unsigned> reads{0};
+static std::atomic<bool> blocked{false};
+
+struct FSUtils {
+    static int32_t LoadFileToMem(const char *path, uint8_t **output, uint32_t *size, uint32_t limit) {
+        assert(std::strcmp(path, "fs:/vol/external01/wiiu/launchiine/residents.lpr") == 0);
+        assert(limit == 196764);
+        ++reads;
+        while (blocked) std::this_thread::yield();
+        if (file.empty() || file.size() > limit) return -1;
+        *size   = file.size();
+        *output = static_cast<uint8_t *>(std::malloc(file.size()));
+        assert(*output);
+        std::memcpy(*output, file.data(), file.size());
+        return *size;
+    }
+};
+
+#include "gui/ResidentLoader.h"
+
+static void put(uint8_t *p, uint32_t n) {
+    for (int i = 3; i >= 0; --i) {
+        p[i] = n & 255;
+        n >>= 8;
+    }
+}
+
+static void finish(Bytes &v) {
+    put(v.data() + 8, crc32(0, v.data() + 12, v.size() - 12));
+}
+
+static Bytes example(unsigned count) {
+    Bytes v(12 + count * ResidentPack::IMAGE_BYTES);
+    std::memcpy(v.data(), "LPR1", 4);
+    put(v.data() + 4, count);
+    for (unsigned i = 0; i < count; ++i) {
+        auto *p = v.data() + 12 + i * ResidentPack::IMAGE_BYTES;
+        p[2]    = 2;
+        p[12]   = 64;
+        p[14]   = 96;
+        p[16]   = 32;
+        p[17]   = 40;
+        p[18]   = 42 + i;
+        p[21]   = 255;
+    }
+    finish(v);
+    return v;
+}
+
+static void validation() {
+    assert(!ResidentPack::validate(nullptr, 12));
+    for (unsigned n = 0; n <= 9; ++n) {
+        const auto bytes = example(n);
+        assert(ResidentPack::validate(bytes.data(), bytes.size()) == (n <= 8 ? n : 0));
+    }
+    auto bytes = example(8);
+    for (size_t i = 0; i < bytes.size(); i++) assert(!ResidentPack::validate(bytes.data(), i));
+    for (auto i : {0u, 4u, 7u, 8u, 11u, 12u, 30u, 196763u}) {
+        bytes[i] ^= 0xff;
+        assert(!ResidentPack::validate(bytes.data(), bytes.size()));
+        bytes[i] ^= 0xff;
+    }
+    const auto last = bytes.size() - ResidentPack::IMAGE_BYTES;
+    for (unsigned i = 0; i < 18; ++i) {
+        bytes[last + i] ^= 1;
+        finish(bytes);
+        assert(!ResidentPack::validate(bytes.data(), bytes.size()));
+        bytes[last + i] ^= 1;
+    }
+    bytes[last + 21] = 0;
+    finish(bytes);
+    assert(!ResidentPack::validate(bytes.data(), bytes.size()));
+}
+
+static void loader() {
+    for (auto n : {0u, 1u, 3u, 8u, 9u}) {
+        file                  = n ? example(n) : Bytes{};
+        const unsigned before = reads;
+        ResidentLoader loader;
+        assert(loader.status() == PackStatus::Unused && !loader.get().image(0));
+        blocked = true;
+        loader.poll();
+        assert(loader.status() == PackStatus::Loading);
+        for (int i = 0; i < 50; i++) loader.poll();
+        blocked        = false;
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (loader.status() == PackStatus::Loading && std::chrono::steady_clock::now() < end) {
+            loader.poll();
+            std::this_thread::yield();
+        }
+        if (n && n <= 8) {
+            assert(loader.status() == PackStatus::Ready && loader.get().count == n);
+            for (unsigned i = 0; i < n; ++i) assert(loader.get().image(i)[18] == 42 + i);
+            assert(!loader.get().image(n));
+            loader.releaseBytes();
+            assert(!loader.get().image(0) && loader.get().count == n);
+        } else
+            assert(loader.status() == PackStatus::Unavailable);
+        for (int i = 0; i < 600; ++i) loader.poll();
+        assert(reads == before + 1);
+    }
+    file              = example(1);
+    const auto before = reads.load();
+    {
+        ResidentLoader closing;
+        closing.poll();
+    }
+    assert(reads == before + 1);
+}
+
+static void switcher() {
+    using R = Residents;
+    using P = PackStatus;
+    for (unsigned count = 1; count <= 8; ++count) {
+        unsigned heroes = 0, custom = 0;
+        ResidentCast cast;
+        auto upload = [&](R bank, unsigned i) {
+            auto &n = bank == R::Heroes ? heroes : custom;
+            assert(i == n && i < 8);
+            ++n;
+            return true;
+        };
+        for (unsigned i = 0; i < 8; ++i) {
+            assert(cast.advance(R::Mixed, P::Unused, 0, upload) == (i == 7));
+            assert(heroes == i + 1 && !custom);
+            assert(cast.current() == (i < 7 ? R::Visitors : R::Mixed));
+        }
+        for (unsigned i = 0; i < 16; ++i) {
+            auto resident = cast.at(i, 0);
+            assert(resident.kind == (i % 2 ? R::Heroes : R::Visitors) && resident.index == i / 2);
+        }
+        assert(cast.advance(R::Heroes, P::Unused, 0, upload));
+        assert(!cast.advance(R::Custom, P::Loading, 0, upload));
+        for (unsigned i = 0; i < count; ++i) {
+            cast.advance(R::Custom, P::Ready, count, upload);
+            assert(cast.current() == (i + 1 == count ? R::Custom : R::Heroes));
+        }
+        for (unsigned i = 0; i < 600; ++i) {
+            assert(!cast.advance(R::Custom, P::Ready, count, upload));
+            assert(cast.at(i, 7).index == i % count);
+        }
+        for (auto kind : {R::Visitors, R::Custom, R::Heroes, R::Mixed, R::Custom}) {
+            assert(cast.advance(kind, P::Ready, count, upload));
+            assert(cast.current() == kind);
+        }
+        assert(heroes == 8 && custom == count);
+        cast.advance(R::Custom, P::Unavailable, 0, upload);
+        assert(cast.current() == R::Visitors);
+    }
+    for (auto kind : {R::Heroes, R::Mixed, R::Custom}) {
+        for (unsigned fail = 0; fail < 8; ++fail) {
+            ResidentCast cast;
+            unsigned calls = 0;
+            for (int i = 0; i < 600; ++i) {
+                cast.advance(kind, P::Ready, 8, [&](R, unsigned k) {
+                    ++calls;
+                    if (k == fail && (k % 2)) throw std::bad_alloc();
+                    return k != fail;
+                });
+                assert(cast.current() == R::Visitors);
+            }
+            assert(calls == fail + 1 && cast.unavailable(kind));
+        }
+    }
+}
+
+int main(int argc, char **argv) {
+    validation();
+    loader();
+    switcher();
+    if (argc == 2) {
+        std::ifstream f(argv[1], std::ios::binary);
+        assert(f);
+        Bytes v((std::istreambuf_iterator<char>(f)), {});
+        assert(ResidentPack::validate(v.data(), v.size()));
+    }
+    std::cout << "Residents PASS (bounds, async ownership, 600 idle frames, fallback, allocation failures and cast changes)\n";
+}
