@@ -46,6 +46,8 @@ jobs:
         run: |
           docker build helper_plugin -t plugin-builder
           docker run --rm -v ${PWD}/helper_plugin:/project plugin-builder make
+      - name: Verify the built menu and helper through the updater
+        run: CXX=clang++ tests/run.sh player_tools "$PWD/men.rpx" "$PWD/helper_plugin/launchiine_helper.wps"
       - uses: actions/upload-artifact@v4
         with:
           name: men-rpx

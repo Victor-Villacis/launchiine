@@ -32,6 +32,9 @@ namespace Controllers {
             auto index = static_cast<unsigned>(button);
             return index < labels.size() ? labels[index] : "?";
         }
+        bool hasExitChord() const {
+            return key(Button::A)[0] != '?' && key(Button::B)[0] != '?';
+        }
         const char *shortKey(Button button) const;
     };
 

@@ -118,6 +118,8 @@ namespace QuickSettings {
                 !readIds(text, "recent=", state.recent, state.history ? MAX_RECENT : 0) || text != "end\n") {
                 return false;
             }
+            // Earlier files can still pin Recent while history is disabled.
+            if (!state.history && state.firstRow == FirstRow::Recent) state.firstRow = FirstRow::Favorites;
             out = std::move(state);
             return true;
         }
@@ -284,7 +286,7 @@ namespace QuickSettings {
     }
 
     bool setFirstRow(FirstRow value) {
-        return (value == FirstRow::Favorites || value == FirstRow::Recent || value == FirstRow::Library) && set(&State::firstRow, value);
+        return (value == FirstRow::Favorites || (value == FirstRow::Recent && get().history) || value == FirstRow::Library) && set(&State::firstRow, value);
     }
 
     bool setMusic(bool enabled) { return set(&State::music, enabled); }
@@ -299,6 +301,7 @@ namespace QuickSettings {
         next.history = enabled;
         if (!enabled) {
             next.recent.clear();
+            if (next.firstRow == FirstRow::Recent) next.firstRow = FirstRow::Favorites;
         }
         return store().save(std::move(next));
     }

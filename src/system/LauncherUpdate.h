@@ -106,6 +106,10 @@ namespace LauncherUpdate {
         std::string root = "fs:/vol/external01/wiiu";
         std::string directory() const { return root + "/launchiine/update/"; }
 
+        bool hasPrevious() const {
+            return !absent(directory() + "previous.rpx") || !absent(directory() + "previous.wps");
+        }
+
         bool read(Package &package) const {
             auto *file = fopen((directory() + "manifest.txt").c_str(), "rb");
             if (!file) return false;
@@ -128,7 +132,7 @@ namespace LauncherUpdate {
             const auto oldMenu   = stage + "previous.rpx";
             const auto oldPlugin = stage + "previous.wps";
             if (!absent(root + "/launchiine/restore-men.txt") || !absent(menu + ".launchiine-off") ||
-                !absent(oldMenu) || !absent(oldPlugin) || !validFile(menu, false) || !validFile(plugin, true)) return Result::Blocked;
+                hasPrevious() || !validFile(menu, false) || !validFile(plugin, true)) return Result::Blocked;
             if (!validFile(stage + "men.rpx", false, &package.menu) ||
                 !validFile(stage + "launchiine_helper.wps", true, &package.plugin)) return Result::Invalid;
             const std::pair<std::string, std::string> steps[] = {

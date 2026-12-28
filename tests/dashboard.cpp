@@ -32,6 +32,12 @@ void collections() {
             assert(rows.move(shelf.begin, Move::Left) == -1);
             assert(rows.move(shelf.end - 1, Move::Right) == -1);
             assert(rows.move(shelf.begin, Move::Right) == shelf.begin + 1);
+            assert(rows.move(shelf.begin, Move::PreviousPage) == -1);
+            assert(rows.move(shelf.end - 1, Move::NextPage) == -1);
+            if (shelf.count() == 16) {
+                assert(rows.move(shelf.begin + 14, Move::NextPage) == shelf.end - 1);
+                assert(rows.move(shelf.end - 1, Move::PreviousPage) == shelf.begin + 10);
+            }
             for (int i = shelf.begin; i < shelf.end; ++i) {
                 rows.focus(i);
                 assert(shelf.first() <= i && i < shelf.limit());
@@ -74,6 +80,38 @@ void reachability() {
         }
         assert(rows.move(0, Move::Up) == -1);
         assert(rows.move(0, Move::Down) == -1);
+        // Even a six-game collection needs arrows to reach its last game by touch.
+        int shown = 0;
+        for (int slot = n ? 0 : -1; slot >= 0; slot = rows.move(slot, Move::NextPage)) {
+            rows.focus(slot);
+            assert(rows[2].first() == shown);
+            shown = rows[2].limit();
+            assert(rows.move(slot, Move::PreviousPage) == (slot >= 5 ? slot - 5 : -1));
+        }
+        assert(shown == n);
+    }
+}
+
+// Match TitleCatalog's current, next, previous page order. Filling a
+// neighbor after paging backwards must not evict already visible posters.
+void pageBack() {
+    CoverQueue queue;
+    auto source = std::make_shared<GameDb::Cover>();
+    CoverQueue::Image selected;
+    for (int page : {0, 1, 2, 1, 0, 2, 1}) {
+        std::vector<std::string> keys;
+        for (int p : {page, page + 1, page - 1}) {
+            if (p < 0) continue;
+            for (int i = 0; i < GamePicker::PER_PAGE; ++i) keys.push_back(std::to_string(p * GamePicker::PER_PAGE + i));
+        }
+        queue.prefetch(keys);
+        queue.request(keys.front(), selected);
+        for (;;) {
+            auto key = queue.takeNext();
+            if (key.empty()) break;
+            queue.publish(key, source);
+        }
+        for (const auto &key : keys) assert(queue.peek(key) == source);
     }
 }
 
@@ -106,6 +144,7 @@ void covers() {
 int main() {
     collections();
     reachability();
+    pageBack();
     covers();
     puts("Dashboard PASS (custom rows, navigation, late titles, bounded cover previews and cache priority)");
 }

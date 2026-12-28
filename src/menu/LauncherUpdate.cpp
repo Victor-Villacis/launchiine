@@ -9,13 +9,14 @@ void MainWindow::openLauncherUpdates() {
     menu.back   = [this] { openSystemDashboard(); };
     menu.detail = "Running " LAUNCHIINE_VERSION "   ·   Local update";
     menu.hint   = "Stage a verified pair with prepare_update.py";
+    const Installation app;
     Package next;
     if (StartupHealth::session().recovering()) {
         menu.hint = "Updates disabled during recovery";
-    } else if (!absent(Installation{}.directory() + "previous.rpx")) {
-        menu.hint = "Previous build retained in launchiine/update";
-    } else if (Installation{}.read(next)) {
-        menu.detail = "Staged " + next.version + "   ·   menu and helper";
+    } else if (app.hasPrevious()) {
+        menu.hint = "Check previous files in launchiine/update";
+    } else if (app.read(next)) {
+        menu.detail = "Running " LAUNCHIINE_VERSION "   ·   Staged " + next.version;
         menu.hint   = "Only use files you prepared from our release";
         menu.add("Review staged update", [this, next] {
             MenuActions confirm;
@@ -52,6 +53,8 @@ void MainWindow::openLauncherUpdates() {
             confirm.add("Cancel", confirm.back);
             openListMenu("Install " + next.version + "?", std::move(confirm), 1);
         });
+    } else if (!absent(app.directory() + "manifest.txt")) {
+        menu.hint = "Invalid update manifest · stage the release again";
     }
     menu.add("Check staged files again", [this] { openLauncherUpdates(); });
     openListMenu("Launchiine updates", std::move(menu));

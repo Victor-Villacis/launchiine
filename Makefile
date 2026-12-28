@@ -42,6 +42,11 @@ CFLAGS	:=	-g -Wall -O2 -ffunction-sections \
 
 CFLAGS	+=	$(INCLUDE) -D__WIIU__ -D__WUT__
 
+# Release builds supply a validated tag through the build environment.
+ifneq ($(strip $(LAUNCHIINE_TAG)),)
+CFLAGS += -DLAUNCHIINE_VERSION='"$(LAUNCHIINE_TAG)"'
+endif
+
 # make VERBOSE=1: log every title, texture and a render heartbeat (for hunting freezes)
 ifeq ($(VERBOSE),1)
 CFLAGS	+=	-DVERBOSE_LOG

@@ -90,6 +90,13 @@ namespace Dashboard {
                     const int next = slot + (direction == Move::Left ? -1 : 1);
                     return row.contains(next) ? next : -1;
                 }
+                // Arrow taps and shoulder buttons page within this collection.
+                // Clamp the column on a short final strip without crossing rows.
+                if (direction == Move::NextPage) {
+                    const int first = slot - (slot - row.begin) % COLUMNS;
+                    return first + COLUMNS < row.end ? std::min(slot + COLUMNS, row.end - 1) : -1;
+                }
+                if (direction == Move::PreviousPage) return slot - COLUMNS >= row.begin ? slot - COLUMNS : -1;
                 if (direction != Move::Up && direction != Move::Down) return -1;
                 const int step = direction == Move::Up ? -1 : 1;
                 for (int j = i + step; j >= 0 && j < ROWS; j += step) {

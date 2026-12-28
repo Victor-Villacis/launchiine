@@ -91,10 +91,10 @@ namespace GamePicker {
                 text.clear();
                 return;
             }
-            if (!filter.empty() && filter.front() == '@') {
+            const auto first = filter.find_first_not_of(" \t\n\r");
+            if (first != std::string::npos && filter[first] == '@') {
                 tag = words.front() == "console" ? " internal " : " " + words.front() + " ";
                 words.erase(words.begin());
-                return;
             }
             std::string key;
             if (words.size() == 1 && words[0].size() == 16) {
@@ -127,9 +127,11 @@ namespace GamePicker {
                 }
             }
             for (const auto &word : words) {
-                if (normalizedName.find(word) == std::string::npos) {
-                    return false;
-                }
+                if (normalizedName.find(word) != std::string::npos) continue;
+                // Keep partial names and numbers out of the platform index.
+                // An explicit filter restricts the remaining words to names.
+                if (!tag.empty() || word.size() < 3 || word.find_first_not_of("0123456789") == std::string::npos ||
+                    tags.find(" " + word + " ") == std::string::npos) return false;
             }
             return true;
         }

@@ -2,6 +2,8 @@
 #include "gui/GamePicker.h"
 #include "system/LauncherUpdate.h"
 #include "system/StartupHealth.h"
+#include "menu/MenuActions.h"
+#include "../src/common/common.h"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -118,6 +120,79 @@ static void update(const std::string &root) {
     assert(app.install(approved, std::rename) == Result::Blocked);
 }
 
+// Exercise the same dialog callbacks that run on Wii U. The runner changes
+// directory into a new temporary host tree before constructing any "fs:" paths.
+struct MainWindow {
+    MenuActions menu;
+    int32_t selected = -1;
+    void openSystemDashboard() {}
+    void openLauncherUpdates();
+    void openListMenu(const std::string &, MenuActions items, int32_t focus = 0) {
+        menu = std::move(items);
+        selected = focus;
+    }
+    void choose(int index) {
+        auto action = menu.take(index);
+        assert(action);
+        menu = {};
+        action();
+    }
+};
+#define _MAIN_WINDOW_H_
+#include "menu/LauncherUpdate.cpp"
+
+static void pairedUpdateDialog() {
+    using namespace LauncherUpdate;
+    const Installation app;
+    const auto stage = app.directory();
+    const auto aroma = app.root + "/environments/aroma/";
+    const auto menu = aroma + "men.rpx", plugin = aroma + "plugins/launchiine_helper.wps";
+    const auto fresh = get(stage + "men.rpx"), helper = get(stage + "launchiine_helper.wps");
+    const auto manifest = get(stage + "manifest.txt");
+    const auto previous = executable(false, 'o'), prevHelper = executable(true, 'h');
+    assert(FileIO::ensureDirectory(aroma + "plugins"));
+    put(menu, previous);
+    put(plugin, prevHelper);
+    MainWindow window;
+    for (auto name : {"previous.wps", "previous.rpx"}) {
+        put(stage + name, "keep");
+        window.openLauncherUpdates();
+        assert(window.menu.size() == 1 && app.hasPrevious());
+        assert(!std::remove((stage + name).c_str()));
+    }
+    put(stage + "manifest.txt", "damaged");
+    window.openLauncherUpdates();
+    assert(window.menu.size() == 1 && window.menu.hint.find("Invalid") != std::string::npos);
+    put(stage + "manifest.txt", manifest);
+    auto review = [&] {
+        window.openLauncherUpdates();
+        assert(window.menu.detail.find(get("expected-tag")) != std::string::npos);
+        assert(window.menu.label(0) == "Review staged update");
+        window.choose(0);
+        assert(window.selected == 1 && window.menu.label(window.selected) == "Cancel");
+    };
+    review();
+    window.choose(window.selected);
+    assert(get(menu) == previous && get(plugin) == prevHelper && !app.hasPrevious());
+    review();
+    // A change beyond the first read block must also fail validation.
+    auto damaged = fresh;
+    damaged.back() ^= 1;
+    put(stage + "men.rpx", damaged);
+    window.choose(0);
+    assert(window.menu.detail.find("failed verification") != std::string::npos);
+    assert(get(menu) == previous && get(plugin) == prevHelper && !app.hasPrevious());
+    put(stage + "men.rpx", fresh);
+    review();
+    window.choose(0);
+    assert(window.menu.detail.find("installed") != std::string::npos);
+    assert(get(menu) == fresh && get(plugin) == helper);
+    assert(get(stage + "previous.rpx") == previous && get(stage + "previous.wps") == prevHelper);
+    window.openLauncherUpdates();
+    assert(window.menu.size() == 1);
+    std::cout << "PASS staged pair through update dialog, default cancel, corruption and byte comparison\n";
+}
+
 static void search() {
     constexpr uint64_t id = 0x0005000012345678ULL;
     auto tags = [&](const char *key) { return GamePicker::normalizeForSearch(std::string(SearchTags::platform(id, 0, key)) + " USB"); };
@@ -144,5 +219,6 @@ int main(int argc, char **argv) {
     boot(std::string(argv[1]) + "/startup");
     update(std::string(argv[1]) + "/staged");
     search();
+    pairedUpdateDialog();
     std::cout << "PASS startup recovery, staged updates, rollback, platform filters\n";
 }

@@ -184,7 +184,7 @@ private:
     void openLibraryTools();
     void openDashboardSettings(int32_t focus = 0);
     void confirmProfile();
-    void openPlatforms();
+    void openPlatforms(MenuActions::Action back);
     void openStatistics();
     void openGameStatistics(uint64_t id);
     void openSystemDashboard();

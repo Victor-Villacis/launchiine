@@ -17,7 +17,7 @@ These design previews use sample icons and a fictional game. Launchiine displays
 
 ## Player dashboard
 
-**ZL → Library and layout → Dashboard and profiles** switches between **Classic**, **Rows** and **Covers**. Classic is the default. Rows gives Favorites, Recent and Library separate horizontal lists. Choose which comes first. Covers shows cached posters with icon fallbacks. Use **Next** for more settings on long menus.
+**ZL → Library and layout → Dashboard and profiles** switches between **Classic**, **Rows** and **Covers**. Classic is the default. Rows gives Favorites, Recent and Library separate horizontal lists. Choose which comes first. In Rows, L/R and the side arrows move five places within the active collection. Page dots and **Jump to page** still use the full list in groups of 15. Covers shows cached posters with icon fallbacks. Use **Next** for more settings on long menus.
 
 | Midnight · Rows | Retro 90s · Covers |
 | --- | --- |
@@ -27,7 +27,7 @@ These GamePad captures use synthetic titles in Cemu. Start with the [ordered roa
 
 - Choose **Use my own library** to give the current Wii U user a fresh favorites list, history, layout and menu preferences. Switch back to shared at any time. Installed games, folders, icon order, theme and covers remain shared.
 - Choose **Browse by platform** under **Library and layout** or press **+** to search. Try `@usb mario`, `@snes` or `@homebrew`. Injects may inherit the original game's platform. Loose ROMs are outside this index.
-- Open **ZL → Controller Center** to pair, check battery levels and test physical buttons. Recognized Bloopair controllers get PlayStation or Xbox prompts. Select **Refresh connected devices** after changing mappings in Koopair.
+- Open **ZL → Controller Center** to pair, check battery levels and test physical buttons. Recognized Bloopair controllers get PlayStation or Xbox prompts. Select **Refresh connected devices** after changing mappings in Koopair. A question mark indicates an unassigned or ambiguous mapping.
 - Open **ZL → System dashboard** for USB and console counts, SD apps, plugin files, play activity and staged Launchiine updates. [Update and recovery instructions](docs/player-dashboard.md#update-a-test-installation) cover both files in a release.
 
 ## Install a test build
@@ -111,7 +111,7 @@ The hint row yields to folders, searches, dialogs, update notices and messages. 
 
 ## Organize and launch games
 
-- **Search** across folders by short or long name, four-character product code or full 16-digit title ID. Search ignores case, punctuation and common Latin accents. B closes the search. [Search example](docs/screenshots/search.png)
+- **Search** across folders by short or long name, four-character product code or full 16-digit title ID. Search ignores case, punctuation and common Latin accents. A leading `@` selects an exact platform or storage filter. Plain searches can also match whole platform keywords of at least three characters, excluding numbers alone. B closes the search. [Search example](docs/screenshots/search.png)
 - **Folders** include System and Homebrew. Press Y on a title to move it or create a folder. Press Y on a folder to change its color or manage a custom folder. Deleting a custom folder returns its games to the main grid. [Folder example](docs/screenshots/folder.png)
 - **Position an icon** outside search with **ZL → Library and layout → Arrange icons → Move selected icon**. Choose a page and position. Other icons shift to make room. If the library changes during the move, choose again. **Reset order here** clears that view's saved positions, including temporarily absent titles.
 - **Group games by storage** in **Arrange icons** creates USB and console groups for known locations. Manual moves take precedence. Turning groups off keeps those moves. Icon positions and storage grouping apply to all users on this card.
@@ -188,12 +188,15 @@ docker run --rm -v "$PWD/helper_plugin:/project" launchiine-helper make
 
 Outputs are `men.rpx` and `helper_plugin/launchiine_helper.wps`. The normal build uses checked-in PNGs. See [theme development](docs/architecture.md#theme-artwork-and-switching) for regenerating them.
 
-Host checks use Bash, a C++17 compiler with sanitizers and zlib headers. The artwork suite also needs libgd development files. Run the threaded suite separately on a host supporting ThreadSanitizer.
+Host checks use Bash, Python 3.9 or newer, a C++17 compiler with sanitizers and zlib headers. The artwork suite also needs libgd development files. Run the threaded suite separately on a host supporting ThreadSanitizer.
 
 ```sh
 CXX=clang++ tests/run.sh
 CXX=clang++ tests/run.sh threaded
 CXX=clang++ tests/run.sh covers
+CXX=clang++ tests/run.sh player_tools "$PWD/men.rpx" "$PWD/helper_plugin/launchiine_helper.wps"
+python3 -B tests/test_prepare_update.py
+python3 -B tests/test_cemu.py
 ```
 
 The [optional Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Add [`--audio both`](docs/cemu.md#exercise-the-audio-callback) to check the mixer with host output muted. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.

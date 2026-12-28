@@ -18,7 +18,7 @@ The loader discovers installed titles. The render thread owns visible state. A s
 | Dialog actions, GamePad and TV updates | [MenuActions](../src/menu/MenuActions.h), [ScreenElements](../src/menu/ScreenElements.h), [MainWindow](../src/menu/MainWindow.cpp), [LibraryMenus](../src/menu/LibraryMenus.cpp) | `menu` |
 | Physical button names and batteries | [Controller snapshots](../src/system/Controllers.cpp), [mapping decoder](../src/system/ControllerLabels.h) | `controllers` |
 | Horizontal rows and visible posters | [Dashboard](../src/gui/Dashboard.h), [DashboardView](../src/gui/DashboardView.cpp) | `dashboard`, Cemu visual checks |
-| Personal libraries and read-only play records | [Player menus](../src/menu/PlayerMenus.cpp), [PlayStats](../src/game/PlayStats.cpp) | `quick_settings` |
+| Personal libraries and read-only play records | [Player menus](../src/menu/PlayerMenus.cpp), [PlayStats](../src/game/PlayStats.cpp) | `quick_settings`, `player_actions` |
 | Platform filters, startup health and paired updates | [SearchTags](../src/game/SearchTags.h), [StartupHealth](../src/system/StartupHealth.h), [LauncherUpdate](../src/system/LauncherUpdate.h) | `player_tools`, `tests/test_prepare_update.py` |
 | Favorites, recents, quick actions and touch targets | [QuickMenu](../src/menu/QuickMenu.cpp), [QuickSettings](../src/game/QuickSettings.cpp), [HintTargets](../src/gui/HintTargets.h), [PageDots](../src/gui/PageDots.h) | `quick_menu`, `quick_actions`, `quick_settings` |
 | Theme selection, artwork and preference recovery | [Theme](../src/game/Theme.cpp), [ThemeMenu](../src/menu/ThemeMenu.h), [ListMenuFrame](../src/menu/ListMenuFrame.cpp) | `theme`, `menu`, `covers` |
@@ -95,3 +95,9 @@ Use synthetic fixtures in version control. Keep personal console exports, keys, 
 - **Input** samples the GamePad battery inside the existing VPAD read. Wireless snapshots use WPAD and optional read-only Bloopair queries. Probe a Pro channel on first use or explicit refresh. Clear its snapshot on disconnect. The [Bloopair adapter](../src/system/Controllers.cpp) limits the firmware-specific lookup to the recognized interface version. Keep hardware checks in the [controller acceptance plan](player-dashboard.md#controller-center).
 - **Activity** resolves optional nn_pdm functions on demand, validates the active slot and bounds the record count. An incomplete reply cannot establish a ranking. Never increment system play counts from the recent-launch list.
 - **Startup and updates** are independent. The health monitor owns only two exact marker files. The updater has a fixed pair of destinations and an injected move operation for fault tests. It never interprets paths from the manifest. Computer staging checks the downloaded archive against the release asset digest. See [recovery and update testing](player-dashboard.md#startup-recovery).
+
+## Release verification
+
+Use a numeric tag such as `v1.2.3`. The release workflow validates the tag against the same expression as the download tool and passes it into a clean menu build. Without the tag, the version shown in logs and the updater is `development`.
+
+The build job passes both compiled artifacts through the production updater. The release job repeats this with the actual ZIP before publishing. Run `CXX=clang++ tests/run.sh player_tools "$PWD/launchiine-v1.2.3.zip"` locally with the corresponding archive name. The runner uses a temporary directory and substitutes the network response. It checks staging, default cancellation, incomplete rollback pairs, detection of a damaged final byte, installation and byte-for-byte preservation of the prior files. Console filesystem behavior and recovery after real power loss still require separate validation.

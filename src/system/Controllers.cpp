@@ -112,7 +112,8 @@ namespace Controllers {
                 if (message.query(fd, 4, handle) != 6) return;
                 const auto model = static_cast<Model>(message.response[0]);
                 const auto count = message.query(fd, 10, handle);
-                identify(device, model, message.response, count > 0 && count <= 255 ? count : 0);
+                const bool valid = count >= 0 && count <= 255;
+                identify(device, model, valid ? message.response : nullptr, valid ? count : 0);
             }
 
         private:

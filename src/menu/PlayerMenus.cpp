@@ -39,6 +39,10 @@ void MainWindow::openDashboardSettings(int32_t focus) {
     menu.back   = [this] { openLibraryTools(); };
     menu.detail = QuickSettings::personal() ? "My library · personal settings" : "Shared library · all users";
     menu.hint   = "Rows use favorites, recent launches and library";
+    if (!QuickSettings::personal() && !QuickSettings::usesSharedStore()) {
+        menu.detail = "Temporary settings · read only";
+        menu.hint   = StartupHealth::session().recovering() ? "Recovery mode preserves your preferences" : "Check the library settings file";
+    }
     for (const auto layout : {Layout::Classic, Layout::Rows, Layout::Covers}) {
         menu.add(std::string(prefs.layout == layout ? "Current   ·   " : "") + layoutName(layout), [this, layout] {
             if (!QuickSettings::setLayout(layout)) return showNotice("Could not save layout");
@@ -55,7 +59,9 @@ void MainWindow::openDashboardSettings(int32_t focus) {
     if (QuickSettings::canPersonalize()) {
         menu.add(QuickSettings::personal() ? "Switch to shared library" : "Use my own library", [this] { confirmProfile(); });
     }
-    menu.add("Browse by platform", [this] { openPlatforms(); });
+    menu.add("Browse by platform", [this, row = menu.size()] {
+        openPlatforms([this, row] { openDashboardSettings(static_cast<int32_t>(row)); });
+    });
     openListMenu("Dashboard layout", std::move(menu), focus);
 }
 
@@ -75,9 +81,9 @@ void MainWindow::confirmProfile() {
     openListMenu("Change library for this user?", std::move(menu), 1);
 }
 
-void MainWindow::openPlatforms() {
+void MainWindow::openPlatforms(MenuActions::Action back) {
     MenuActions menu;
-    menu.back   = [this] { openDashboardSettings(5); };
+    menu.back   = std::move(back);
     menu.detail = "Installed games and Aroma apps";
     menu.hint   = "Product codes can reflect an inject's base";
     for (const auto &[name, tag] : std::initializer_list<std::pair<const char *, const char *>>{
@@ -202,7 +208,7 @@ void MainWindow::openControllerCenter() {
     menu.add("Pair Bluetooth controller", [] { SYSSwitchToSyncControllerOnHBM(); });
     for (int channel = -1; channel < 4; ++channel) {
         const auto &device = Controllers::get(channel);
-        if (channel >= 0 && !device.connected) continue;
+        if (!device.connected) continue;
         menu.add(channelName(channel) + "   ·   " + device.battery, [this, channel] { openController(channel); });
     }
     for (const auto *game : gameList.snapshot()) {
@@ -217,6 +223,7 @@ void MainWindow::openControllerCenter() {
 
 void MainWindow::openController(int channel) {
     const auto &device = Controllers::get(channel);
+    if (!device.connected) return openControllerCenter();
     MenuActions menu;
     menu.back        = [this] { openControllerCenter(); };
     menu.detail      = device.battery + "   ·   " + device.source;
@@ -225,8 +232,10 @@ void MainWindow::openController(int channel) {
         MenuActions test;
         test.detail     = "Press a button on this controller";
         const auto &pad = Controllers::get(channel);
-        test.hint       = std::string("Hold ") + pad.key(Button::A) + " and " + pad.key(Button::B) + " or tap to exit";
-        test.back       = [this, channel] { openController(channel); };
+        if (!pad.connected) return openControllerCenter();
+        test.hint = pad.hasExitChord() ? std::string("Hold ") + pad.key(Button::A) + " and " + pad.key(Button::B) + " or tap to exit"
+                                       : "Tap GamePad or use Start or Back to exit";
+        test.back = [this, channel] { openController(channel); };
         test.add("Finish test", test.back);
         openListMenu(channelName(channel), std::move(test));
         testingChannel = channel;
@@ -251,7 +260,12 @@ bool MainWindow::testControllerInput(const GuiController &controller) {
     const int channel = controller.chan & GuiTrigger::CHANNEL_1 ? -1 : controller.chanIdx - 1;
     if (channel != testingChannel) return false;
     if (!controller.data.buttons_d) return true;
-    const auto &device                = Controllers::get(channel);
+    const auto &device = Controllers::get(channel);
+    // A custom map can remove one half of the standard A+B exit chord.
+    if (!device.hasExitChord() && (controller.data.buttons_d & pair)) {
+        OnListMenuCancelled(listMenu);
+        return true;
+    }
     static constexpr uint32_t masks[] = {GuiTrigger::BUTTON_A, GuiTrigger::BUTTON_B, GuiTrigger::BUTTON_X, GuiTrigger::BUTTON_Y,
                                          GuiTrigger::BUTTON_ZL, GuiTrigger::BUTTON_ZR, GuiTrigger::BUTTON_PLUS, GuiTrigger::BUTTON_L, GuiTrigger::BUTTON_R, GuiTrigger::BUTTON_MINUS};
     static_assert(sizeof(masks) / sizeof(masks[0]) == Controllers::NINTENDO.size());

@@ -96,6 +96,15 @@ int main() {
     assert(get(0).battery == "Charging" && get(0).source == "Model defaults");
     assert(get(0).key(Button::A) == "B"sv && get(0).key(Button::B) == "A"sv);
     assert(get(0).key(Button::X) == "Y"sv && get(0).key(Button::Y) == "X"sv);
+    // Failed and oversized requests permit model defaults. A successful
+    // empty mapping means no assigned buttons.
+    mappingCount = -4;
+    refresh();
+    assert(get(0).source == "Model defaults" && get(0).hasExitChord());
+    mappingCount = 0;
+    refresh();
+    assert(get(0).source == "Partial mapping" && !get(0).hasExitChord());
+    for (auto label : get(0).labels) assert(label == "?"sv);
     level = 0;
     __wrap_VPADRead(0,&sample,1,&error);
     activate(-1);
@@ -121,8 +130,24 @@ int main() {
     Device pad;
     const uint8_t partial[]{2,4, 2,6, 3,6, 99,3, 1,5};
     identify(pad,Model::DS4,partial,5);
-    assert(pad.source == "Mapping + defaults" && pad.key(Button::A) == "Cross"sv);
-    assert(pad.key(Button::B) == "Cross"sv && pad.key(Button::X) == "Triangle"sv);
+    assert(pad.source == "Partial mapping" && !pad.hasExitChord());
+    assert(pad.key(Button::A) == "?"sv && pad.key(Button::B) == "?"sv);
+    assert(pad.key(Button::X) == "?"sv && pad.key(Button::Y) == "Circle"sv);
+    const uint8_t missingBack[]{2,4};
+    identify(pad,Model::DS4,missingBack,1);
+    assert(pad.key(Button::A) == "Cross"sv && pad.key(Button::B) == "?"sv);
+    assert(!pad.hasExitChord());
+    const uint8_t duplicateTarget[]{2,4, 0,4, 3,6};
+    identify(pad,Model::DS4,duplicateTarget,3);
+    assert(pad.key(Button::A) == "?"sv && pad.key(Button::B) == "Square"sv);
+    const uint8_t invalidSource[]{255,4, 1,6, 0,255};
+    identify(pad,Model::DS4,invalidSource,3);
+    assert(pad.key(Button::A) == "?"sv && pad.key(Button::B) == "Circle"sv);
+    const uint8_t xbox[]{8,4, 9,6, 6,3, 7,5, 16,7, 15,2, 13,10, 5,13, 4,9, 14,12, 32,32};
+    identify(pad,Model::XboxSeries,xbox,11);
+    assert(pad.source == "Active mapping" && pad.hasExitChord());
+    assert(pad.key(Button::X) == "Y"sv && pad.key(Button::Y) == "X"sv);
+    assert(pad.key(Button::A) == "B"sv && pad.key(Button::B) == "A"sv);
     const uint8_t mapped[]{5,4, 4,6};
     identify(pad,Model::SwitchPro,mapped,2);
     assert(pad.key(Button::A) == "B"sv && pad.key(Button::B) == "A"sv);

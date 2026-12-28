@@ -22,11 +22,11 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(audio controllers dashboard player_tools quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
+    all) cases=(audio controllers dashboard player_tools player_actions quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
     threaded) cases=(audio threaded updates updates_worker catalog); check=thread ;;
     covers) cases=(covers theme_assets) ;;
-    audio|controllers|dashboard|player_tools|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|audio|controllers|dashboard|player_tools|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
+    audio|controllers|dashboard|player_tools|player_actions|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|audio|controllers|dashboard|player_tools|player_actions|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"
@@ -39,7 +39,11 @@ for test_name in "${cases[@]}"; do
         *) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
     esac
     if [[ "$test_name" == player_tools ]]; then
-        "$tmp/test" "$tmp"
+        python3 -B stage_test_pair.py "$tmp" "${@:2}"
+        (cd "$tmp" && ./test "$tmp")
+    elif [[ "$test_name" == player_actions ]]; then
+        mkdir "$tmp/dialogs"
+        (cd "$tmp/dialogs" && ../test)
     elif [[ "$test_name" == runtime ]]; then
         bash resources.sh
         "$tmp/test" "$tmp"

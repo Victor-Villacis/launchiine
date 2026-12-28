@@ -90,27 +90,33 @@ namespace Controllers {
         device.source      = "Wii U labels";
         if (!profile.codes[0]) return;
         device.source = "Model defaults";
-        if (!pairs || count == 0 || count > 255) return;
+        if (!pairs || count > 255) return;
+
+        // A returned map is authoritative, even if it is empty. A physical
+        // button may be missing, drive several actions, or share an action
+        // with another source. Guessing the default can show an unrelated
+        // button or the same button for both Start and Back.
+        std::array<uint8_t, 256> inputs{}, outputs{};
+        for (size_t i = 0; i < count; ++i) {
+            ++inputs[pairs[2 * i]];
+            ++outputs[pairs[2 * i + 1]];
+        }
+        device.labels.fill("?");
         unsigned known = 0;
-        for (size_t i = 0; i < device.labels.size(); ++i) {
-            const char *label = nullptr;
-            for (size_t j = 0; j < count; ++j) {
-                if (pairs[2 * j + 1] != Detail::TARGET[i]) continue;
-                if (label) {
-                    label = nullptr;
+        for (size_t i = 0; i < count; ++i) {
+            const auto from = pairs[2 * i], to = pairs[2 * i + 1];
+            if (inputs[from] != 1 || outputs[to] != 1) continue;
+            for (size_t j = 0; j < Detail::TARGET.size(); ++j) {
+                if (Detail::TARGET[j] != to) continue;
+                for (size_t k = 0; k < profile.codes.size(); ++k) {
+                    if (profile.codes[k] != from) continue;
+                    device.labels[j] = profile.labels[k];
+                    ++known;
                     break;
                 }
-                for (size_t k = 0; k < profile.codes.size(); ++k) {
-                    if (profile.codes[k] == pairs[2 * j]) label = profile.labels[k];
-                }
-                if (!label) break;
-            }
-            if (label) {
-                ++known;
-                device.labels[i] = label;
             }
         }
-        if (known) device.source = known == device.labels.size() ? "Active mapping" : "Mapping + defaults";
+        device.source = known == device.labels.size() ? "Active mapping" : "Partial mapping";
     }
 
     inline const char *compact(const char *name) {

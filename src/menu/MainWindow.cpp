@@ -71,20 +71,23 @@ MainWindow::MainWindow(int32_t w, int32_t h)
 
     setupUserButton();
     //! like the Wii U Menu: no default user, ask who is playing (once per boot)
+    auto chooseUser = [this] {
+        if (!launchInProgress && Accounts::shouldAskAtStart()) openAccountSelect(false);
+    };
     if (StartupHealth::session().recovering()) {
         MenuActions menu;
         menu.detail = "Two starts did not finish";
         menu.hint   = "Classic view · audio off · settings preserved";
-        menu.add("Continue in recovery mode", [this] {
-            if (Accounts::shouldAskAtStart()) openAccountSelect(false);
+        menu.back   = chooseUser;
+        menu.add("Continue in recovery mode", chooseUser);
+        menu.add("Original Wii U Menu", [this, chooseUser] {
+            openOriginalMenu();
+            // A missing helper or an interrupted restore keeps us in Launchiine.
+            chooseUser();
         });
-        menu.back = [this] {
-            if (Accounts::shouldAskAtStart()) openAccountSelect(false);
-        };
-        menu.add("Original Wii U Menu", [this] { openOriginalMenu(); });
         openListMenu("Launchiine recovery", std::move(menu));
-    } else if (Accounts::shouldAskAtStart()) {
-        openAccountSelect(false);
+    } else {
+        chooseUser();
     }
 }
 

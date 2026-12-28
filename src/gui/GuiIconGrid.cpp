@@ -458,7 +458,7 @@ void GuiIconGrid::setTitleText(const std::string &text) {
 
 bool GuiIconGrid::GameInfoContainer::refreshNames() {
     tags       = GamePicker::normalizeForSearch(SearchTags::forGame(*info));
-    searchName = GamePicker::normalizeForSearch(info->name + " " + info->longName) + tags;
+    searchName = GamePicker::normalizeForSearch(info->name + " " + info->longName);
     auto key   = GamePicker::normalizeForSearch(displayName(info));
     if (key == sortName) {
         return false;
@@ -612,7 +612,7 @@ void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
 
 void GuiIconGrid::navigate(GamePicker::Move direction) {
     uint64_t next = 0;
-    if (inRows() && direction != GamePicker::Move::NextPage && direction != GamePicker::Move::PreviousPage) {
+    if (inRows()) {
         int slot = rows.move(selectedSlot, direction);
         if (slot >= 0 && (size_t) slot < layout.ids().size()) next = layout.ids()[slot];
     } else {
@@ -955,6 +955,13 @@ void GuiIconGrid::updateButtonPositions() {
     targetLeftPosition = -curPage * PAGE_STRIDE;
     if (!QuickSettings::get().motion || inRows() || inCovers()) currentLeftPosition = targetLeftPosition;
 
+    if (inRows()) {
+        placeRows();
+        arrowRightButton.setVisible(rows.move(selectedSlot, GamePicker::Move::NextPage) >= 0);
+        arrowLeftButton.setVisible(rows.move(selectedSlot, GamePicker::Move::PreviousPage) >= 0);
+        return;
+    }
+
     if ((uint32_t) curPage < (pages - 1)) {
         arrowRightButton.setVisible(true);
         bringToFront(&arrowRightButton);
@@ -962,11 +969,6 @@ void GuiIconGrid::updateButtonPositions() {
     if (curPage > 0) {
         arrowLeftButton.setVisible(true);
         bringToFront(&arrowLeftButton);
-    }
-
-    if (inRows()) {
-        placeRows();
-        return;
     }
 
     constexpr int32_t PER_PAGE = MAX_COLS * MAX_ROWS;

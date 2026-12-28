@@ -47,6 +47,15 @@ public:
     }
 
     void prefetch(const std::vector<std::string> &keys) {
+        // Promote hits before the worker fills gaps. A previously visited
+        // page can otherwise age out behind its newly loaded neighbors.
+        // First keys in the window have the highest priority.
+        auto promote = [this](const std::string &key) {
+            auto it = find(key);
+            if (it != ready.end()) ready.splice(ready.end(), ready, it);
+        };
+        for (auto it = keys.rbegin(); it != keys.rend(); ++it) promote(*it);
+        if (!requested.empty()) promote(requested);
         upcoming.assign(keys.begin(), keys.end());
     }
 

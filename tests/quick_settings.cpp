@@ -196,9 +196,10 @@ namespace {
         files.clear();
         restart();
         assert(toggleFavorite(DEMO) && remember(GAME) && remember(APP));
+        assert(setLayout(Layout::Rows) && setFirstRow(FirstRow::Recent));
         const auto old = files.at(path);
         fault = Fault::Commit;
-        assert(!setHistory(false) && files.at(path) == old);
+        assert(!setHistory(false) && files.at(path) == old && get().firstRow == FirstRow::Recent);
         fault = Fault::None;
         assert(get().history && get().recent == std::vector<uint64_t>({APP, GAME}));
         restart();
@@ -207,6 +208,11 @@ namespace {
         const auto before = writes;
         assert(setHistory(false) && writes == before + 1);
         assert(!get().history && get().recent.empty());
+        assert(get().firstRow == FirstRow::Favorites && !setFirstRow(FirstRow::Recent));
+        auto &saved = files.at(path);
+        saved.replace(saved.find("first=favorites"), 15, "first=recent");
+        restart();
+        assert(get().firstRow == FirstRow::Favorites && !get().history && get().layout == Layout::Rows);
         assert(files.size() == 1 && files.at(path).find("recent=") == std::string::npos);
         restart();
         assert(!get().history && get().recent.empty() && get().favorites == std::vector<uint64_t>{DEMO});

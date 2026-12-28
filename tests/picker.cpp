@@ -23,6 +23,19 @@ static void search() {
     assert(Query("00050000-1010EC00").matches("", id, ""));
     assert(!Query("00050000-1010EC00").matches(text, id + 1, code));
     assert(!Query("000500001010eczz").matches(text, id, code));
+
+    const auto tags = normalizeForSearch("vc virtual console tg16 turbografx 16 USB");
+    assert(!Query("1").matches(" racer ", id, code, tags));
+    assert(!Query("s").matches(" racer ", id, code, tags));
+    assert(!Query("16").matches(" racer ", id, code, tags));
+    assert(Query("16").matches(" racer 16 ", id, code, tags));
+    assert(Query("USB racer").matches(" racer ", id, code, tags));
+    assert(Query("tg16").matches(" racer ", id, code, tags));
+    assert(!Query("nes").matches(" racer ", id, code, " snes "));
+    assert(Query(" @usb 00050000-1010EC00").matches(" racer ", id, code, tags));
+    assert(!Query(" @usb 00050000-1010EC00").matches(" racer ", id, code, " internal "));
+    assert(Query("@snes world").matches(" super world ", id, code, " snes "));
+    assert(!Query("@snes super").matches(" world ", id, code, " snes super nintendo "));
 }
 
 static void libraryOrder() {
