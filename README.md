@@ -28,9 +28,10 @@ See the [desktop beta guide](docs/desktop.md) for startup, account and return be
 These GamePad captures use synthetic titles in Cemu. Start with the [ordered roadmap](ROADMAP.md) and [hardware checklist](docs/player-dashboard.md).
 
 - Choose **Use my own library** to give the current Wii U user a fresh favorites list, history, layout and menu preferences. Switch back to shared at any time. Installed games, folders, icon order, theme and covers remain shared.
-- Choose **Browse by platform** under **Library and layout** or press **+** to search. Try `@usb mario`, `@snes` or `@homebrew`. Injects may inherit the original game's platform. Loose ROMs are outside this index.
+- Choose **Browse by platform** under **Library and layout** or press **+** to search. Try `@usb mario`, `@snes` or `@homebrew`. Injects may inherit the original game's platform. Open **Emulator library** in the same menu for indexed ROMs alongside installed Virtual Console titles. [Platforms, artwork and setup](docs/emulators.md).
+- Highlight an installed game and press **Y → Controller profile** to check your preferred pad and button labels before launch. Choose **Any controller** to remove the check.
 - Open **ZL → Controller Center** to pair, check battery levels and test physical buttons. Recognized Bloopair controllers get PlayStation or Xbox prompts. Select **Refresh connected devices** after changing mappings in Koopair. A question mark indicates an unassigned or ambiguous mapping.
-- Open **ZL → System dashboard** for time, local network status, GamePad battery, title counts, SD apps, plugins, play activity and staged Launchiine updates. **Storage and free space** checks available space on request. A slow drive can briefly pause this view. [Update and recovery instructions](docs/player-dashboard.md#update-a-test-installation) cover both files in a release.
+- Open **ZL → System dashboard** for time, local network status, GamePad battery, title counts, SD apps, [Aroma plugin status and controls](docs/plugins.md), play activity and staged Launchiine updates. **Storage and free space** checks available space on request. A slow drive can briefly pause this view. [Update and recovery instructions](docs/player-dashboard.md#update-a-test-installation) cover both files in a release.
 
 ## Install a test build
 
@@ -76,7 +77,7 @@ The table gives Wii U button names. The hint strip follows the last controller u
 | Open Launchiine settings | ZL | B on the main grid |
 | Quick menu | ZR outside search or ZL → Quick menu | B on the main grid → Quick menu |
 | Previous or next page | L or R | − or + |
-| Move a title or edit a folder | Y | 2 |
+| Move a title, edit a folder or choose a controller profile | Y | 2 |
 | Swap grid and details | X or the GamePad corner button | 1 |
 | Search or edit the current query | + or tap the search field | B on the grid → Quick menu → Search library → My Library → Search and filters → Enter search |
 | Refine an active search | ZR or tap Refine | Point at Refine on the TV and press A |
@@ -141,7 +142,9 @@ Open **ZR → Search library**. With a Wii Remote use **B → Quick menu → Sea
 | Available to Install | Packages in the last installer inventory, including separate updates. Select **Check SD package** or **Check update package** to compare the selected folder’s metadata ID. A match does not establish completeness or playability. |
 | All Games | Indexed Wii U, Wii and GameCube editions plus unmatched installed titles and inventory entries. Different regions can produce several results for one game. |
 
-The last two collections and the wishlist require an optional [offline index built on a computer](docs/library-builder.md). The file belongs at `sd:/wiiu/launchiine/library-v1.tsv`. It is read on first use, so it adds no startup scan. If the file is damaged or absent, **My Library** remains available. In recovery mode the original keyboard opens directly.
+**Emulator library** opens a separate browser with the current search text. It combines recognized installed Virtual Console games and an optional [local game index](docs/emulators.md). Filter by platform or collection, select a game and open **Game information** for artwork and file status. The Classic grid keeps its icon order.
+
+**Available to Install**, **All Games** and the wishlist require an optional [offline index built on a computer](docs/library-builder.md). The file belongs at `sd:/wiiu/launchiine/library-v1.tsv`. It is read on first use, so it adds no startup scan. If the file is damaged or absent, **My Library** remains available. In recovery mode the original keyboard opens directly.
 
 - Try a name, initials, product code or 16-digit title ID. Regional names can match the same edition. If there are no direct hits, the browser tries a single spelling correction and labels approximate matches.
 - Choose **Filter results** for platform, genre, minimum local players, release year or publisher. Filters combine. Unknown metadata will not satisfy a selected filter. **Clear search and filters** starts over.
@@ -249,6 +252,8 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 | Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, `safe-mode.txt`, and any `.tmp` or `.prev` theme, typeface, quick-settings or grid-order files left during a save |
 | Rebuildable data | `names.txt`, `icons.bin`, `updates.txt`, `gamedb8.txt`, `covers/*.lcv`, `covers/missing.txt` |
 | Optional search index | [`library-v1.tsv`](docs/library-builder.md), built from local catalog and inventory snapshots |
+| Optional emulator library | [`emulator-v1.tsv`, `emulator-art/*.lcv`](docs/emulators.md), read on demand |
+| Controller and emulator preferences | `game-profiles.tsv` in the shared or personal folder. Preserve `.prev` during recovery. |
 | Wishlist | `wishlist.txt` in the shared or personal folder. Preserve `wishlist.prev` if recovery is needed. |
 | Optional artwork and details catalogs | `wiiutdb.zip`, `wiitdb.zip` |
 | Custom font in Automatic | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |
@@ -279,6 +284,7 @@ python3 -B tests/test_prepare_update.py
 python3 -B tests/test_prepare_rollback.py
 python3 -B tests/test_cemu.py
 python3 -B tests/test_build_library.py
+python3 -B tests/test_build_emulators.py
 python3 -B tests/test_verify_library.py
 ```
 

@@ -18,6 +18,8 @@ public:
     bool needsReset() const { return failed; }
 
 private:
+    friend class EmulatorBrowser;
+    friend class MainWindow;
 #ifdef LAUNCHIINE_CEMU_LIBRARY
     friend class CemuStress;
 #endif

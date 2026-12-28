@@ -14,7 +14,7 @@ BEGIN = "Universal test begin"
 LOADED = re.compile(r"Universal test loaded records=([0-9]+) installers=([0-9]+) live=([0-9]+)")
 RESULT = re.compile(r"Universal results scope=([012]) hits=([0-9]+) us=([0-9]+)")
 FRAMES = re.compile(r"Search frames count=(\d+) fps_x10=(\d+) p95_us=(\d+) peak_us=(\d+) cpu_p95_us=(\d+)")
-COMPLETE = "Universal test PASS pages=2 detail=1 wishlist=2 query=3 package=1 poster=1 cancel=1"
+COMPLETE = "Universal test PASS pages=2 detail=1 wishlist=2 query=3 package=1 poster=1 cancel=1 emulators=2 vc=1 profiles=1 plugins=1"
 SHUTDOWN = ("Menu workers stopped in ", "Main application stopped", "coreinit.exit(")
 
 

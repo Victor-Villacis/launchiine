@@ -182,6 +182,7 @@ void LibraryBrowser::scopes() {
     if (loaded && writable) menu.add("Wishlist   ·   " + std::to_string(wishlist.keys().size()), [this] { select(Scope::All, true); });
     else if (loaded)
         menu.add("Wishlist unavailable", [this] { message("Check your profile and wishlist.txt", [this] { scopes(); }); });
+    menu.add("Emulator library", [this] { window.openEmulators(true); });
     menu.add("Refresh installed titles", [this] { open(query.text); });
     window.openListMenu("Search library", std::move(menu));
 }
@@ -368,6 +369,9 @@ void LibraryBrowser::details(size_t position) {
             if (grid->getSelectedGame() != live) return window.showNotice("Library changed. Refresh installed titles.");
             window.gameList.setFocusTitle(live);
             window.resetStartupFocus();
+        });
+        if (isCatalogTitleId(live)) menu.add("Controller profile", [this, live, position] {
+            window.chooseControllerProfile("T:" + titleIdText(live), window.gridLabel(live), [this, position] { details(position); });
         });
         std::string label = QuickMenu::favorite(QuickSettings::get(), live) ? "Remove from favorites" : "Add to favorites";
         menu.add(label, [this, live, position] {

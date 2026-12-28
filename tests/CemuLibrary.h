@@ -1,4 +1,5 @@
 #pragma once
+#include "menu/EmulatorBrowser.h"
 #include "menu/LibraryBrowser.h"
 #include <cstdio>
 
@@ -60,8 +61,11 @@ public:
         if (stage != 18) wait = 0;
         if (stage == 19) {
             check(!w.listMenu && !w.launchInProgress && b.loaded && !b.failed, "canceled result");
-            if (!done) DEBUG_FUNCTION_LINE("Universal test PASS pages=2 detail=1 wishlist=2 query=3 package=1 poster=1 cancel=1");
-            done = true;
+            if (!done) {
+                b.scopes();
+                select(w, "Emulator library");
+                ++stage;
+            }
             return;
         }
         check(w.listMenu && !w.launchInProgress, "dialog");
@@ -173,6 +177,67 @@ public:
                 }
                 break;
             }
+            case 20:
+                check(w.emulators && w.emulators->loaded && w.emulators->systems.size() == 3, "emulator inventory");
+                select(w, "Platform");
+                select(w, "NES");
+                break;
+            case 21:
+                select(w, "Collection");
+                select(w, "Family");
+                select(w, "Browse games");
+                break;
+            case 22:
+                check(w.emulators->hits.size() == 1, "collection");
+                select(w, "Example");
+                for (const auto &label : w.menuActions.labels()) check(label.find("Open ") != 0, "unknown adapter");
+                select(w, "Game information");
+                break;
+            case 23:
+                check(w.listMenu->hasCover() && w.menuActions.hint.find("File size") == 0, "platform art");
+                select(w, "Back to game");
+                select(w, "Controller profile");
+                select(w, "Any controller");
+                break;
+            case 24:
+                w.closeListMenu();
+                check(w.gameProfiles.set("R:1234567890ABCDEF", "Fixture|A|B"), "profile write");
+                if (!done) w.checkControllerProfile(
+                        "R:1234567890ABCDEF", [this] { check(false, "unconfirmed pad"); }, [&w] { w.openPluginFiles(); });
+                break;
+            case 25:
+                select(w, "Cancel");
+                check(w.gameProfiles.set("R:1234567890ABCDEF", ""), "profile reset");
+                select(w, "Manage in Aroma");
+                break;
+            case 26:
+                select(w, "Aroma menu controls");
+                w.closeListMenu();
+                w.emulators->platform = "gba";
+                w.emulators->collection.clear();
+                w.emulators->search();
+                break;
+            case 27:
+                select(w, "Missing");
+                select(w, "Game information");
+                break;
+            case 28: {
+                check(w.menuActions.hint.find("File missing") == 0, "missing file");
+                w.closeListMenu();
+                w.emulators->platform = "snes";
+                w.emulators->search();
+                break;
+            }
+            case 29:
+                check(w.emulators->hits.size() == 1 && w.emulators->index.entries()[w.emulators->hits[0]].liveId == 0x00050000FA00000DULL, "virtual console identity");
+                select(w, "Fixture 013");
+                check(w.menuActions.size() == 3 && w.menuActions.label(0) == "Start installed game", "native route");
+                select(w, "Controller profile");
+                select(w, "Any controller");
+                check(!w.launchInProgress && w.libraryGrid->getSelectedGame() == focus, "classic focus");
+                if (!done) DEBUG_FUNCTION_LINE("Universal test PASS pages=2 detail=1 wishlist=2 query=3 package=1 poster=1 cancel=1 emulators=2 vc=1 profiles=1 plugins=1");
+                done = true;
+                break;
         }
     }
 };

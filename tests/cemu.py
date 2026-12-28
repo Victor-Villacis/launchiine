@@ -55,7 +55,7 @@ def icon(index):
     return data
 
 
-def title(root, title_id, index=None):
+def title(root, title_id, index=None, virtual_console=False):
     for folder in ("meta", "code", "content"):
         (root / folder).mkdir(parents=True)
     if index is None:
@@ -64,13 +64,14 @@ def title(root, title_id, index=None):
         kind, binary = "80000000", "empty.rpx"
         label, product = f"Fixture {index:03d}", product_code(index)
         (root / "meta/iconTex.tga").write_bytes(icon(index))
+    code = "WUP-N-JZ13" if virtual_console else f"WUP-P-{product}"
     identifier = f"<title_id>{title_id:016x}</title_id>"
     (root / "code/app.xml").write_text(
         f"<app>{identifier}<title_version>0000</title_version><app_type>{kind}</app_type>"
         "<group_id>00000000</group_id><os_version>0000000000000000</os_version></app>")
     (root / "code/cos.xml").write_text(f"<app><argstr>{binary}</argstr></app>")
     (root / "meta/meta.xml").write_text(
-        f"<menu>{identifier}<product_code>WUP-P-{product}</product_code><title_version>0</title_version>"
+        f"<menu>{identifier}<product_code>{code}</product_code><title_version>0</title_version>"
         f"<region>2</region><longname_en>{label}</longname_en><shortname_en>{label}</shortname_en>"
         "<publisher_en>Launchiine test</publisher_en></menu>")
 
@@ -167,6 +168,18 @@ def library_fixture(args):
     return data
 
 
+def emulator_fixture(count):
+    # The largest library profile also stresses the parser limit. Only
+    # Example has a file and only that game belongs to the Family collection.
+    body = (b"1234567890ABCDEF\tnes\tExample.nes\tExample\tSample\tPuzzle\t1993\t2\tFamily\tRetroArch\t7\n"
+            b"1234567890ABCDE0\tgba\tMissing.gba\tMissing\tSample\tPuzzle\t2005\t1\tPortable\t\t9\n")
+    if count == 1000:
+        body += b"".join(f"{i:016X}\tnes\tLoad{i}.nes\tLoad {i}\tStudio\tTest\t1992\t1\tLarge\t\t7\n".encode()
+                         for i in range(1, 9999))
+    rows = body.count(b"\n")
+    return f"LUE1\t{rows}\t{zlib.crc32(body):08X}\n".encode() + body
+
+
 def prepare(args):
     index_data = library_fixture(args) if getattr(args, "library_index", None) else None
     if not args.rpx.is_file() or args.rpx.suffix.lower() != ".rpx":
@@ -179,7 +192,7 @@ def prepare(args):
     library = portable / "mlc01/usr/title/00050000"
     for index in range(1, args.count + 1):
         tid = FIRST + index - 1
-        title(library / f"{tid & 0xffffffff:08x}", tid, index)
+        title(library / f"{tid & 0xffffffff:08x}", tid, index, virtual_console=bool(index_data) and index == 13)
     # Cemu reads the game profile when the RPX has a title wrapper.
     profiles = portable / "gameProfiles"
     profiles.mkdir()
@@ -216,6 +229,13 @@ def prepare(args):
         (prefs / "library-v1.tsv").write_bytes(index_data)
         (prefs / "covers").mkdir(exist_ok=True)
         (prefs / "covers/AMKE01.lcv").write_bytes(poster(1))
+        # These are display fixtures only. The single content stub is inert.
+        games = portable / "sdcard/roms/nes"
+        games.mkdir(parents=True)
+        (games / "Example.nes").write_bytes(b"fixture")
+        (prefs / "emulator-art").mkdir()
+        (prefs / "emulator-art/nes.lcv").write_bytes(poster(2))
+        (prefs / "emulator-v1.tsv").write_bytes(emulator_fixture(args.count))
         (prefs / "cemu-library.test").touch()
     print(f"Prepared {args.count} display-only fixtures in {args.root}")
     print("RPX SHA-256", hashlib.sha256(args.rpx.read_bytes()).hexdigest())
