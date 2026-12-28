@@ -6,6 +6,7 @@
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <coreinit/userconfig.h>
+#include <iterator>
 #include <malloc.h>
 #include <map>
 #include <nn/acp/nn_acp_types.h>
@@ -15,6 +16,7 @@
 
 #include "GameList.h"
 #include "StartupScan.h"
+#include "TitleLoadOrder.h"
 #include "common/common.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/TgaUtils.h"
@@ -61,16 +63,16 @@ namespace {
     }
 
     bool readTitleName(uint64_t titleId, std::string &outName, std::string &outLongName, std::string &outProductCode) {
-        auto *meta = (ACPMetaXml *) memalign(0x40, META_XML_BUFFER_SIZE);
+        std::unique_ptr<ACPMetaXml, decltype(&free)> meta((ACPMetaXml *) memalign(0x40, META_XML_BUFFER_SIZE), free);
         if (!meta) {
             return false;
         }
-        memset(meta, 0, META_XML_BUFFER_SIZE);
+        memset(meta.get(), 0, META_XML_BUFFER_SIZE);
 
         //! the homebrew plugin only answers the ...ByDevice variant (that's what the Wii U Menu uses)
         int32_t acpResult = isHomebrewTitle(titleId)
-                                    ? ACPGetTitleMetaXmlByDevice((uint32_t) (titleId >> 32), (uint32_t) titleId, meta, 0, 0)
-                                    : ACPGetTitleMetaXml(titleId, meta);
+                                    ? ACPGetTitleMetaXmlByDevice((uint32_t) (titleId >> 32), (uint32_t) titleId, meta.get(), 0, 0)
+                                    : ACPGetTitleMetaXml(titleId, meta.get());
         bool result       = false;
         if (acpResult >= 0) {
             const char *names[12] = {
@@ -107,7 +109,6 @@ namespace {
                 outProductCode += "/" + company;
             }
         }
-        free(meta);
         return result;
     }
 
@@ -262,12 +263,8 @@ namespace {
             DEBUG_FUNCTION_LINE("%016llX: no icon file", titleId);
             return false;
         }
-        uint32_t bufferSize = raw.size();
-        uint8_t *buffer     = (uint8_t *) malloc(bufferSize);
-        if (!buffer) {
-            return false;
-        }
-        memcpy(buffer, raw.data(), bufferSize);
+        const uint32_t bufferSize = raw.size();
+        const uint8_t *buffer     = raw.data();
 
         //! (no MEMGetTotalFreeSizeForExpHeap here: walking the heap from this thread while
         //! others allocate is not safe)
@@ -277,9 +274,7 @@ namespace {
                                     bufferSize >= 18 ? (buffer[14] | (buffer[15] << 8)) : 0,
                                     bufferSize >= 18 ? buffer[16] : 0);
 
-        bool valid = sanitizeTga(buffer, bufferSize, outTga);
-        free(buffer);
-        if (!valid) {
+        if (!sanitizeTga(buffer, bufferSize, outTga)) {
             DEBUG_FUNCTION_LINE("%016llX: unsupported or broken icon, skipped", titleId);
             outTga.clear();
             return false;
@@ -291,45 +286,33 @@ namespace {
 GameList::GameList() = default;
 
 GameList::~GameList() {
-    //! MainWindow has already stopped and joined the loader at this point
-    stopAsyncLoading = true;
-
-    pendingLock.lock();
-    pendingEvents.clear();
-    pendingLock.unlock();
-    renderQueue.clear();
-
-    clear();
-}
-
-void GameList::clear() {
-    lock();
-    for (auto const &x : fullGameList) {
-        if (x != nullptr) {
-            if (x->imageData != nullptr) {
-                AsyncExecutor::pushForDelete(x->imageData);
-                x->imageData = nullptr;
-            }
-            delete x;
+    //! MainWindow has stopped and joined the loader. Dispose of GPU resources
+    //! through the executor before the owning pointers release the entries.
+    for (const auto &info : fullGameList) {
+        if (info->imageData) {
+            AsyncExecutor::pushForDelete(info->imageData);
         }
     }
-    fullGameList.clear();
-    //! Clear memory of the vector completely
-    std::vector<gameInfo *>().swap(fullGameList);
-    unlock();
+}
+
+std::vector<gameInfo *> GameList::snapshot() const {
+    std::lock_guard<std::mutex> guard(listLock);
+    std::vector<gameInfo *> result;
+    result.reserve(fullGameList.size());
+    for (const auto &info : fullGameList) {
+        result.push_back(info.get());
+    }
+    return result;
 }
 
 gameInfo *GameList::getGameInfo(uint64_t titleId) {
-    gameInfo *result = nullptr;
-    lock();
-    for (auto &info : fullGameList) {
+    std::lock_guard<std::mutex> guard(listLock);
+    for (const auto &info : fullGameList) {
         if (titleId == info->titleId) {
-            result = info;
-            break;
+            return info.get();
         }
     }
-    unlock();
-    return result;
+    return nullptr;
 }
 
 bool GameList::waitWhilePaused() {
@@ -340,18 +323,18 @@ bool GameList::waitWhilePaused() {
 }
 
 void GameList::queueEvent(PendingEvent &&event) {
-    pendingLock.lock();
+    std::lock_guard<std::mutex> guard(pendingLock);
     pendingEvents.push_back(std::move(event));
-    pendingLock.unlock();
 }
 
 void GameList::pollEvents() {
-    pendingLock.lock();
-    for (auto &event : pendingEvents) {
-        renderQueue.push_back(std::move(event));
+    {
+        std::lock_guard<std::mutex> guard(pendingLock);
+        for (auto &event : pendingEvents) {
+            renderQueue.push_back(std::move(event));
+        }
+        pendingEvents.clear();
     }
-    pendingEvents.clear();
-    pendingLock.unlock();
 
     //! Creating a texture costs a few ms (decode + convert), limit it per frame.
     //! None while paused (a title is being launched).
@@ -401,95 +384,150 @@ void GameList::pollEvents() {
     }
 }
 
-static std::vector<MCPTitleListType> readMenuTitles(GameList::SnapshotObserver observe) {
-    MCPError mcp = MCP_Open();
-    if (mcp < 0) {
-        DEBUG_FUNCTION_LINE("MCP_Open failed");
-        return {};
-    }
-
-    int32_t titleCount = MCP_TitleCount(mcp);
-    if (titleCount < 0) {
-        MCP_Close(mcp);
-        return {};
-    }
-
-    //! MCP_TitleList instead of MCP_TitleListByAppType: the Aroma homebrew_on_menu plugin
-    //! appends the homebrew titles to MCP_TitleList only. It writes them after the real
-    //! titles without checking the buffer size, so leave plenty of room.
-    constexpr uint32_t HOMEBREW_RESERVE = 1024;
-    if (static_cast<uint32_t>(titleCount) > UINT32_MAX / sizeof(MCPTitleListType) - HOMEBREW_RESERVE) {
-        MCP_Close(mcp);
-        return {};
-    }
-    std::vector<MCPTitleListType> titles(titleCount + HOMEBREW_RESERVE);
-    uint32_t realTitleCount = 0;
-    MCPError err            = MCP_TitleList(mcp, &realTitleCount, titles.data(), titles.size() * sizeof(decltype(titles)::value_type));
-    MCP_Close(mcp);
-    if (err < 0) {
-        DEBUG_FUNCTION_LINE("MCP_TitleList failed: %08X", err);
-        return {};
-    }
-
-    static const std::vector<MCPAppType> menuAppTypes{
-            MCP_APP_TYPE_GAME,
-            MCP_APP_TYPE_GAME_WII,
-            MCP_APP_TYPE_SYSTEM_APPS,
-            MCP_APP_TYPE_SYSTEM_SETTINGS,
-            MCP_APP_TYPE_FRIEND_LIST,
-            MCP_APP_TYPE_MIIVERSE,
-            MCP_APP_TYPE_ESHOP,
-            MCP_APP_TYPE_BROWSER,
-            MCP_APP_TYPE_DOWNLOAD_MANAGEMENT,
-            MCP_APP_TYPE_ACCOUNT_APPS,
-    };
-    titles.resize(std::min<uint32_t>(realTitleCount, titles.size()));
-    if (observe) {
-        observe(titles.data(), titles.size());
-    }
-    titles.erase(std::remove_if(titles.begin(), titles.end(), [](const MCPTitleListType &t) {
-                     // MCP records are packed. Don't bind a reference to an unaligned field.
-                     const MCPAppType type = t.appType;
-                     return std::find(menuAppTypes.begin(), menuAppTypes.end(), type) == menuAppTypes.end();
-                 }),
-                 titles.end());
-    uint32_t homebrewCount = 0;
-    for (auto &t : titles) {
-        if (isHomebrewTitle(t.titleId)) {
-            homebrewCount++;
+namespace {
+    bool readSnapshot(std::vector<MCPTitleListType> &titles) {
+        const auto mcp = MCP_Open();
+        if (mcp < 0) {
+            DEBUG_FUNCTION_LINE("MCP_Open failed");
+            return false;
         }
-    }
-    DEBUG_FUNCTION_LINE("MCP_TitleList: %u titles total, %u for the menu, %u homebrew", realTitleCount, (uint32_t) titles.size(), homebrewCount);
-    return titles;
-}
 
-int32_t GameList::load(uint64_t priorityTitleId) {
-    if (stopAsyncLoading) {
-        return 0;
-    }
-    const OSTime start = OSGetTime();
-    StartupScan scan;
-    auto names = loadNameCache();
+        struct Session {
+            int32_t handle;
+            ~Session() { MCP_Close(handle); }
+        } session{mcp};
 
-    // Only the loader owns these jobs and caches. Once published, gameInfo fields
-    // such as name and imageData belong to the render thread.
+        int32_t titleCount = MCP_TitleCount(mcp);
+        if (titleCount < 0) {
+            return false;
+        }
+
+        //! MCP_TitleList instead of MCP_TitleListByAppType: the Aroma homebrew_on_menu plugin
+        //! appends the homebrew titles to MCP_TitleList only. It writes them after the real
+        //! titles without checking the buffer size, so leave plenty of room.
+        constexpr uint32_t HOMEBREW_RESERVE = 1024;
+        if (static_cast<uint32_t>(titleCount) > UINT32_MAX / sizeof(MCPTitleListType) - HOMEBREW_RESERVE) {
+            return false;
+        }
+        titles.resize(titleCount + HOMEBREW_RESERVE);
+        uint32_t realTitleCount = 0;
+        MCPError err            = MCP_TitleList(mcp, &realTitleCount, titles.data(), titles.size() * sizeof(MCPTitleListType));
+        if (err < 0) {
+            DEBUG_FUNCTION_LINE("MCP_TitleList failed: %08X", err);
+            return false;
+        }
+
+        titles.resize(std::min<uint32_t>(realTitleCount, titles.size()));
+        return true;
+    }
+
+    std::vector<MCPTitleListType> readMenuTitles(GameList::SnapshotObserver observe) {
+        std::vector<MCPTitleListType> titles;
+        if (!readSnapshot(titles)) {
+            return {};
+        }
+        const uint32_t realTitleCount = titles.size();
+        if (observe) {
+            observe(titles.data(), titles.size());
+        }
+
+        static constexpr MCPAppType menuAppTypes[]{
+                MCP_APP_TYPE_GAME,
+                MCP_APP_TYPE_GAME_WII,
+                MCP_APP_TYPE_SYSTEM_APPS,
+                MCP_APP_TYPE_SYSTEM_SETTINGS,
+                MCP_APP_TYPE_FRIEND_LIST,
+                MCP_APP_TYPE_MIIVERSE,
+                MCP_APP_TYPE_ESHOP,
+                MCP_APP_TYPE_BROWSER,
+                MCP_APP_TYPE_DOWNLOAD_MANAGEMENT,
+                MCP_APP_TYPE_ACCOUNT_APPS,
+        };
+        titles.erase(std::remove_if(titles.begin(), titles.end(), [](const MCPTitleListType &t) {
+                         // MCP records are packed. Don't bind a reference to an unaligned field.
+                         const MCPAppType type = t.appType;
+                         return std::find(std::begin(menuAppTypes), std::end(menuAppTypes), type) == std::end(menuAppTypes);
+                     }),
+                     titles.end());
+        uint32_t homebrewCount = 0;
+        for (auto &t : titles) {
+            if (isHomebrewTitle(t.titleId)) {
+                homebrewCount++;
+            }
+        }
+        DEBUG_FUNCTION_LINE("MCP_TitleList: %u titles total, %u for the menu, %u homebrew", realTitleCount, (uint32_t) titles.size(), homebrewCount);
+        return titles;
+    }
+} // namespace
+
+// One worker owns a session's scan schedule, jobs and caches. Once a title
+// reaches the render thread, the worker only passes its address back in events.
+class GameList::Loader {
+public:
+    explicit Loader(GameList &owner) : list(owner) {}
+
+    int32_t run() {
+        discover();
+        icons = loadIconCache();
+        // Give the render thread a moment to sort the first batch.
+        for (int i = 0; i < 50 && !jobs.empty() && list.getDisplayOrder().empty() && !list.stopAsyncLoading; ++i) {
+            OSSleepTicks(OSMillisecondsToTicks(10));
+        }
+
+        // Reconsider scans and cancellation between slow reads. In a large USB
+        // library even a single pass through all the names can take a minute.
+        while (list.waitWhilePaused()) {
+            if (scan.due(elapsedMs())) {
+                discover();
+                continue;
+            }
+            if (!pending.empty()) {
+                loadDetails(nextJob());
+                continue;
+            }
+            publishReady();
+            if (nextName < jobs.size()) {
+                refreshName(jobs[nextName++]);
+                continue;
+            }
+            if (nextIcon < jobs.size()) {
+                refreshIcon(jobs[nextIcon++]);
+                continue;
+            }
+            flushCaches();
+            if (scan.finished()) {
+                break;
+            }
+            OSSleepTicks(OSMillisecondsToTicks(50));
+        }
+        DEBUG_FUNCTION_LINE("Title loader finished (%u titles, stopped=%d)", (uint32_t) jobs.size(), (int) list.stopAsyncLoading);
+        return (int32_t) jobs.size();
+    }
+
+private:
     struct Job {
         gameInfo *info;
         uint64_t titleId;
         std::string metaDir;
-        bool refreshName;
-        bool refreshIcon = false;
-        bool loaded      = false;
+        bool cachedName;
+        bool cachedIcon = false;
     };
-    std::vector<Job> jobs;
-    auto discover = [&]() {
-        std::vector<gameInfo *> added;
-        for (const auto &title : readMenuTitles(observeTitles)) {
+
+    int64_t elapsedMs() const {
+        return OSTicksToMilliseconds(OSGetTime() - start);
+    }
+
+    void discover() {
+        // MCP can list games before their metadata becomes readable. Revisit
+        // unfinished reads on every scan, even when no new IDs were added.
+        nextName = nextIcon = 0;
+        std::vector<std::unique_ptr<gameInfo>> added;
+        for (const auto &title : readMenuTitles(list.observeTitles)) {
             const uint64_t id = title.titleId;
             if (!scan.accept(id)) {
                 continue;
             }
-            auto *info     = new gameInfo{};
+            auto info      = std::make_unique<gameInfo>();
             info->titleId  = id;
             info->appType  = title.appType;
             info->gamePath = fixedString(title.path, sizeof(title.path));
@@ -502,87 +540,73 @@ int32_t GameList::load(uint64_t priorityTitleId) {
             } else {
                 info->name = "<unknown>";
             }
-            jobs.push_back({info, id, metaDirectoryFor(info), it != names.end()});
-            added.push_back(info);
+            pending.append(jobs.size(), id);
+            jobs.push_back({info.get(), id, metaDirectoryFor(info.get()), it != names.end()});
+            added.push_back(std::move(info));
         }
-        if (!added.empty()) {
-            // Never replace entries: the grids and in-flight events hold pointers.
-            {
-                std::lock_guard<std::recursive_mutex> guard(_lock);
-                fullGameList.insert(fullGameList.end(), added.begin(), added.end());
-            }
-            queueEvent(PendingEvent{PendingEvent::LIST_CHANGED});
-            DEBUG_FUNCTION_LINE("Discovered %u new titles at %lld ms, %u on menu", (uint32_t) added.size(), OSTicksToMilliseconds(OSGetTime() - start), (uint32_t) jobs.size());
+        if (added.empty()) {
+            return;
         }
-    };
-
-    constexpr int32_t ICONS_PER_PAGE = 15;
-    if (getFocusTitle() == 0) {
-        setFocusTitle(priorityTitleId);
-    }
-    discover();
-    auto icons = loadIconCache();
-    //! give the render thread a moment to sort the list and report the order
-    for (int i = 0; i < 50 && !jobs.empty() && getDisplayOrder().empty() && !stopAsyncLoading; i++) {
-        OSSleepTicks(OSMillisecondsToTicks(10));
+        {
+            std::lock_guard<std::mutex> guard(list.listLock);
+            list.fullGameList.insert(list.fullGameList.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
+        }
+        list.queueEvent(PendingEvent{PendingEvent::LIST_CHANGED});
+        DEBUG_FUNCTION_LINE("Discovered %u new titles at %lld ms, %u on menu", (uint32_t) added.size(), elapsedMs(), (uint32_t) jobs.size());
     }
 
-    std::map<uint64_t, int32_t> slotOf;
-    std::vector<uint64_t> order;
-    auto pickNextJob = [&]() -> int32_t {
-        uint64_t focus = getFocusTitle();
-        auto current   = getDisplayOrder();
-        if (current != order) {
-            order.swap(current);
-            slotOf.clear();
-            for (size_t i = 0; i < order.size(); i++) {
-                slotOf[order[i]] = (int32_t) i;
+    Job &nextJob() {
+        uint64_t focus;
+        bool changed;
+        std::vector<uint64_t> layout;
+        {
+            std::lock_guard<std::mutex> guard(list.focusLock);
+            focus   = list.focusTitle;
+            changed = list.layoutChanged;
+            if (changed) {
+                layout             = list.displayOrder;
+                list.layoutChanged = false;
             }
         }
-        //! titles missing in the order (not sorted yet) go behind everything, in list order
-        auto slotFor = [&](size_t jobIndex) {
-            auto it = slotOf.find(jobs[jobIndex].titleId);
-            return it != slotOf.end() ? it->second : (int32_t) (order.size() + jobIndex);
-        };
-        auto focusIt      = slotOf.find(focus);
-        int32_t focusPage = focusIt != slotOf.end() ? focusIt->second / ICONS_PER_PAGE : 0;
-        int32_t best      = -1;
-        int32_t bestScore = 0;
-        for (size_t i = 0; i < jobs.size(); i++) {
-            if (jobs[i].loaded) {
-                continue;
-            }
-            int32_t slot = slotFor(i);
-            int32_t page = slot / ICONS_PER_PAGE;
-            int32_t diff = page - focusPage;
-            //! same page first, then +1, -1, +2, -2, ... and within a page left to right
-            int32_t rank  = diff == 0 ? 0 : (diff > 0 ? diff * 2 - 1 : -diff * 2);
-            int32_t score = rank * ICONS_PER_PAGE + (slot % ICONS_PER_PAGE);
-            if (best < 0 || score < bestScore) {
-                best      = (int32_t) i;
-                bestScore = score;
-            }
+        if (changed) {
+            pending.setLayout(layout);
         }
-        return best;
-    };
+        return jobs[pending.take(focus)];
+    }
 
-    // A partial MCP snapshot must never evict names or icons from a previous
-    // boot. Update cache entries only on successful reads, never display a
-    // cached title that hasn't actually been returned by MCP.
-    bool namesDirty  = false;
-    bool iconsDirty  = false;
-    auto flushCaches = [&]() {
-        if (namesDirty && !stopAsyncLoading) {
-            saveNameCache(names);
-            namesDirty = false;
+    void loadDetails(Job &job) {
+        PendingEvent event{PendingEvent::TITLE_UPDATED};
+        event.info = job.info;
+        if (!job.cachedName) {
+            lookupName(job, event);
         }
-        if (iconsDirty && !stopAsyncLoading) {
-            saveIconCache(icons);
-            iconsDirty = false;
+        auto icon = icons.find(job.titleId);
+        if (icon != icons.end()) {
+            job.cachedIcon = true;
+            event.iconTga  = icon->second;
+        } else if (readTitleIcon(job.titleId, job.metaDir, event.iconTga)) {
+            icons[job.titleId] = event.iconTga;
+            iconsDirty         = true;
         }
-    };
+        if (event.hasName || !event.iconTga.empty()) {
+            list.queueEvent(std::move(event));
+        }
+    }
 
-    auto lookupName = [&](const Job &job, PendingEvent &event) {
+    void publishReady() {
+        if (published == jobs.size()) {
+            return;
+        }
+        // The marker follows the batch's update events even when the texture
+        // limit leaves a backlog spanning many render frames.
+        published = jobs.size();
+        PendingEvent ready{PendingEvent::DETAILS_READY};
+        ready.count = published;
+        list.queueEvent(std::move(ready));
+        flushCaches();
+    }
+
+    void lookupName(const Job &job, PendingEvent &event) {
         if (!readTitleName(job.titleId, event.name, event.longName, event.productCode)) {
             return;
         }
@@ -596,90 +620,74 @@ int32_t GameList::load(uint64_t priorityTitleId) {
         names[job.titleId] = {event.name, event.longName, event.productCode};
         namesDirty         = true;
         event.hasName      = true;
-    };
-
-    // Interleave discovery with the slow ACP and icon refresh passes. On a
-    // large USB library those checks alone can take more than a minute.
-    size_t loaded = 0, published = 0, nextName = 0, nextIcon = 0;
-    while (waitWhilePaused()) {
-        if (scan.due(OSTicksToMilliseconds(OSGetTime() - start))) {
-            discover();
-            // MCP can list a game before its metadata is readable. Revisit
-            // unfinished work on each scan, even if no new IDs were added.
-            nextName = nextIcon = 0;
-            continue;
-        }
-        if (loaded < jobs.size()) {
-            // Prefer the page that is on screen, including any late arrivals.
-            Job &job   = jobs[pickNextJob()];
-            job.loaded = true;
-            ++loaded;
-            PendingEvent event{PendingEvent::TITLE_UPDATED};
-            event.info = job.info;
-            if (!job.refreshName) {
-                lookupName(job, event);
-            }
-            auto icon = icons.find(job.titleId);
-            if (icon != icons.end()) {
-                job.refreshIcon = true;
-                event.iconTga   = icon->second;
-            } else if (readTitleIcon(job.titleId, job.metaDir, event.iconTga)) {
-                icons[job.titleId] = event.iconTga;
-                iconsDirty         = true;
-            }
-            if (event.hasName || !event.iconTga.empty()) {
-                queueEvent(std::move(event));
-            }
-            continue;
-        }
-        if (published < loaded) {
-            // This marker reaches the render thread only after all prior events,
-            // even when the three-textures-per-frame limit leaves a long backlog.
-            PendingEvent ready{PendingEvent::DETAILS_READY};
-            ready.count = loaded;
-            queueEvent(std::move(ready));
-            published = loaded;
-            flushCaches();
-        }
-        if (nextName < jobs.size()) {
-            Job &job = jobs[nextName++];
-            if (job.refreshName || names.count(job.titleId) == 0) {
-                job.refreshName = false; // refresh an existing name only once
-                PendingEvent event{PendingEvent::TITLE_UPDATED};
-                event.info = job.info;
-                lookupName(job, event);
-                if (event.hasName) {
-                    queueEvent(std::move(event));
-                }
-            }
-            continue;
-        }
-        if (nextIcon < jobs.size()) {
-            Job &job      = jobs[nextIcon++];
-            auto previous = icons.find(job.titleId);
-            if (job.refreshIcon || previous == icons.end()) {
-                job.refreshIcon = false;
-                std::vector<uint8_t> tga;
-                if (readTitleIcon(job.titleId, job.metaDir, tga) && (previous == icons.end() || tga != previous->second)) {
-                    if (previous == icons.end()) {
-                        PendingEvent event{PendingEvent::TITLE_UPDATED};
-                        event.info    = job.info;
-                        event.iconTga = tga;
-                        queueEvent(std::move(event));
-                    }
-                    icons[job.titleId] = std::move(tga);
-                    iconsDirty         = true;
-                }
-            }
-            continue;
-        }
-        flushCaches();
-        if (scan.finished()) {
-            break;
-        }
-        // Stay responsive to stopLoading() on a launch or exit.
-        OSSleepTicks(OSMillisecondsToTicks(50));
     }
-    DEBUG_FUNCTION_LINE("Title loader finished (%u titles, stopped=%d)", (uint32_t) jobs.size(), (int) stopAsyncLoading);
-    return (int32_t) jobs.size();
+
+    void refreshName(Job &job) {
+        if (!job.cachedName && names.count(job.titleId)) {
+            return;
+        }
+        job.cachedName = false;
+        PendingEvent event{PendingEvent::TITLE_UPDATED};
+        event.info = job.info;
+        lookupName(job, event);
+        if (event.hasName) {
+            list.queueEvent(std::move(event));
+        }
+    }
+
+    void refreshIcon(Job &job) {
+        auto previous = icons.find(job.titleId);
+        if (!job.cachedIcon && previous != icons.end()) {
+            return;
+        }
+        job.cachedIcon = false;
+        std::vector<uint8_t> tga;
+        if (!readTitleIcon(job.titleId, job.metaDir, tga) || (previous != icons.end() && tga == previous->second)) {
+            return;
+        }
+        if (previous == icons.end()) {
+            PendingEvent event{PendingEvent::TITLE_UPDATED};
+            event.info    = job.info;
+            event.iconTga = tga;
+            list.queueEvent(std::move(event));
+        }
+        icons[job.titleId] = std::move(tga);
+        iconsDirty         = true;
+    }
+
+    // A partial MCP snapshot must never evict names or icons from a previous
+    // boot. Update the existing caches only after successful reads.
+    void flushCaches() {
+        if (namesDirty && !list.stopAsyncLoading) {
+            saveNameCache(names);
+            namesDirty = false;
+        }
+        if (iconsDirty && !list.stopAsyncLoading) {
+            saveIconCache(icons);
+            iconsDirty = false;
+        }
+    }
+
+    GameList &list;
+    const OSTime start = OSGetTime();
+    StartupScan scan;
+    TitleLoadOrder pending;
+    std::vector<Job> jobs;
+    size_t published = 0, nextName = 0, nextIcon = 0;
+    std::map<uint64_t, CachedName> names = loadNameCache();
+    std::map<uint64_t, std::vector<uint8_t>> icons;
+    bool namesDirty = false, iconsDirty = false;
+};
+
+int32_t GameList::load(uint64_t priorityTitleId) {
+    if (stopAsyncLoading) {
+        return 0;
+    }
+    {
+        std::lock_guard<std::mutex> guard(focusLock);
+        if (focusTitle == 0) {
+            focusTitle = priorityTitleId;
+        }
+    }
+    return Loader(*this).run();
 }

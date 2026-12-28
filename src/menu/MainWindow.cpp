@@ -298,9 +298,9 @@ void MainWindow::refreshGameDbKeys(bool force) {
     std::map<std::string, int> uses;
     std::vector<std::pair<uint64_t, std::string>> candidates;
     std::map<uint64_t, std::string> names;
-    gameList.lock();
+    const auto titles = gameList.snapshot();
     for (size_t i = 0; i < gameDbTitleCount; ++i) {
-        const auto *info = gameList.getFullGameList()[i];
+        const auto *info = titles[i];
         uint32_t type    = (uint32_t) (info->titleId >> 32);
         if (type != 0x00050000 && type != 0x00050002) {
             continue;
@@ -312,7 +312,6 @@ void MainWindow::refreshGameDbKeys(bool force) {
             uses[id]++;
         }
     }
-    gameList.unlock();
     std::vector<std::pair<std::string, std::string>> games;
     char key[24];
     for (auto &c : candidates) {
@@ -978,15 +977,13 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     menuFolder            = grid != nullptr ? grid->getCurrentFolder() : 0;
     std::string theme     = Theme::isDark() ? "Light theme" : "Dark theme";
     size_t games = 0, usb = 0;
-    gameList.lock();
-    for (const auto *info : gameList.getFullGameList()) {
+    for (const auto *info : gameList.snapshot()) {
         uint32_t type = info->titleId >> 32;
         if (type == 0x00050000 || type == 0x00050002) {
             ++games;
             usb += isUsbTitle(*info);
         }
     }
-    gameList.unlock();
     std::string header = std::to_string(games) + " games   ·   " + std::to_string(usb) + " USB";
     std::string db     = GameDb::busy() ? "Checking GameTDB" : "Refresh GameTDB";
     db += "  (" + std::to_string(matchedGames()) + "/" + std::to_string(games) + ")";
@@ -1094,14 +1091,12 @@ void MainWindow::openSystemSettings() {
     //! _SYSLaunchSettings() blocks forever when called from the menu. Launch the System
     //! Settings title the same way as tapping its icon instead.
     uint64_t settingsTitleId = 0;
-    gameList.lock();
-    for (auto *info : gameList.getFullGameList()) {
+    for (auto *info : gameList.snapshot()) {
         if (info->appType == MCP_APP_TYPE_SYSTEM_SETTINGS) {
             settingsTitleId = info->titleId;
             break;
         }
     }
-    gameList.unlock();
 
     if (settingsTitleId == 0) {
         DEBUG_FUNCTION_LINE("System Settings not found");
@@ -1128,17 +1123,8 @@ std::string MainWindow::titleName(uint64_t titleId) {
     if (Folders::isFolder(titleId)) {
         return Folders::folderName(titleId);
     }
-    std::string name;
-    gameList.lock();
-    for (int32_t i = 0; i < gameList.size(); i++) {
-        gameInfo *info = gameList.at(i);
-        if (info != nullptr && info->titleId == titleId) {
-            name = info->name;
-            break;
-        }
-    }
-    gameList.unlock();
-    return name;
+    const auto *info = gameList.getGameInfo(titleId);
+    return info ? info->name : "";
 }
 
 void MainWindow::OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleId) {

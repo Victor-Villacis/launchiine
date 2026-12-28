@@ -23,16 +23,14 @@ static void exercise(bool warm) {
     auto mainId              = std::this_thread::get_id();
     list.titleListChanged.fn = [&](GameList *l) {
         assert(std::this_thread::get_id() == mainId);
-        l->lock();
         std::vector<uint64_t> order;
-        for (auto *item : l->getFullGameList()) {
+        for (auto *item : l->snapshot()) {
             if (auto it = seen.find(item->titleId); it != seen.end()) assert(it->second == item);
             seen[item->titleId] = item;
             order.push_back(item->titleId);
         }
         assert(seen.size() == order.size());
         if (!firstObserved) assert(seen.size() == 340);
-        l->unlock();
         std::reverse(order.begin(), order.end());
         l->setDisplayOrder(order);
         l->setFocusTitle(order.at(0));

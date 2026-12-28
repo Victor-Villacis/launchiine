@@ -621,9 +621,7 @@ uint64_t GuiIconGrid::getSelectedGame(void) {
 void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
     //! The loader appends titles. Existing gameInfo objects live until the loader stops
     //! and the grids are destroyed, so only the vector needs to be copied under lock.
-    gameList->lock();
-    const auto titles = gameList->getFullGameList();
-    gameList->unlock();
+    const auto titles = gameList->snapshot();
 
     containerMutex.lock();
     positionMutex.lock();

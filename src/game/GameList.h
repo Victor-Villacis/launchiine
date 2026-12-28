@@ -9,6 +9,7 @@
 #include <deque>
 #include <gui/GuiImageData.h>
 #include <gui/sigslot.h>
+#include <memory>
 #include <mutex>
 #include <stdint.h>
 #include <string>
@@ -93,10 +94,8 @@ public:
     ~GameList();
 
     int32_t size() {
-        lock();
-        int32_t res = fullGameList.size();
-        unlock();
-        return res;
+        std::lock_guard<std::mutex> guard(listLock);
+        return (int32_t) fullGameList.size();
     }
 
     int32_t gameCount() {
@@ -108,22 +107,15 @@ public:
     }
 
     gameInfo *operator[](int32_t i) {
-        lock();
-        gameInfo *res = nullptr;
-        if (i >= 0 && i < (int32_t) fullGameList.size()) {
-            res = fullGameList[i];
-        }
-        unlock();
-        return res;
+        std::lock_guard<std::mutex> guard(listLock);
+        return i >= 0 && (size_t) i < fullGameList.size() ? fullGameList[i].get() : nullptr;
     }
 
     gameInfo *getGameInfo(uint64_t titleId);
 
-    void clear();
-
-    std::vector<gameInfo *> &getFullGameList(void) {
-        return fullGameList;
-    }
+    //! Render thread only. Copy membership under lock. Titles belong to this
+    //! list and stay at stable addresses until the menu is destroyed.
+    std::vector<gameInfo *> snapshot() const;
 
     //! Worker thread only. Returns early once stopLoading() was called.
     //! Details are loaded starting at the page that holds priorityTitleId, then outwards
@@ -159,7 +151,8 @@ public:
     //! Order of the icons on screen, so the loader can work page by page
     void setDisplayOrder(const std::vector<uint64_t> &order) {
         std::lock_guard<std::mutex> guard(focusLock);
-        displayOrder = order;
+        displayOrder  = order;
+        layoutChanged = true;
     }
 
     std::vector<uint64_t> getDisplayOrder() {
@@ -171,15 +164,9 @@ public:
     sigslot::signal1<gameInfo *> titleUpdated;
     sigslot::signal1<gameInfo *> titleAdded;
 
-    void lock() {
-        _lock.lock();
-    }
+private:
+    class Loader;
 
-    void unlock() {
-        _lock.unlock();
-    }
-
-protected:
     struct PendingEvent {
         enum Type {
             LIST_CHANGED,
@@ -200,9 +187,8 @@ protected:
 
     void queueEvent(PendingEvent &&event);
 
-    std::vector<gameInfo *> fullGameList;
-
-    std::recursive_mutex _lock;
+    std::vector<std::unique_ptr<gameInfo>> fullGameList;
+    mutable std::mutex listLock;
 
     std::mutex pendingLock;
     std::vector<PendingEvent> pendingEvents;
@@ -221,6 +207,7 @@ protected:
     std::mutex focusLock;
     uint64_t focusTitle = 0;
     std::vector<uint64_t> displayOrder;
+    bool layoutChanged = false;
 };
 
 #endif
