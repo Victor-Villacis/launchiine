@@ -1,0 +1,54 @@
+# Test the menu in Cemu
+
+Use [Cemu 2.6](https://github.com/cemu-project/Cemu/releases/tag/v2.6) to exercise a built menu with a synthetic library. The test creates numbered icons, XML metadata and an empty content directory per entry. It needs no games, console files, private exports or physical SD card. The entries have no executables. Do not try to launch them.
+
+## Prepare a separate profile
+
+Use Python 3.9 or later and a writable local directory. From the repository root, supply the path to a built menu and a new output folder. The script refuses to modify an existing folder.
+
+```sh
+python3 -B tests/test_cemu.py
+python3 tests/cemu.py prepare "$HOME/Launchiine-test-317" --rpx ./men.rpx
+```
+
+1. Use a separate copy of Cemu with [portable mode support](https://github.com/cemu-project/Cemu/blob/v2.6/src/gui/CemuApp.cpp). On macOS put the copy of `Cemu.app` inside the new folder alongside `portable` and `launch`. Keep your normal Cemu app and profile separate.
+2. Use an offline test environment. The script disables emulator update checks and Discord presence, but it does not block network access. The menu can still try to fetch version lists and GameTDB records. The offline test expects these requests to fail.
+3. Launch the wrapped executable from that copy. For macOS use the commands below. Confirm that the MLC path and log are inside the test directory. Stop if Cemu uses a different profile. Other platforms need a portable build with the same folder layout.
+
+```sh
+trial="$HOME/Launchiine-test-317"
+"$trial/Cemu.app/Contents/MacOS/Cemu" -m "$trial/portable/mlc01" -g "$trial/launch/code/men.rpx"
+```
+
+The wrapper gives the original RPX a synthetic title ID and a [Cemu profile](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/GameProfile/GameProfile.cpp) with the single-core recompiler. The wrapper is excluded from the grid. The test also enables the hint strip and seeds the last selection. The default test starts without the audio engine. Normal Wii U builds start with menu music and effects on.
+
+## Exercise the audio callback
+
+Use a fresh folder for each mode. Pass the same `--audio` option to both commands. Use `both` for the standard launcher settings, `music` or `effects` to isolate one path, or `off` to skip audio initialization.
+
+```sh
+trial="$HOME/Launchiine-audio-both"
+python3 tests/cemu.py prepare "$trial" --rpx ./men.rpx --audio both
+# Copy the portable Cemu app as above, run the wrapped title, then close it after three or more scans.
+python3 tests/cemu.py verify "$trial" --audio both
+```
+
+Repeat the launch and verification at least twice to check for intermittent failures. Before the fix, Cemu on Apple silicon could run the AX callback during construction of libgui's sound handler and crash on a null pointer. The enabled tests require evidence of the requested assets and a completed mixer callback. A successful check with both channels off cannot substitute for an enabled run.
+
+The test keeps Cemu's TV and GamePad volume at zero in every mode. It checks startup and callback execution. It cannot establish that the mix is audible, that a button produced the right effect or that a particular game outputs sound. For a listening check on Wii U, use [the console audio steps](usb-startup.md#quick-menu-checks-on-the-console).
+
+## Check results
+
+Allow at least three scans and wait for the icons to load. Confirm the last page shows **316** and **317** and the TV details show **Fixture 317**. Close Cemu and check the log and caches.
+
+```sh
+python3 tests/cemu.py verify "$trial"
+```
+
+Run the same profile again to check a warm launch. Verify each run before opening Cemu again because it replaces its log. For other cases, pass matching `--count` and `--theme` to both commands. Counts range from 1 through 999. For example, use `--count 301 --theme retro90s` in a fresh directory to test the first entry past the original limit.
+
+The verifier checks the startup settings, scan results, every name, ID and cached icon. It cannot see what was drawn. Inspect both screens separately. A preselected icon tests startup focus, not a controller press or game launch.
+
+## What still needs a Wii U
+
+[Cemu builds a virtual title list](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/IOSU/legacy/iosu_mcp.cpp#L27-L86) and reports its entries as internal storage. Its [device implementation](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/OS/libs/coreinit/coreinit_MCP.cpp#L283-L322) omits Wii U USB storage. The emulator also lacks some controller, account and network calls. A Cemu pass says nothing about the real drive, licenses, Aroma boot, plugin restoration, game handoff, console audio or device frame rates. Run the [physical console checks](usb-startup.md#console-checks-before-release) before release.

@@ -7,6 +7,7 @@ The loader discovers installed titles. The render thread owns visible state. A s
 | Concern | Production code | Host check |
 | --- | --- | --- |
 | Foreground lifecycle, frame samples, deferred deletion | [Application](../src/Application.cpp), [FrameMetrics](../src/utils/FrameMetrics.h), [RenderThread](../src/system/RenderThread.h), [AsyncExecutor](../src/utils/AsyncExecutor.cpp) | `runtime` |
+| Menu audio startup and shutdown | [MenuAudio](../src/system/MenuAudio.cpp), [Sounds](../src/game/Sounds.cpp) | `audio`, `threaded`, [Cemu](cemu.md#exercise-the-audio-callback) |
 | Embedded assets, shared icon mesh, filesystem writes | [filelist.sh](../filelist.sh), [GameIcon](../src/gui/GameIcon.cpp), [FileIO](../src/fs/FileIO.h) | `runtime`, `covers` |
 | Late USB scans, title lifetime, events | [GameList](../src/game/GameList.cpp), [StartupScan](../src/game/StartupScan.h), [UsbStatus](../src/game/UsbStatus.h) | `startup`, `threaded` |
 | Which title gets its name and icon next | [TitleLoadOrder](../src/game/TitleLoadOrder.h) | `startup` |
@@ -36,6 +37,12 @@ Only the UI thread mutates quick settings. The reader limits each file to 2 KiB 
 4. **Keep rendering independent of I/O.** A change to selection, order or catalog keys can invalidate the cover window. The selected title takes priority over adjacent pages. The queue and its 48-image cache share the GameDb mutex. File reads, decoding and network operations run outside that lock. Shared image ownership keeps a displayed cover valid after eviction.
 5. **Bind each label to its action.** Capture the target ID or option by value. Consume the selected action, detach the old dialog and then invoke it. This allows nested prompts, prevents duplicate activation and keeps optional rows independent of hard-coded indices. Avoid capturing stack references in stored callbacks.
 6. **Prepare a full launch only after preflight.** The platform adapter returns a distinct outcome for a handoff request, an applet or an unavailable title. Only a full handoff runs the menu shutdown callback. A request still needs console validation. Keep original-menu restoration in the paired helper.
+
+## Audio lifetime
+
+Call `MenuAudio::start()` before creating the first `GuiSound`, including a channel enabled from the Quick menu. The pinned libgui worker registers its AX callback before the singleton constructor returns. The linker wraps `AXRegisterAppFrameCallback` in this RPX, substituting a guarded function only for libgui's mixer. Other callbacks pass through unchanged. If registration fails, the library stays usable with silent menus.
+
+The guard admits one frame at a time after the singleton is published. The render thread logs the first completed callback. When the menu exits, it closes admission, deregisters the callback and waits for a running frame before destroying the handler. If the frame stalls for 100 one-millisecond sleeps, the menu leaves the handler allocated until the process exits. When changing libgui or the linker, repeat both the host race tests and an audio-enabled Cemu run.
 
 ## Runtime and diagnostics
 

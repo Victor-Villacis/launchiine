@@ -20,6 +20,7 @@
 #include "game/Theme.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
+#include "system/MenuAudio.h"
 #include "system/RenderThread.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/CustomFont.h"
@@ -32,7 +33,6 @@
 #include <gui/FreeTypeGX.h>
 #include <gui/VPadController.h>
 #include <gui/memory.h>
-#include <gui/sounds/SoundHandler.hpp>
 #include <gx2/event.h>
 #include <proc_ui/procui.h>
 #include <sys/stat.h>
@@ -59,6 +59,19 @@ Application::Application()
     controller[3] = new WPadInput(GuiTrigger::CHANNEL_4);
     controller[4] = new WPadInput(GuiTrigger::CHANNEL_5);
 
+    // A muted start should never create a decoder or register an audio
+    // callback. Each channel can still be enabled later from Quick menu.
+    const auto &prefs = QuickSettings::get();
+    if (prefs.music) loadMusic();
+    if (prefs.effects) Sounds::init();
+    if (bgMusic) bgMusic->Play();
+    if (!prefs.music && !prefs.effects) DEBUG_FUNCTION_LINE("Audio disabled at startup");
+
+    ProcUIInit(OSSavesDone_ReadyToRelease);
+}
+
+void Application::loadMusic() {
+    if (!MenuAudio::start()) return;
     //! menu music: your own file on the SD card if there is one, otherwise the built-in loop
     const char *userMusic[] = {"fs:/vol/external01/wiiu/launchiine/music.ogg", "fs:/vol/external01/wiiu/launchiine/music.mp3", "fs:/vol/external01/wiiu/launchiine/music.wav"};
     for (auto *path : userMusic) {
@@ -80,12 +93,8 @@ Application::Application()
         bgMusic = new GuiSound(Resources::GetFile("bgMusic.ogg"), Resources::GetFileSize("bgMusic.ogg"));
         DEBUG_FUNCTION_LINE("Music: built-in bgMusic.ogg (%d bytes)", (int) Resources::GetFileSize("bgMusic.ogg"));
     }
-    Sounds::init();
     bgMusic->SetLoop(true);
-    bgMusic->SetVolume(QuickSettings::get().music ? 50 : 0);
-    bgMusic->Play();
-
-    ProcUIInit(OSSavesDone_ReadyToRelease);
+    bgMusic->SetVolume(50);
 }
 
 Application::~Application() {
@@ -105,7 +114,7 @@ Application::~Application() {
     AsyncExecutor::abandonDeletes();
 
     DEBUG_FUNCTION_LINE("Stop sound handler");
-    SoundHandler::DestroyInstance();
+    MenuAudio::shutdown();
 
     ProcUIShutdown();
 }
@@ -180,6 +189,9 @@ bool Application::procUI() {
                     mainWindow->setMusicEnabled = [this](bool enabled) {
                         if (bgMusic) {
                             bgMusic->SetVolume(enabled ? 50 : 0);
+                        } else if (enabled) {
+                            loadMusic();
+                            if (bgMusic) bgMusic->Play();
                         }
                     };
                 }
@@ -265,6 +277,7 @@ void Application::executeThread() {
 
         //! heartbeat: tells a frozen render thread apart from a stuck loader in the logs
         if (++renderedFrames % 30 == 0) {
+            MenuAudio::reportActivity();
             DEBUG_FUNCTION_LINE_VERBOSE("render thread alive, frame %u", renderedFrames);
         }
     }

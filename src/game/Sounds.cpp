@@ -1,6 +1,7 @@
 #include "Sounds.h"
 #include "QuickSettings.h"
 #include "resources/Resources.h"
+#include "system/MenuAudio.h"
 #include "utils/logger.h"
 #include <gui/GuiSound.h>
 #include <string>
@@ -21,7 +22,8 @@ namespace Sounds {
         if (loaded) {
             return;
         }
-        loaded    = true;
+        loaded = true;
+        if (!MenuAudio::start()) return;
         int users = 0;
         for (int i = 0; i < (int) Id::Count; i++) {
             //! .mp3 / .ogg first: libgui plays a .wav only once (it doesn't rewind it right)
