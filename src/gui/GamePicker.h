@@ -1,8 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // Pure picker logic used by both grids. No controller, graphics or filesystem calls.
@@ -78,6 +80,16 @@ namespace GamePicker {
         return words;
     }
 
+    // Lower values come first. Preserve the index order within each group.
+    enum class Rank : uint8_t { Identity,
+                                Exact,
+                                Prefix,
+                                Word,
+                                Substring,
+                                Initials,
+                                Metadata,
+                                None };
+
     //! Alongside words in names, accept an exact four-character product key ("AMKE")
     //! or full title ID ("00050000-1010EC00"). Short numbers still search names only.
     struct Query {
@@ -95,6 +107,14 @@ namespace GamePicker {
             if (first != std::string::npos && filter[first] == '@') {
                 tag = words.front() == "console" ? " internal " : " " + words.front() + " ";
                 words.erase(words.begin());
+            }
+            // Three or more consecutive initials are useful on a gamepad.
+            // Never interpret a short number or a UTF-8 byte as an initial.
+            if (words.size() == 1) {
+                const auto &word = words.front();
+                initials         = word.size() >= 3 && word.size() <= 8 &&
+                           word.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") == word.npos &&
+                           word.find_first_not_of("0123456789") != word.npos;
             }
             std::string key;
             if (words.size() == 1 && words[0].size() == 16) {
@@ -116,26 +136,115 @@ namespace GamePicker {
 
         bool sameAs(const Query &other) const { return text == other.text && tag == other.tag; }
 
-        bool matches(const std::string &normalizedName, uint64_t id, const std::string &productCode, const std::string &tags = {}) const {
-            if (!tag.empty() && tags.find(tag) == std::string::npos) return false;
-            if (titleId != 0 && titleId == id) {
-                return true;
-            }
-            if (words.size() == 1 && words[0].size() == 4 && productCode.size() >= 10 && productCode.compare(0, 4, "WUP-") == 0 && productCode[5] == '-') {
-                if (normalizeForSearch(productCode.substr(6, 4)) == " " + words[0] + " ") {
-                    return true;
-                }
-            }
+        // Both names are normalized once when metadata arrives. Keep them
+        // separate so the same short and long name is still an exact hit.
+        Rank rank(std::string_view name, uint64_t id, std::string_view productCode, std::string_view tags = {}, std::string_view alias = {}) const {
+            if (!tag.empty() && tags.find(tag) == tags.npos) return Rank::None;
+            if (words.empty()) return Rank::Metadata;
+            if ((titleId && titleId == id) || productMatches(productCode)) return Rank::Identity;
+
+            std::string_view phrase(text);
+            if (!tag.empty()) phrase.remove_prefix(phrase.find(' ', 1));
+            if (name == phrase || alias == phrase) return Rank::Exact;
+            phrase.remove_suffix(1); // A partially typed last word is a prefix.
+            if (name.substr(0, phrase.size()) == phrase || alias.substr(0, phrase.size()) == phrase) return Rank::Prefix;
+
+            Rank best = Rank::Word;
             for (const auto &word : words) {
-                if (normalizedName.find(word) != std::string::npos) continue;
-                // Keep partial names and numbers out of the platform index.
-                // An explicit filter restricts the remaining words to names.
-                if (!tag.empty() || word.size() < 3 || word.find_first_not_of("0123456789") == std::string::npos ||
-                    tags.find(" " + word + " ") == std::string::npos) return false;
+                auto match = wordRank(name, word);
+                if (match != Rank::Word && !alias.empty() && alias != name) match = std::min(match, wordRank(alias, word));
+                if (match == Rank::None) {
+                    if (initials && (hasInitials(name, word) || (alias != name && hasInitials(alias, word)))) return Rank::Initials;
+                    // Keep partial names and numbers out of the platform index.
+                    // An explicit filter restricts the remaining words to names.
+                    if (!tag.empty() || word.size() < 3 || word.find_first_not_of("0123456789") == word.npos ||
+                        wordRank(tags, word, true) != Rank::Word) return Rank::None;
+                    match = Rank::Metadata;
+                }
+                best = std::max(best, match);
+            }
+            return best;
+        }
+
+        bool matches(std::string_view name, uint64_t id, std::string_view productCode, std::string_view tags = {}, std::string_view alias = {}) const {
+            return rank(name, id, productCode, tags, alias) != Rank::None;
+        }
+
+    private:
+        bool initials = false;
+
+        bool productMatches(std::string_view code) const {
+            if (words.size() != 1 || words.front().size() != 4 || code.size() < 10 || code.substr(0, 4) != "WUP-" || code[5] != '-') return false;
+            for (size_t i = 0; i < 4; ++i) {
+                char c = code[6 + i];
+                if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+                if (c != words.front()[i]) return false;
             }
             return true;
         }
+
+        static Rank wordRank(std::string_view name, std::string_view word, bool whole = false) {
+            auto pos = name.find(word);
+            if (pos == name.npos) return Rank::None;
+            for (; pos != name.npos; pos = name.find(word, pos + 1)) {
+                if (pos && name[pos - 1] != ' ') continue;
+                const auto end = pos + word.size();
+                if (!whole || end == name.size() || name[end] == ' ') return Rank::Word;
+            }
+            return Rank::Substring;
+        }
+
+        // Accept "mk8" for "Mario Kart 8" or the initials of a subtitle.
+        static bool hasInitials(std::string_view name, std::string_view key) {
+            for (size_t pos = 1; pos < name.size(); ++pos) {
+                if (name[pos - 1] != ' ' || name[pos] != key.front()) continue;
+                size_t cursor = pos;
+                size_t i      = 1;
+                for (; i < key.size(); ++i) {
+                    cursor = name.find(' ', cursor);
+                    if (cursor == name.npos || ++cursor == name.size() || name[cursor] != key[i]) break;
+                }
+                if (i == key.size()) return true;
+            }
+            return false;
+        }
     };
+
+    // Score each non-folder exactly once, then use a stable counting pass
+    // instead of rescoring strings in a sort comparator. A single filter
+    // with all matches in the same group needs no second result vector.
+    template<class Library, class Score>
+    std::vector<uint64_t> rankedSearch(const Library &library, Score score) {
+        std::array<size_t, static_cast<size_t>(Rank::None)> offsets{};
+        // Compact the existing ID buffer in place. Its size lets us
+        // reserve exactly one byte per candidate without vector growth.
+        auto ids = library.search([](uint64_t) { return true; });
+        std::vector<Rank> ranks;
+        ranks.reserve(ids.size());
+        bool ordered = true;
+        for (auto id : ids) {
+            const auto rank = score(id);
+            if (rank == Rank::None) continue;
+            if (!ranks.empty() && rank < ranks.back()) ordered = false;
+            ++offsets[static_cast<size_t>(rank)];
+            ids[ranks.size()] = id;
+            ranks.push_back(rank);
+        }
+        ids.resize(ranks.size());
+        if (ordered) return ids;
+
+        size_t next = 0;
+        for (auto &offset : offsets) {
+            const auto count = offset;
+            offset           = next;
+            next += count;
+        }
+        std::vector<uint64_t> sorted(ids.size());
+        for (size_t i = 0; i < ids.size(); ++i) {
+            sorted[offsets[static_cast<size_t>(ranks[i])]++] = ids[i];
+        }
+        return sorted;
+    }
 
     enum class Move { Left,
                       Right,

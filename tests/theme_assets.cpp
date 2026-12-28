@@ -1,4 +1,5 @@
 // Decode the actual flat PNG resources embedded by the Makefile.
+#include "gui/SearchUi.h"
 #include <cstdio>
 #include <cstdlib>
 #include <gd.h>
@@ -45,6 +46,19 @@ namespace {
 
 int main() {
     for (const std::string id : {"light", "dark", "midnight", "retro90s"}) {
+        // Hit regions should agree with the actual artwork across all four
+        // themes. Include the inactive gaps between the three controls.
+        const auto prefix = id == "light" ? "" : id + "_";
+        auto strip = checkSize(prefix + "searchStrip", 1048, 68);
+        checkSize(prefix + "searchEmpty", 588, 166);
+        for (int x = 2; x < 1046; ++x) {
+            const int alpha = gdTrueColorGetAlpha(gdImageGetTrueColorPixel(strip.get(), x, 34));
+            const bool clickable = SearchUi::hit(x - 524, SearchUi::Y) != SearchUi::Action::None;
+            // The rounded edges have a small antialiasing fringe.
+            if (clickable ? alpha == gdAlphaTransparent : alpha == gdAlphaOpaque) {
+                fail(prefix + "searchStrip", "search targets and artwork disagree");
+            }
+        }
         checkSize("thumb_" + id, 144, 81);
         checkSize("preview_" + id, 512, 288);
     }
@@ -70,5 +84,5 @@ int main() {
             }
         }
     }
-    std::cout << "PASS libgd theme controls, backgrounds, transparent selections and previews\n";
+    std::cout << "PASS libgd theme controls, search targets, backgrounds, transparent selections and previews\n";
 }

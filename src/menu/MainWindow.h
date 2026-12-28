@@ -29,6 +29,7 @@
 #include "game/Updates.h"
 #include "gui/GuiTitleBrowser.h"
 #include "gui/HintBar.h"
+#include "gui/SearchBar.h"
 #include "utils/FrameMetrics.h"
 #include <future>
 #include <gui/Gui.h>
@@ -230,6 +231,13 @@ private:
 
     void openSettings();
     void openQuickMenu(bool fromSettings);
+    void applySearch(const std::string &filter);
+    void openSearchTools(int32_t focus = 0);
+    void openSearchOrder();
+    void openSearchScope();
+    void confirmPinnedSearch();
+    void drawSearchBar(CVideo *video);
+    bool handleSearchTap(int x, int y);
     void openSavedTitles(bool recent, uint64_t focus = 0);
     void openSavedTitle(bool recent, uint64_t id);
     void changeFavorite(uint64_t id, MenuActions::Action done);
@@ -257,6 +265,7 @@ private:
     std::vector<GuiElement *> tvElements;
 
     HintBar hints;
+    SearchBar searchBar;
     QuickMenu::HintTimer hintTimer;
     QuickMenu::VisibleHints visibleHints;
     bool quickFromSettings = false;

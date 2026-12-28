@@ -91,12 +91,15 @@ bool CustomFont::load(uint8_t **buffer, uint32_t *size) {
     for (const char *path : FONT_FILES) {
         uint8_t *data     = nullptr;
         uint32_t dataSize = 0;
-        if (FSUtils::LoadFileToMem(path, &data, &dataSize) < 0 || data == nullptr) {
-            continue;
+        // Bound the read before allocating a DMA buffer. A broken or oversized
+        // higher-priority file still selects the built-in fallback.
+        const auto loaded = FSUtils::LoadFileToMem(path, &data, &dataSize, MAX_FONT_SIZE);
+        if (loaded == -1) continue;
+        if (loaded < 0 || !data) {
+            DEBUG_FUNCTION_LINE("Could not read custom font %s within the size limit", path);
+            return false;
         }
-        if (dataSize > MAX_FONT_SIZE) {
-            DEBUG_FUNCTION_LINE("Custom font %s is too big (%u bytes), using the built-in font", path, dataSize);
-        } else if (!isUsable(data, dataSize)) {
+        if (!isUsable(data, dataSize)) {
             DEBUG_FUNCTION_LINE("Custom font %s can't be used (not a font, or no Latin letters), using the built-in font", path);
         } else {
             uint32_t hidden = hideKerning(data, dataSize);

@@ -26,6 +26,7 @@ bool TitleCatalog::sync(GameList &list, bool force) {
     changedFrames     = 0;
     prefetchedPage    = -1;
     keys.clear();
+    ++revision;
 
     // Count every ready product before skipping unknown names. A late title
     // can make an earlier key ambiguous even while its name is unavailable.

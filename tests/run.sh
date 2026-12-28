@@ -22,11 +22,11 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(audio controllers dashboard player_tools player_actions quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
+    all) cases=(audio controllers dashboard player_tools player_actions search_input quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
     threaded) cases=(audio threaded updates updates_worker catalog); check=thread ;;
     covers) cases=(covers theme_assets) ;;
-    audio|controllers|dashboard|player_tools|player_actions|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|audio|controllers|dashboard|player_tools|player_actions|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
+    audio|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|audio|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"

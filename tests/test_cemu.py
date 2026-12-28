@@ -114,6 +114,23 @@ class EmulatorTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cemu.verify(self.args)
 
+    def test_pinned_search_and_typeface(self):
+        with redirect_stdout(io.StringIO()):
+            self.args.pin = "@wiiu Fixture 3"
+            self.args.typeface = "atkinson"
+            (self.prefs / "typeface.txt").write_text("atkinson\n")
+            prefs = cemu.preferences(self.args)
+            self.assertIn(b"quick-v3\nlayout=classic\nfirst=favorites\npin=@wiiu Fixture 3\n", prefs)
+            (self.prefs / "quick-settings.txt").write_bytes(prefs)
+            with self.assertRaises(ValueError):
+                cemu.verify(self.args)
+            self.log.write_text(self.log.read_text() + "Bundled typeface: atkinson.ttf\n")
+            cemu.verify(self.args)
+            for invalid in ("é" * 33, "a\nb", "   "):
+                self.args.pin = invalid
+                with self.assertRaises(ValueError):
+                    cemu.preferences(self.args)
+
     def test_custom_layout_profiles(self):
         with redirect_stdout(io.StringIO()):
             self.args.layout = "rows"

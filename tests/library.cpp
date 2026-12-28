@@ -69,6 +69,7 @@ int main() {
     GameList list;
     TitleCatalog catalog;
     assert(!catalog.sync(list));
+    assert(catalog.keyRevision() == 0);
     assert(submissions.empty());
     active     = [] { return ms < 4000 ? Scenario{2, 2, 1} : Scenario{33, 35, 1}; };
     auto frame = [&] {
@@ -104,11 +105,13 @@ int main() {
     catalog.prefetch(gameId(31));
     assert(windows.back() == std::vector<std::string>({catalog.keyFor(gameId(31)), catalog.keyFor(gameId(18))}));
 
+    auto revision = catalog.keyRevision();
     auto *unreadable = list.getGameInfo(gameId(18));
     unreadable->name = "<unknown>";
     unreadable->longName.clear();
     assert(catalog.sync(list, true));
     assert(!catalog.sync(list));
+    assert(catalog.keyRevision() == revision + 1);
     assert(forced && catalog.size() == 31 && catalog.keyFor(gameId(18)).empty());
     catalog.prefetch(gameId(31));
     assert(windows.size() == 5 && windows.back().size() == 1);

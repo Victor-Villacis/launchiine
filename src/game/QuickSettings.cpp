@@ -21,17 +21,46 @@ namespace QuickSettings {
             return isCatalogTitleId(id) || isHomebrewTitle(id);
         }
 
+        // Persist a single UTF-8 line. Validate bytes independently of the
+        // system locale, including when a card was edited on another device.
+        bool validPin(std::string_view text) {
+            if (text.empty() || text.size() > MAX_PIN_BYTES) return false;
+            for (size_t i = 0; i < text.size();) {
+                const uint8_t lead = text[i++];
+                if (lead < 0x80) {
+                    if (lead < 0x20 || lead == 0x7F) return false;
+                    continue;
+                }
+                if (lead < 0xC2 || lead > 0xF4) return false;
+                const size_t count = lead < 0xE0 ? 1 : lead < 0xF0 ? 2
+                                                                   : 3;
+                if (text.size() - i < count) return false;
+                uint32_t cp = lead & (0x3F >> count);
+                for (size_t n = 0; n < count; ++n) {
+                    const uint8_t byte = text[i++];
+                    if ((byte & 0xC0) != 0x80) return false;
+                    cp = (cp << 6) | (byte & 0x3F);
+                }
+                if ((count == 2 && cp < 0x800) || (count == 3 && cp < 0x10000) ||
+                    (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF ||
+                    cp < 0xA0 || cp == 0x2028 || cp == 0x2029) return false;
+            }
+            return true;
+        }
+
         std::string encode(const State &state) {
             // Keep files with the original defaults readable by earlier builds.
-            std::string text = "quick-v1\n";
-            if (state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) {
-                text = "quick-v2\nlayout=";
+            std::string text  = "quick-v1\n";
+            const bool pinned = !state.pinnedSearch.empty();
+            if (pinned || state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) {
+                text = pinned ? "quick-v3\nlayout=" : "quick-v2\nlayout=";
                 text += state.layout == Layout::Classic ? "classic\n" : state.layout == Layout::Rows ? "rows\n"
                                                                                                      : "covers\n";
                 text += "first=";
                 text += state.firstRow == FirstRow::Favorites ? "favorites\n" : state.firstRow == FirstRow::Recent ? "recent\n"
                                                                                                                    : "library\n";
             }
+            if (pinned) text += "pin=" + state.pinnedSearch + "\n";
             text += "hints=";
             text += state.hints == Hints::Auto ? "auto\n" : state.hints == Hints::Always ? "always\n"
                                                                                          : "off\n";
@@ -82,7 +111,8 @@ namespace QuickSettings {
         // overwrite a future version, an unknown field or a truncated file.
         bool decode(std::string_view text, State &out) {
             State state;
-            if (consume(text, "quick-v2\nlayout=")) {
+            const bool pinned = consume(text, "quick-v3\nlayout=");
+            if (pinned || consume(text, "quick-v2\nlayout=")) {
                 if (consume(text, "rows\n")) state.layout = Layout::Rows;
                 else if (consume(text, "covers\n"))
                     state.layout = Layout::Covers;
@@ -95,6 +125,13 @@ namespace QuickSettings {
                     return false;
             } else if (!consume(text, "quick-v1\n")) {
                 return false;
+            }
+            if (pinned) {
+                if (!consume(text, "pin=")) return false;
+                const auto end = text.find('\n');
+                if (end == text.npos || !validPin(text.substr(0, end))) return false;
+                state.pinnedSearch.assign(text.data(), end);
+                text.remove_prefix(end + 1);
             }
             if (!consume(text, "hints=")) {
                 return false;
@@ -269,6 +306,7 @@ namespace QuickSettings {
             next = get();
             next.favorites.clear();
             next.recent.clear();
+            next.pinnedSearch.clear();
         }
         return player->save(std::move(next), enabled);
     }
@@ -287,6 +325,10 @@ namespace QuickSettings {
 
     bool setFirstRow(FirstRow value) {
         return (value == FirstRow::Favorites || (value == FirstRow::Recent && get().history) || value == FirstRow::Library) && set(&State::firstRow, value);
+    }
+
+    bool setPinnedSearch(const std::string &query) {
+        return (query.empty() || validPin(query)) && set(&State::pinnedSearch, query);
     }
 
     bool setMusic(bool enabled) { return set(&State::music, enabled); }

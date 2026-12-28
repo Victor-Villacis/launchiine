@@ -7,7 +7,7 @@ The first implementation of each item is on this branch. Work down the list on o
 | Order | Build now | Check before release |
 | --- | --- | --- |
 | 1 | Personal libraries tied to Wii U accounts | Switch between two accounts. Recover the original shared favorites and confirm independent settings after restart. |
-| 2 | Search across installed platforms and storage | Test a late USB arrival, an inject, conflicting platform names and a homebrew app. |
+| 2 | Ranked search across installed platforms and storage | Check initials, editing, filter and sort changes, pinned searches and focus during delayed USB discovery. Test injects and homebrew. |
 | 3 | Classic and Covers layouts | Keep focus across layout and screen changes. Browse past 300 and check missing artwork. |
 | 4 | Horizontal Rows with Favorites, Recent and Library collections | Change the first row. Check empty rows, folder navigation and touch on both displays. |
 | 5 | Read-only playtime, play counts and a top ten | Compare with the console's activity records for the current user. Check the unavailable state. |
@@ -15,6 +15,8 @@ The first implementation of each item is on this branch. Work down the list on o
 | 7 | Controller Center and physical button names | Pair, switch controllers, test remaps and reconnect. Keep a GamePad available. |
 | 8 | Startup recovery | In a disposable emulator profile simulate two unfinished starts. Confirm safe defaults and then a normal start. |
 | 9 | Matched menu and helper updates | Check cancellation, damaged packages, failure rollback and manual restoration on separate test media. |
+
+All four themes now include search controls and optional Atkinson Hyperlegible text. Include the [readability checks](docs/player-dashboard.md#search-and-readability-checks) in the first hardware trial. Compare settled Covers frame times with the same library, display, controller and theme.
 
 ## After the first hardware trial
 

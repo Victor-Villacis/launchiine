@@ -16,6 +16,13 @@ namespace Theme {
     static Id active, saved;
     static bool writable;
     static int writes;
+    static Typeface chosen;
+    Typeface typeface() { return Typeface::Automatic; }
+    bool saveTypeface(Typeface face) { chosen = face; ++writes; return writable; }
+    const char *typefaceName(Typeface face) {
+        const char *names[] = {"Automatic", "Classic", "Atkinson Hyperlegible"};
+        return names[static_cast<int>(face)];
+    }
     Id current() { return active; }
     const char *name(Id id) {
         const char *names[] = {"Light", "Dark", "Midnight", "Retro 90s"};
@@ -54,7 +61,7 @@ static void testThemePicker() {
         assert(title == "Themes" && selection == active && dialog.illustration.empty());
         for (int i = 0; i < 4; ++i) {
             const std::string file = std::string(keys[i]) + ".png";
-            assert(dialog.size() == 4 && dialog.thumbnail(i) == "thumb_" + file);
+            assert(dialog.size() == 5 && dialog.thumbnail(i) == "thumb_" + file);
             assert((dialog.label(i).find("Active") != std::string::npos) == (i == active));
             dialog.take(i)();
             assert(dialog.illustration == "preview_" + file);
@@ -89,6 +96,28 @@ static void testThemePicker() {
         dialog.take(apply)();
         assert(Theme::writes == 2 && Theme::saved == static_cast<Theme::Id>(target));
         assert(restarts == 1 && !dialog.take(apply));
+
+        open();
+        assert(dialog.size() == 5 && dialog.label(4).find("Typeface") == 0);
+        dialog.take(4)();
+        assert(title == "Typeface" && selection == 0 && dialog.size() == 3);
+        dialog.take(0)();
+        assert(dialog.size() == 1);
+        close();
+        dialog.take(2)();
+        assert(selection == 1 && dialog.label(selection) == "Cancel");
+        dialog.take(selection)();
+        close();
+        assert(title == "Themes" && selection == 4 && Theme::writes == 2 && restarts == 1);
+        dialog.take(4)();
+        dialog.take(2)();
+        Theme::writable = false;
+        dialog.take(0)();
+        assert(title == "Could not save the typeface" && restarts == 1);
+        close();
+        Theme::writable = true;
+        dialog.take(0)();
+        assert(Theme::chosen == Theme::Typeface::Atkinson && Theme::writes == 4 && restarts == 2);
     }
 }
 

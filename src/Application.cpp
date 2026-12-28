@@ -186,10 +186,14 @@ bool Application::procUI() {
                 if (fontSystem == nullptr) {
                     DEBUG_FUNCTION_LINE("Initialize main font system");
                     uint32_t customFontSize = 0;
-                    if (!StartupHealth::session().recovering() && CustomFont::load(&customFont, &customFontSize)) {
+                    const auto face         = StartupHealth::session().recovering() ? Theme::Typeface::Classic : Theme::typeface();
+                    if (face == Theme::Typeface::Automatic && CustomFont::load(&customFont, &customFontSize)) {
                         fontSystem = new FreeTypeGX(customFont, customFontSize, true);
                     } else {
-                        fontSystem = new FreeTypeGX(Resources::GetFile("font.ttf"), Resources::GetFileSize("font.ttf"), true);
+                        const bool readable = face == Theme::Typeface::Atkinson && Resources::HasFile("atkinson.ttf") && Resources::HasFile("atkinson_OFL.txt");
+                        const char *file    = readable ? "atkinson.ttf" : "font.ttf";
+                        DEBUG_FUNCTION_LINE("Bundled typeface: %s", file);
+                        fontSystem = new FreeTypeGX(Resources::GetFile(file), Resources::GetFileSize(file), true);
                     }
                     GuiText::setPresetFont(fontSystem);
                 }

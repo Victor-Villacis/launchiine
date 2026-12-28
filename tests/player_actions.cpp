@@ -1,6 +1,7 @@
 // Run the production player dialogs against in-memory console services.
 // Keep WPAD decoding and persistence in their own lower-level tests.
 #include "game/PlayStats.h"
+#include "gui/SearchUi.h"
 #include "game/QuickSettings.h"
 #include "game/TitleId.h"
 #include "menu/MenuActions.h"
@@ -27,6 +28,7 @@ namespace QuickSettings {
     const State &get() { return state; }
     bool setLayout(Layout layout) { state.layout = layout; return true; }
     bool setFirstRow(FirstRow first) { state.firstRow = first; return true; }
+    bool setPinnedSearch(const std::string &text) { state.pinnedSearch = text; return true; }
     bool setPersonal(bool value) { enabled = value; return true; }
 }
 namespace PlayStats {
@@ -55,10 +57,19 @@ struct GuiController {
     int chan = 2, chanIdx = 1;
     struct Sample { uint32_t buttons_h = 0, buttons_d = 0; bool touched = false; } data, lastData;
 };
+struct CVideo {};
 struct MainWindow {
     struct Grid {
         std::string filter;
+        SearchUi::Order order = SearchUi::Order::Best;
         void setFilter(std::string f) { filter = f; }
+        const std::string &filterText() const { return filter; }
+        bool isSearching() const { return !filter.empty(); }
+        void setResultOrder(SearchUi::Order value) { order = value; }
+        SearchUi::Order resultOrder() const { return order; }
+        size_t resultCount() const { return 7; }
+        int resultPosition() const { return 1; }
+        std::string searchNotice() const { return {}; }
         uint64_t getSelectedGame() const { return game; }
     } drc, tv;
     Grid *currentDrcFrame = &drc, *currentTvFrame = &tv;
@@ -98,6 +109,21 @@ struct MainWindow {
     }
     void OnListMenuCancelled(Dialog *) { invoke(std::move(menu.back)); }
     void OnGameLaunchSplashScreen(void *, uint64_t id) { launched = id; }
+    struct {
+        void draw(CVideo *, const std::string &, int, size_t, const std::string &, int, bool) {}
+    } searchBar;
+    int lastWpadChannel = -1, pendingKeyboardFrames = 0, inputCooldown = 0;
+    bool badgeWiiRemote = false;
+    std::function<void(const std::string &)> onFolderName;
+    void search() { title = "Keyboard"; }
+    void openQuickMenu(bool) { title = "Quick menu"; }
+    void applySearch(const std::string &filter);
+    void openSearchTools(int32_t = 0);
+    void openSearchOrder();
+    void openSearchScope();
+    void confirmPinnedSearch();
+    bool handleSearchTap(int x, int y);
+    void drawSearchBar(CVideo *);
     void openLibraryTools() { title = "Library"; }
     void openSettings() {}
     void openLauncherUpdates() {}
@@ -119,8 +145,64 @@ struct MainWindow {
 };
 #define _MAIN_WINDOW_H_
 #include "menu/PlayerMenus.cpp"
+#include "menu/SearchMenus.cpp"
+
+static void searchTools() {
+    using namespace SearchUi;
+    Focus focus{true};
+    GamePicker::Layout matches;
+    matches.replace({63});
+    assert(focus.select(matches, 0, 0) == 63);
+    matches.replace({300, 315, 63});
+    assert(focus.select(matches, 63, 0) == 300);
+    focus.followFirst = false;
+    matches.replace({1, 300, 315, 63});
+    assert(focus.select(matches, 315, 0) == 315);
+    assert(GamePicker::Query("pokemon").sameAs(GamePicker::Query("Pokémon")));
+    assert(label("  Pokémon \n") == "Pokémon" && label("  MK8  ") == "MK8");
+    assert(label("one\ttwo") == "one two" && label("  ").empty());
+    assert(hit(-525, Y) == Action::None && hit(-524, Y) == Action::Edit);
+    assert(hit(93, Y) == Action::None && hit(210, Y + 34) == Action::None);
+    assert(hit(428, Y - 35) == Action::None && hit(523, Y) == Action::Clear);
+    assert(scoped("  @usb  super kart ", "@nes") == "@nes super kart ");
+    assert(scoped("@USB", "") == "" && scoped("   ", "@usb") == "@usb");
+    assert(display("@SNES") == "Super NES" && display("@usb game") == "USB games  ·  game");
+    std::vector<uint64_t> ids{7, 2, 5, 1, 9};
+    promote(ids, {1, 4, 5, 1});
+    assert(ids == std::vector<uint64_t>({1, 5, 7, 2, 9}));
+    MainWindow w;
+    w.applySearch("@usb super kart");
+    assert(!w.handleSearchTap(325, Y));
+    assert(w.handleSearchTap(-200, Y) && w.title == "Keyboard");
+    assert(w.handleSearchTap(224, Y));
+    w.pick("Filter by");
+    w.pick("Next");
+    w.pick("Super NES");
+    assert(w.drc.filter == "@snes super kart" && w.tv.filter == w.drc.filter);
+    w.openSearchTools();
+    w.pick("Sort");
+    w.pick("Favorites first");
+    assert(w.tv.order == Order::Favorites && w.drc.order == w.tv.order);
+    w.openSearchTools();
+    w.pick("Pin search");
+    assert(w.menu.label(w.focus) == "Cancel");
+    w.pick("Cancel");
+    assert(QuickSettings::get().pinnedSearch.empty());
+    w.pick("Pin search");
+    w.pick("Open at startup");
+    assert(QuickSettings::get().pinnedSearch == w.drc.filter);
+    w.pick("Unpin");
+    w.pick("Remove pin");
+    assert(QuickSettings::get().pinnedSearch.empty());
+    w.pick("Edit search");
+    assert(w.pendingKeyboardFrames && w.drc.filter == "@snes super kart");
+    assert(w.handleSearchTap(428, Y));
+    assert(w.drc.filter.empty() && w.tv.filter.empty() && w.inputCooldown && !w.launched);
+}
+
 
 int main() {
+    searchTools();
     MainWindow w;
     Title a{game, "USB game", true}, b{game + 1, "Internal", false};
     Title c{app, "Koopair", false}, d{0x0005000C11223300ULL, "DLC", true};
