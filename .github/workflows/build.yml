@@ -23,6 +23,17 @@ jobs:
           python3 -B tests/test_verify_library.py
           python3 -B tests/test_prepare_update.py
           python3 -B tests/test_prepare_rollback.py
+      - name: Check the offline plaza picker and prepare optional art
+        run: |
+          node tests/test_plaza_studio.mjs
+          mkdir "$RUNNER_TEMP/plaza"
+          node tools/themes/build-plaza.mjs "$RUNNER_TEMP/plaza/Plaza Studio.html"
+          cp -R extras/plaza/{packs,README.md,catalog.json} "$RUNNER_TEMP/plaza/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plaza-studio
+          path: ${{ runner.temp }}/plaza
+          if-no-files-found: error
       - name: Test discovery, menu actions, picker, catalog, launches and menu restoration
         run: CXX=clang++ tests/run.sh
       - name: Exercise real PNG and JPEG decoding with generated artwork
