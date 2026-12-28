@@ -2,9 +2,11 @@
 #include "catalog_platform.h"
 #include "game/GameDb.cpp"
 
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <random>
 
 namespace {
     using Games = std::vector<std::pair<std::string, std::string>>;
@@ -219,6 +221,61 @@ namespace {
         assert(live() == 48);
         queue = CoverQueue{};
         assert(live() == 0);
+    }
+
+    // Compare the indexed cache with a deliberately simple ordered vector.
+    // Interleave invalidation, selection, replacement, passive probes and
+    // page changes so a stale iterator fails at the operation that caused it.
+    void exerciseCoverOrder() {
+        CoverQueue queue;
+        CoverQueue::Image out;
+        std::mt19937 random(2026);
+        std::vector<unsigned> oldestFirst;
+        std::array<CoverQueue::Image, 80> images{};
+        unsigned selected = images.size();
+        auto touch = [&](unsigned id) {
+            auto pos = std::find(oldestFirst.begin(), oldestFirst.end(), id);
+            if (pos != oldestFirst.end()) oldestFirst.erase(pos);
+            if (images[id]) oldestFirst.push_back(id);
+            if (oldestFirst.size() > 48) {
+                images[oldestFirst.front()].reset();
+                oldestFirst.erase(oldestFirst.begin());
+            }
+        };
+        for (unsigned step = 0; step < 10000; ++step) {
+            const unsigned id = random() % images.size();
+            const auto key = std::to_string(id);
+            switch (random() % 6) {
+                case 0:
+                    queue.invalidate(key);
+                    images[id].reset();
+                    touch(id);
+                    break;
+                case 1:
+                    selected = id;
+                    queue.request(key, out);
+                    assert(out == images[id]);
+                    touch(id);
+                    break;
+                case 2: {
+                    std::vector<std::string> page;
+                    for (unsigned i = 0; i < 15; ++i) page.push_back(std::to_string((id + i) % images.size()));
+                    queue.prefetch(page);
+                    for (unsigned i = 15; i; --i) touch((id + i - 1) % images.size());
+                    if (selected < images.size()) touch(selected);
+                    break;
+                }
+                case 3:
+                    queue.publish(key, nullptr);
+                    break;
+                default:
+                    images[id] = std::make_shared<GameDb::Cover>();
+                    queue.publish(key, images[id]);
+                    touch(id);
+            }
+            for (unsigned i = 0; i < images.size(); ++i) assert(queue.peek(std::to_string(i)) == images[i]);
+        }
+        std::cout << "PASS 10000 indexed cover operations against reference order\n";
     }
 
     void exerciseCoverFiles() {
@@ -666,6 +723,7 @@ int main(int argc, char **argv) {
     }
     exerciseStreaming();
     exerciseCoverQueue();
+    exerciseCoverOrder();
     exerciseCoverFiles();
     exerciseCacheLimits();
     exerciseWorker();
