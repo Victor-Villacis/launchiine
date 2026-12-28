@@ -1,6 +1,6 @@
 # Launchiine Plaza Studio
 
-Choose a scene and up to eight residents for the living plaza. The **plaza-studio** download from a successful Launchiine Build contains `Plaza Studio.html` and six ready-made packs. Open the HTML file on your computer after extracting the download. It works offline with JavaScript enabled.
+Choose a scene and up to eight residents for the living plaza. The optional **plaza-studio** ZIP from a matching Launchiine release or successful Build contains `Plaza Studio.html` and six ready-made packs. Open the HTML file on your computer after extracting the download. It works offline with JavaScript enabled.
 
 ## Make a mix
 
@@ -19,12 +19,20 @@ Search for a character or select a set to narrow the grid. Click a character to 
 
 ## Use a pack
 
-1. Use a Launchiine build that offers **Plaza setup → Scene**. The optional art download contains no launcher or plugin.
+1. Use the launcher from the same release or Build as this Studio download. The optional art ZIP contains no launcher or plugin. For an earlier version, follow the compatibility instructions below.
 2. With the console off, choose the saved file or one ready-made `residents.lpr`. To keep a previous custom pack, move it aside first. Copy just the chosen file to `wiiu/launchiine/residents.lpr` on the SD card. Remove any browser-added suffix such as ` (1)`.
 3. Start Launchiine. From the grid, flick the right stick up or choose **ZL → Library and layout → Change view**. Select **Plaza setup → My character pack**. Leave **Scene** set to **From pack** or pick another backdrop here. Choose **Living plaza on second screen** to keep the grid on the GamePad.
 4. Select **Visitors** to switch casts or **Game details** to turn off the plaza. Restart the menu after changing the file. Launchiine falls back to Visitors if a file is missing or corrupt.
 
-One shared custom file is available at a time. Each library can choose whether to use it. The console keeps your grid theme. The TV leaves more room around the game tiles and uses one moving prop per themed scene. The grid-only background shows just the walkers. Turning off **Grid animation** always stops plaza motion. Each character uses one pose rendered in Blender. Launchiine moves the sprites around the plaza. The console never loads the 3D models. An eight-character file is 196,768 bytes at most. **Classic** with motion on saves the older 196,764-byte format compatible with the original Studio build.
+One shared custom file is available at a time. Each library can choose whether to use it. The console keeps your grid theme. The TV leaves more room around the game tiles and uses one moving prop per themed scene. The grid-only background shows just the walkers. Turning off **Grid animation** always stops plaza motion. Each character uses one pose rendered in Blender. Launchiine moves the sprites around the plaza. The console never loads the 3D models. The backdrop is already in the launcher. The pack contains only the characters, a scene number and motion setting.
+
+## Compression and older launchers
+
+**Save pack** and the six presets use lossless LPR3 compression. Studio keeps the older format if compression is unavailable or would increase file size. The largest accepted pack is 196,768 bytes. You can keep using existing LPR1 and LPR2 packs without conversion.
+
+To use an older build, open your Studio pack or a preset in this editor and choose **How to use → Save compatible pack**. The first Worlds build understands the resulting LPR2 pack. For the original Studio build, choose **Classic** with motion on before saving a compatible pack. That produces LPR1. Before rolling the launcher back to the original Studio version, also set **Plaza setup → Scene → From pack** in each library.
+
+To check the extracted files on a Mac, run `shasum -a 256 -c SHA256SUMS` inside the extracted folder. The checksums detect transfer errors. Keep the full ZIP on the computer. Only one `residents.lpr` goes on the card.
 
 ## Artwork credits
 
@@ -38,10 +46,10 @@ From the repository root, use Node 22 or newer to build the HTML from the includ
 
 ```sh
 node tools/themes/build-plaza.mjs "Plaza Studio.html"
-node tests/test_plaza_studio.mjs
-node tests/test_world_pack.mjs
-CXX=clang++ tests/run.sh residents
+bash tests/ship_plaza.sh "$PWD/plaza-output"
 ```
+
+The second command uses a C++17 compiler and zlib to test the generated files. It stages the editor, six compact presets, credits and checksums in a new directory. The repository keeps the original LPR1 files as reference fixtures.
 
 To recreate the artwork, use a separate Python 3.11 environment with Blender's `bpy==4.5.3` and `numpy==1.26.4`, Node 22.2 or later, ImageMagick 7 and curl. The optional command below downloads missing GLBs from Gobkit and checks their hashes. Omit `--fetch` to use only cached models. Pick a new output directory. Inspect any differences before updating the shipped packs. Rendering can vary across platforms.
 

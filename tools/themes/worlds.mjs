@@ -339,7 +339,10 @@ function gameTexture(name, raw, args, format) {
 }
 for (const name of ['market', 'sky', 'night']) {
   textures.clear();
-  gameTexture(name, render(1280, 720, tv(name), 768), ['+dither', '-colors', '256', '-type', 'TrueColor'], 'png24');
+  // Preserve the exact colors of the existing 256-color render. The PNG8
+  // preset quantizes again. Color type 3 only indexes the existing palette.
+  const palette = ['+dither', '-colors', '256', '-type', 'TrueColor', '-define', 'png:color-type=3'];
+  gameTexture(name, render(1280, 720, tv(name), 768), palette, 'png');
 }
 for (const [name, size] of [
   ['sails', 104],

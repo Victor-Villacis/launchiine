@@ -32,8 +32,9 @@ namespace {
     }
 
     // The TV text layer relies on the background covering all previous pixels.
-    void checkBackground(const std::string &name, int width, int height) {
+    void checkBackground(const std::string &name, int width, int height, bool indexed = false) {
         auto image = checkSize(name, width, height);
+        if (indexed && gdImageTrueColor(image.get())) fail(name, "expected indexed backdrop");
         for (int y = 0; y < height; ++y) {
             for (int x = 0; x < width; ++x) {
                 if (gdTrueColorGetAlpha(gdImageGetTrueColorPixel(image.get(), x, y)) != gdAlphaOpaque) {
@@ -42,9 +43,30 @@ namespace {
             }
         }
     }
+
+    // A prop must retain both the art and its transparent surroundings.
+    void checkProp(const std::string &name, int width, int height) {
+        auto image = checkSize(name, width, height);
+        bool visible = false, clear = false;
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                const int alpha = gdTrueColorGetAlpha(gdImageGetTrueColorPixel(image.get(), x, y));
+                visible |= alpha != gdAlphaTransparent;
+                clear |= alpha == gdAlphaTransparent;
+            }
+        }
+        if (!visible || !clear) fail(name, "prop lost artwork or transparency");
+    }
 } // namespace
 
 int main() {
+    for (const std::string name : {"plaza_market", "plaza_sky", "plaza_night"}) {
+        checkBackground(name, 768, 432, true);
+    }
+    checkProp("plaza_sails", 104, 104);
+    checkProp("plaza_airship_cozy", 126, 73);
+    checkProp("plaza_wish_sky_lantern", 48, 82);
+
     for (const std::string id : {"light", "dark", "midnight", "retro90s"}) {
         // Hit regions should agree with the actual artwork across all four
         // themes. Include the inactive gaps between the three controls.
@@ -84,5 +106,5 @@ int main() {
             }
         }
     }
-    std::cout << "PASS libgd theme controls, search targets, backgrounds, transparent selections and previews\n";
+    std::cout << "PASS libgd plaza scenes, theme controls, search targets, backgrounds, transparent selections and previews\n";
 }

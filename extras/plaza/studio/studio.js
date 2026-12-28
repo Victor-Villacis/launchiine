@@ -4,6 +4,8 @@ const groups = [];
 let roster = [];
 const history = [];
 let revision = 0;
+let preparing = false;
+let readyRoster, writeCast;
 
 function icon(name) {
   const badge = document.createElement('span');
@@ -86,7 +88,9 @@ function paintRoster() {
   if (select('#label').textContent !== title) select('#label').textContent = title;
   select('#count').textContent = roster.length + ' / 8';
   select('#back').disabled = !history.length;
-  select('#download').disabled = select('#clear').disabled = !roster.length;
+  select('#clear').disabled = !roster.length;
+  select('#compatible').disabled = !roster.length;
+  prepareDownload();
 }
 
 function remember() {
@@ -182,9 +186,41 @@ select('#mix').onclick = () => {
   const pool = library.slice();
   update(Array.from({length: 8}, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]));
 };
-select('#download').onclick = () => {
-  const {world, still} = preview.get();
-  const data = pack(roster.map(p => p.data), world, still);
+// Only the latest selection can enable Save. Coalesce rapid changes to a
+// single outstanding job and skip compression when only the scene changed.
+async function prepareDownload() {
+  const button = select('#download');
+  if (roster === readyRoster) {
+    button.disabled = !roster.length;
+    return;
+  }
+  button.disabled = true;
+  if (preparing) return;
+  preparing = true;
+  try {
+    while (roster !== readyRoster) {
+      const selected = roster;
+      const images = selected.map(person => person.data);
+      let writer;
+      if (images.length) {
+        try {
+          writer = await prepareCast(images);
+        } catch {
+          writer = (world, still) => pack(images, world, still);
+          if (selected === roster) note('Compression unavailable. Saving a compatible pack.');
+        }
+      }
+      if (selected !== roster) continue;
+      readyRoster = selected;
+      writeCast = writer;
+    }
+  } finally {
+    preparing = false;
+    button.disabled = !roster.length || roster !== readyRoster;
+  }
+}
+
+function download(data) {
   const link = document.createElement('a');
   link.download = 'residents.lpr';
   link.href = URL.createObjectURL(new Blob([data], {type: 'application/octet-stream'}));
@@ -192,7 +228,19 @@ select('#download').onclick = () => {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
-  note('Save as residents.lpr. See How to use for the SD path.');
+  const size = (data.length / 1024).toFixed(1);
+  note('residents.lpr · ' + size + ' KiB · See How to use for the SD path.');
+}
+
+select('#download').onclick = () => {
+  if (!roster.length || roster !== readyRoster) return;
+  const {world, still} = preview.get();
+  download(writeCast(world, still));
+};
+select('#compatible').onclick = () => {
+  select('dialog').close();
+  const {world, still} = preview.get();
+  download(pack(roster.map(p => p.data), world, still));
 };
 select('#open').onclick = () => select('#file').click();
 select('#file').onchange = async event => {
@@ -201,8 +249,8 @@ select('#file').onchange = async event => {
   if (!file) return;
   const before = revision;
   try {
-    if (file.size > 196768) throw Error('Too large');
-    const saved = readPack(new Uint8Array(await file.arrayBuffer()));
+    if (file.size > packLimit) throw Error('Too large');
+    const saved = await openPack(new Uint8Array(await file.arrayBuffer()));
     const next = identify(saved.images, library);
     if (before !== revision) return note('Your mix changed. Open the file again to replace it.');
     update(next);

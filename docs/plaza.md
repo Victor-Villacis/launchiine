@@ -57,7 +57,7 @@ Choose a **scene**, pick a **cast** and toggle **motion**. The offline Studio sa
 
 1. Open `Plaza Studio.html` from the extracted **plaza-studio** Build artifact on your computer. Use the arrows above the characters to try Market Day, Sky Islands, Lantern Lane or Classic.
 2. Search or filter the 48 residents. Choose one to eight in order or take a whole set. **Shuffle** mixes them. **Undo** also restores the previous scene or motion choice.
-3. Leave motion on for a turning windmill, a drifting airship or a floating lantern. Turn it off to hold the entire plaza still. Choose **Save pack**. **Open pack** lets you edit a previously saved Studio lineup. The [pack guide](../extras/plaza/README.md) includes model credits.
+3. Leave motion on for a turning windmill, a drifting airship or a floating lantern. Turn it off to hold the entire plaza still. Choose **Save pack** for automatic lossless compression. **Open pack** lets you edit a previously saved Studio lineup. The [pack guide](../extras/plaza/README.md) includes model credits.
 4. With the matching launcher installed and the console off, place one pack at `wiiu/launchiine/residents.lpr`. Restart. Flick the right stick up, choose **Plaza setup → My character pack** and use **Living plaza on second screen**. Leave **Scene** on **From pack**.
 
 To try a scene without a computer, choose **Plaza setup → Scene** and pick any backdrop. This overrides the pack's backdrop for that library. It also works with Visitors, Arcade heroes and the mixed cast. **From pack** falls back to the original courtyard when there is no selected custom scene. The landscape appears on the companion screen. A grid background shows the walkers only. **Game details** turns the plaza off.
@@ -73,9 +73,11 @@ The TV composition leaves space for the game icons. Here are the same six reside
 Start with one to eight static PNGs you created or have permission to use, ideally full-body characters on a transparent background. Use Node 22.2 or later and ImageMagick 7 with the `magick` command available. From the repository root on your Mac, run the following with your own filenames.
 
 ```sh
-node tools/themes/pack-residents.mjs --output "$HOME/Desktop/residents.lpr" \
+node tools/themes/pack-residents.mjs --compact --output "$HOME/Desktop/residents.lpr" \
   "$HOME/Pictures/pilot.png" "$HOME/Pictures/explorer.png"
 ```
+
+The command uses the shared codec in `extras/plaza/studio/pack.mjs`. Run it from a repository checkout. Omit `--compact` for an LPR1 file compatible with earlier builds.
 
 Each PNG can use up to 16 MiB and 8,388,608 pixels, with a 4,096-pixel limit per side. The tool scales proportionally to fit 64 × 90, centers the artwork horizontally and leaves six transparent rows beneath the feet. Draw the subject close to the bottom of the source image to avoid floating characters. The input files stay unchanged. Use `--force` only to replace a previous output file.
 
@@ -83,7 +85,7 @@ Build in an existing local directory. The default safe output operation needs a 
 
 ### Compatibility
 
-The new build reads both LPR1 and LPR2. Studio saves LPR1 for **Classic** with motion on. Any other choice uses LPR2, which adds four bytes of scene settings. Before rolling back to the original Studio build, set **Scene → From pack** in each library and use an LPR1 pack. An explicit scene override requires quick-v7. **From pack** keeps the prior settings format.
+This build accepts LPR1, LPR2 and compressed LPR3. No conversion is required. **Save pack** and the packaged presets normally use LPR3. For the first Worlds launcher, use **How to use → Save compatible pack** to save without compression. For the original Studio build, choose **Classic** with motion on before using that button to get LPR1. Before rolling back to the original Studio build, also set **Scene → From pack** in each library. An explicit scene override requires quick-v7. **From pack** keeps the prior settings format.
 
 With **From pack**, the original **Visitors** choice keeps the previous quick-v1 through quick-v5 settings format, depending on the other options in use. Other casts write quick-v6. Before going back to a version that understands quick-v5, save **Visitors** in each affected library. For a quick-v4 build, also save **Game details**. Recovery skips all optional cast loading and keeps the saved preferences intact.
 
@@ -108,6 +110,36 @@ For Nintendo's 3D Miis and original plaza, open **ZL → System apps → WaraWar
 ## Before daily use
 
 On your console, compare Game details and Living plaza with the same user, USB drive, theme and audio settings. Check the [diagnostics](performance.md) after the library settles. Navigate a full page, a short last page, a folder and a search. Swap the screens twice, open and cancel a dialog, then close a known working game normally. Check that the same game is selected. Verify the active user's portrait after changing accounts. If motion feels uneven or controls lag, choose Game details and compare again.
+
+## Asset delivery measurements
+
+| Asset | Before | Compact build |
+| --- | ---: | ---: |
+| Three embedded plaza backdrops | 219,449 B | 108,710 B |
+| Backdrops including three props | 254,971 B | 144,232 B |
+| Menu executable in local release configuration | 4,532,667 B | 4,422,932 B |
+| Six extracted eight-person presets | 1,180,584 B | 480,667 B |
+| Eight-person Market Day browser export | 196,768 B | 85,971 B |
+
+The presets are 59% smaller **after extraction**. The previous ZIP and embedded editor catalog already compressed their contents. Savings apply to installed file size and the number of file bytes the loader requests. They do not predict the download size, console startup time or final GPU texture size.
+
+The three opaque PNGs now index the same colors. All 995,328 pixels matched the previous renders. With host libgd on Linux arm64, median decode and conversion for each background fell from 3.48–4.00 ms to 1.75–1.81 ms across 100 alternating samples per image after four warmups.
+
+On an M1 Pro Mac with system zlib, validation of already loaded eight-character packs took a median 0.010 ms for LPR2 and 0.278 ms for LPR3 with decompression. The corresponding P95 values were 0.021 and 0.594 ms. These figures use 720 samples per format across six sets and exclude storage and GPU work. Compressed input and decoded output briefly coexist on the worker. They each have a 196,768-byte upper bound, plus allocation alignment and zlib state. The compressed buffer is released before texture upload. No decompression runs on idle frames.
+
+### Raw and compressed packs in Cemu
+
+A second series tested the same Lantern Lane scene and cast in Cemu 2.6 on the Mac with 300 fixtures. Each run sampled 60 idle, 60 navigation and 80 dialog intervals. Cold and warm refer to the launcher icon cache. All five runs passed both simulated returns, cancellation, refused launch and clean exit.
+
+| Build and pack | Cache | Idle FPS | Navigation FPS | Dialog FPS | Longest navigation interval | Max navigation work before sync |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Previous build, LPR2 | Cold | 59.1 | 29.3 | 47.8 | 1,018 ms | 8.5 ms |
+| Compact build, LPR2 | Cold | 14.6 | 15.1 | 33.4 | 1,017 ms | 15.9 ms |
+| Compact build, LPR3 | Cold | 60.1 | 20.2 | 57.3 | 1,017 ms | 12.0 ms |
+| Compact build, LPR2 | Warm | 60.1 | 60.1 | 57.3 | 19.5 ms | 8.5 ms |
+| Compact build, LPR3 | Warm | 60.2 | 60.1 | 55.9 | 18.7 ms | 8.3 ms |
+
+Cold navigation included one-second stalls with both pack formats and the previous build. The timing gap exceeds the application's measured work before display synchronization. Its cause is unresolved. These short, variable runs cannot establish a frame-rate gain or predict physical hardware performance. Cold Cemu launch results should be compared again on hardware. The production build also loaded all three themed backgrounds with browser exports, restored the still choice with both formats and showed visitors for a truncated file.
 
 ## Scene performance samples
 

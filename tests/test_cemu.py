@@ -11,6 +11,14 @@ import zlib
 import cemu
 
 
+def resident_pack(version, scene=0, still=0):
+    """Single opaque 64 x 96 sprite in the legacy, scene or compressed format."""
+    image = struct.pack("<BBB9xHHBB", 0, 0, 2, 64, 96, 32, 40) + bytes([255]) * (64 * 96 * 4)
+    flags = b"" if version == 1 else bytes([scene, still, 0, 0])
+    header = struct.pack(">4sII", f"LPR{version}".encode(), 1, zlib.crc32(flags + image))
+    return header + flags + (zlib.compress(image) if version == 3 else image)
+
+
 class EmulatorTest(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -239,6 +247,8 @@ class EmulatorTest(unittest.TestCase):
         original = self.log.read_text()
         self.args.plaza = "companion"
         base = original + "View ready mode=2 motion=0 portrait=0\nPlaza world ready=1\n"
+        pack = self.prefs / "residents.lpr"
+        pack.write_bytes(resident_pack(1))
         for cast, code in (("heroes", 1), ("mixed", 2), ("custom", 3)):
             self.args.residents = cast
             data = cemu.preferences(self.args)
@@ -248,9 +258,12 @@ class EmulatorTest(unittest.TestCase):
             self.log.write_text(base)
             with self.assertRaisesRegex(ValueError, "residents ready"):
                 cemu.verify(self.args)
-            self.log.write_text(base + f"Plaza residents ready={code}\n")
+            self.log.write_text(base + f"Plaza residents ready={code} still=0\n")
             with redirect_stdout(io.StringIO()):
                 cemu.verify(self.args)
+        pack.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing custom pack"):
+            cemu.verify(self.args)
         self.log.write_text(base + "Plaza residents unavailable=3, using visitors\n")
         with self.assertRaisesRegex(ValueError, "fallback state"):
             cemu.verify(self.args)
@@ -264,26 +277,53 @@ class EmulatorTest(unittest.TestCase):
     def test_scene_precedence_and_required_prop(self):
         self.args.plaza = "companion"
         self.args.residents = "custom"
-        self.args.world = "market"
-        data = cemu.preferences(self.args)
-        self.assertTrue(data.startswith(b"quick-v7\n"))
-        self.assertIn(b"residents=custom\nworld=market\n", data)
-        (self.prefs / "quick-settings.txt").write_bytes(data)
-        (self.prefs / "residents.lpr").write_bytes(b"LPR2" + bytes(8) + bytes([3, 1, 0, 0]))
         base = self.log.read_text() + "View ready mode=2 motion=0\nPlaza residents ready=3 still=1\n"
-        self.log.write_text(base + "Plaza world ready=2\n")
-        with self.assertRaisesRegex(ValueError, "prop ready"):
-            cemu.verify(self.args)
-        self.log.write_text(base + "Plaza world ready=2\nPlaza prop ready=2\n")
-        with redirect_stdout(io.StringIO()):
-            cemu.verify(self.args)
-        self.args.world = "auto"
+        for version in (2, 3):
+            with self.subTest(version=version), redirect_stdout(io.StringIO()):
+                self.args.world = "market"
+                data = cemu.preferences(self.args)
+                self.assertTrue(data.startswith(b"quick-v7\n"))
+                self.assertIn(b"residents=custom\nworld=market\n", data)
+                (self.prefs / "quick-settings.txt").write_bytes(data)
+                (self.prefs / "residents.lpr").write_bytes(resident_pack(version, 3, 1))
+                self.log.write_text(base + "Plaza world ready=2\n")
+                with self.assertRaisesRegex(ValueError, "prop ready"):
+                    cemu.verify(self.args)
+                self.log.write_text(base + "Plaza world ready=2\nPlaza prop ready=2\n")
+                cemu.verify(self.args)
+                self.args.world = "auto"
+                (self.prefs / "quick-settings.txt").write_bytes(cemu.preferences(self.args))
+                with self.assertRaisesRegex(ValueError, "Expected world"):
+                    cemu.verify(self.args)
+                self.log.write_text(base + "Plaza world ready=4\nPlaza prop ready=4\n")
+                cemu.verify(self.args)
+
+    def test_background_pack_still_flag_required_without_landscape(self):
+        self.args.plaza = "background"
+        self.args.residents = "custom"
+        self.args.motion = True
         (self.prefs / "quick-settings.txt").write_bytes(cemu.preferences(self.args))
-        with self.assertRaisesRegex(ValueError, "Expected world"):
-            cemu.verify(self.args)
-        self.log.write_text(base + "Plaza world ready=4\nPlaza prop ready=4\n")
-        with redirect_stdout(io.StringIO()):
-            cemu.verify(self.args)
+        pack = self.prefs / "residents.lpr"
+        base = self.log.read_text() + "View ready mode=1 motion=1\nPlaza residents ready=3"
+        for version, still in ((1, 0), (2, 1), (3, 0), (3, 1)):
+            with self.subTest(version=version, still=still), redirect_stdout(io.StringIO()):
+                pack.write_bytes(resident_pack(version, 2, still))
+                self.log.write_text(base + f" still={still}\n")
+                cemu.verify(self.args)
+                for wrong in ("", f" still={1 - still}", f" still={still}\nPlaza residents ready=3 still={1 - still}"):
+                    self.log.write_text(base + wrong + "\n")
+                    with self.assertRaisesRegex(ValueError, "still flag"):
+                        cemu.verify(self.args)
+
+    def test_bad_pack_header_cannot_pass_as_legacy(self):
+        pack = self.prefs / "residents.lpr"
+        data = resident_pack(3, 3, 1)
+        for invalid in (data[:11], data[:15], b"LPR4" + data[4:], data[:4] + bytes(4) + data[8:],
+                        data[:12] + bytes([4, 0, 0, 0]), data[:12] + bytes([3, 2, 0, 0]),
+                        data[:12] + bytes([3, 0, 1, 0]), data[:12] + bytes([3, 0, 0, 1])):
+            pack.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError, "Invalid custom pack"):
+                cemu.pack_settings(pack)
 
     def test_fast_start_requires_interactive_grid_and_all_titles(self):
         original = self.log.read_text()
