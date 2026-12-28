@@ -163,6 +163,30 @@ namespace GamePicker {
             return titles.empty() ? 0 : titles.front();
         }
 
+        //! After a move, try the moved title, its former neighbor or its
+        //! destination folder in caller-supplied order, then the old focus.
+        uint64_t chooseFrom(const std::vector<uint64_t> &preferred, uint64_t fallback) const {
+            for (auto id : preferred) {
+                if (offset(id) >= 0) {
+                    return id;
+                }
+            }
+            return choose(fallback);
+        }
+
+        uint64_t neighborOf(uint64_t titleId) const {
+            const auto slot = offset(titleId);
+            if (slot < 0 || titles.size() < 2) {
+                return 0;
+            }
+            return (size_t) slot + 1 < titles.size() ? titles[slot + 1] : titles[slot - 1];
+        }
+
+        //! Keep one page for the empty grid, and no trailing blank page.
+        uint32_t pageCount() const {
+            return titles.empty() ? 1 : 1 + (titles.size() - 1) / PER_PAGE;
+        }
+
         bool onPage(uint64_t id, int32_t page) const {
             int32_t slot = offset(id);
             return slot >= 0 && slot / PER_PAGE == page;

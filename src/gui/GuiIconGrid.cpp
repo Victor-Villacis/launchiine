@@ -194,13 +194,14 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex, bool sortByNa
 }
 
 GuiIconGrid::~GuiIconGrid() {
-    containerMutex.lock();
-    for (auto const &x : gameInfoContainers) {
-        remove(x.second->button);
-        delete x.second;
+    {
+        std::lock_guard<std::recursive_mutex> guard(containerMutex);
+        for (auto const &x : gameInfoContainers) {
+            remove(x.second->button);
+            delete x.second;
+        }
+        gameInfoContainers.clear();
     }
-    gameInfoContainers.clear();
-    containerMutex.unlock();
 
     for (auto const &x : emptyButtons) {
         delete x;
@@ -262,28 +263,20 @@ void GuiIconGrid::setupFolders() {
         wanted.push_back(folder);
     }
 
+    std::lock_guard<std::recursive_mutex> guard(containerMutex);
     //! folders that were deleted
     for (auto it = folderInfos.begin(); it != folderInfos.end();) {
-        bool keep = false;
-        for (auto &folder : wanted) {
-            keep |= folder.id == it->first;
-        }
-        if (keep) {
+        if (std::any_of(wanted.begin(), wanted.end(), [id = it->first](const auto &folder) { return folder.id == id; })) {
             ++it;
             continue;
         }
         DEBUG_FUNCTION_LINE("Removing folder icon %016llX", it->first);
-        containerMutex.lock();
         auto container = gameInfoContainers.find(it->first);
         if (container != gameInfoContainers.end()) {
             remove(container->second->button);
             delete container->second;
             gameInfoContainers.erase(container);
         }
-        containerMutex.unlock();
-        positionMutex.lock();
-        position.erase(std::remove(position.begin(), position.end(), it->first), position.end());
-        positionMutex.unlock();
         if (currentFolder == it->first) {
             currentFolder = 0;
         }
@@ -294,7 +287,7 @@ void GuiIconGrid::setupFolders() {
         }
         delete it->second;
         it               = folderInfos.erase(it);
-        bResort          = true;
+        indexDirty       = true;
         bUpdatePositions = true;
     }
 
@@ -311,10 +304,7 @@ void GuiIconGrid::setupFolders() {
             info->titleId = folder.id;
             info->appType = (MCPAppType) 0;
         }
-        if (info->name != folder.name) {
-            info->name = folder.name;
-            bResort    = true;
-        }
+        info->name      = folder.name;
         info->imageData = image;
 
         GuiText *&label = folderLabels[folder.id];
@@ -327,44 +317,30 @@ void GuiIconGrid::setupFolders() {
         }
         label->setText(folder.name.c_str());
 
-        containerMutex.lock();
         auto existing = gameInfoContainers.find(folder.id);
-        bool exists   = existing != gameInfoContainers.end();
-        if (exists && existing->second->image != nullptr) {
-            existing->second->image->setImageData(image); // the color may have changed
-        }
-        containerMutex.unlock();
-        if (!exists) {
+        if (existing == gameInfoContainers.end()) {
             OnGameTitleAdded(info);
+        } else {
+            existing->second->updateImageData(); // the color may have changed
+            if (existing->second->refreshNames()) {
+                indexDirty = true;
+            }
         }
     }
-}
-
-bool GuiIconGrid::folderHasTitles(uint64_t folder) {
-    std::lock_guard<std::recursive_mutex> positionLock(positionMutex);
-    for (auto titleId : position) {
-        if (!Folders::isFolder(titleId) && Folders::folderOf(titleId) == folder) {
-            return true;
-        }
-    }
-    return false;
 }
 
 void GuiIconGrid::afterFolderChange(uint64_t preferredSelection, const std::vector<uint64_t> &alternatives) {
+    if (indexDirty) {
+        rebuildIndex();
+    }
     //! a folder that became empty closes
-    if (currentFolder != 0 && !folderHasTitles(currentFolder)) {
+    if (currentFolder != 0 && !library.hasTitles(currentFolder)) {
         preferredSelection = currentFolder;
         currentFolder      = 0;
     }
     rebuildLayout();
     bUpdatePositions = true;
-    for (auto titleId : alternatives) {
-        if (layout.offset(titleId) >= 0) {
-            preferredSelection = titleId;
-            break;
-        }
-    }
-    setSelectedGame(layout.choose(preferredSelection));
+    setSelectedGame(layout.chooseFrom(alternatives, preferredSelection));
     gameSelectionChanged(this, selectedGame);
 }
 
@@ -381,24 +357,17 @@ void GuiIconGrid::openFolder(uint64_t folder) {
 void GuiIconGrid::refreshFolders(const std::vector<uint64_t> &preferred) {
     setupFolders();
     folderTintFor = 0; // pick up a changed folder color
-    resortPositions();
-    bResort = false;
+    rebuildIndex();    // a move can change membership without changing any names
 
-    //! a folder that became empty closes
-    if (currentFolder != 0 && !folderHasTitles(currentFolder)) {
+    //! When moving the last title out, try to keep that title selected.
+    if (currentFolder != 0 && !library.hasTitles(currentFolder)) {
         currentFolder = 0;
     }
     afterFolderChange(selectedGame, preferred);
 }
 
 uint64_t GuiIconGrid::neighborOf(uint64_t titleId) {
-    const auto &ids = layout.ids();
-    for (size_t i = 0; i < ids.size(); i++) {
-        if (ids[i] == titleId) {
-            return i + 1 < ids.size() ? ids[i + 1] : (i > 0 ? ids[i - 1] : 0);
-        }
-    }
-    return 0;
+    return layout.neighborOf(titleId);
 }
 
 void GuiIconGrid::OnBackClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
@@ -478,85 +447,40 @@ void GuiIconGrid::setTitleText(const std::string &text) {
     gameTitle.setMaxWidth(MAX_WIDTH, GuiText::DOTTED);
 }
 
-//! System apps (System Settings, eShop, ...) first, then games, each group sorted by the
-//! full name.
-static bool isSystemTitle(const gameInfo *info) {
-    //! by title id: homebrew without splash screens reports a system app type
-    return isSystemTitleId(info->titleId);
+bool GuiIconGrid::GameInfoContainer::refreshNames() {
+    searchName = GamePicker::normalizeForSearch(info->name + " " + info->longName);
+    auto key   = GamePicker::normalizeForSearch(displayName(info));
+    if (key == sortName) {
+        return false;
+    }
+    sortName = std::move(key);
+    return true;
 }
 
-void GuiIconGrid::resortPositions() {
-    struct Entry {
-        int group; // 0 folders, 1 system apps, 2 everything else
-        std::string key;
-        uint64_t titleId;
-    };
-    std::vector<Entry> entries;
-    containerMutex.lock();
-    for (auto &x : gameInfoContainers) {
-        const gameInfo *info = x.second->info;
-        int group            = Folders::isFolder(x.first) ? 0 : (isSystemTitle(info) ? 1 : 2);
-        //! folders: System, Homebrew, then the user's folders by name
-        std::string key;
-        if (x.first == Folders::FOLDER_SYSTEM) {
-            key = "\x01";
-        } else if (x.first == Folders::FOLDER_HOMEBREW) {
-            key = "\x02";
-        } else {
-            key = group == 0 ? "\x03" + GamePicker::normalizeForSearch(info->name) : x.second->sortName;
-        }
-        entries.push_back({group, key, x.first});
+void GuiIconGrid::rebuildIndex() {
+    std::lock_guard<std::recursive_mutex> guard(containerMutex);
+    std::vector<GamePicker::Index::Entry> entries;
+    entries.reserve(gameInfoContainers.size());
+    for (const auto &item : gameInfoContainers) {
+        const auto id = item.first;
+        //! Use the ID, since homebrew without a splash can report a system app type.
+        entries.push_back({id, Folders::folderOf(id), isSystemTitleId(id), item.second->sortName});
     }
-    containerMutex.unlock();
-
-    std::sort(entries.begin(), entries.end(), [](const Entry &l, const Entry &r) {
-        if (l.group != r.group) {
-            return l.group < r.group;
-        }
-        if (l.key != r.key) {
-            return l.key < r.key;
-        }
-        return l.titleId < r.titleId;
-    });
-
-    std::vector<uint64_t> newPosition;
-    newPosition.reserve(entries.size());
-    for (auto &entry : entries) {
-        newPosition.push_back(entry.titleId);
-    }
-
-    positionMutex.lock();
-    position.swap(newPosition);
-    positionMutex.unlock();
+    library.rebuild(std::move(entries));
+    indexDirty = false;
 }
 
 bool GuiIconGrid::rebuildLayout() {
-    std::lock_guard<std::recursive_mutex> containerLock(containerMutex);
-    std::lock_guard<std::recursive_mutex> positionLock(positionMutex);
-    std::vector<uint64_t> result;
-    result.reserve(position.size());
-    if (isSearching()) {
-        //! Every matching title, including those inside folders.
-        for (auto titleId : position) {
-            if (Folders::isFolder(titleId)) {
-                continue;
-            }
-            auto it = gameInfoContainers.find(titleId);
-            if (it != gameInfoContainers.end() && query.matches(it->second->searchName, titleId, it->second->info->productCode)) {
-                result.push_back(titleId);
-            }
-        }
-    } else {
-        for (auto titleId : position) {
-            if (Folders::isFolder(titleId)) {
-                if (currentFolder == 0 && folderHasTitles(titleId)) {
-                    result.push_back(titleId);
-                }
-            } else if (Folders::folderOf(titleId) == currentFolder) {
-                result.push_back(titleId);
-            }
-        }
+    std::lock_guard<std::recursive_mutex> guard(containerMutex);
+    if (indexDirty) {
+        rebuildIndex();
     }
+    auto matches = [this](uint64_t id) {
+        auto it = gameInfoContainers.find(id);
+        return it != gameInfoContainers.end() && query.matches(it->second->searchName, id, it->second->info->productCode);
+    };
+    auto result  = isSearching() ? library.search(matches) : library.browse(currentFolder);
+    matchesDirty = false;
     if (!layout.replace(std::move(result))) {
         return false;
     }
@@ -619,42 +543,33 @@ uint64_t GuiIconGrid::getSelectedGame(void) {
 }
 
 void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
-    //! The loader appends titles. Existing gameInfo objects live until the loader stops
-    //! and the grids are destroyed, so only the vector needs to be copied under lock.
-    gameList->lock();
-    const auto titles = gameList->getFullGameList();
-    gameList->unlock();
-
-    containerMutex.lock();
-    positionMutex.lock();
-    const bool firstList = gameInfoContainers.empty();
-    std::set<uint64_t> present;
-    for (auto *info : titles) {
-        present.insert(info->titleId);
-        if (gameInfoContainers.find(info->titleId) == gameInfoContainers.end()) {
-            OnGameTitleAdded(info);
+    const auto titles = gameList->snapshot();
+    bool firstList;
+    {
+        std::lock_guard<std::recursive_mutex> guard(containerMutex);
+        firstList = gameInfoContainers.empty();
+        std::set<uint64_t> present;
+        for (auto *info : titles) {
+            present.insert(info->titleId);
+            if (gameInfoContainers.find(info->titleId) == gameInfoContainers.end()) {
+                OnGameTitleAdded(info);
+            }
         }
-    }
 
-    auto it = gameInfoContainers.begin();
-    while (it != gameInfoContainers.end()) {
-        if (!Folders::isFolder(it->first) && present.count(it->first) == 0) {
+        for (auto it = gameInfoContainers.begin(); it != gameInfoContainers.end();) {
+            if (Folders::isFolder(it->first) || present.count(it->first) != 0) {
+                ++it;
+                continue;
+            }
             DEBUG_FUNCTION_LINE("Removing %016llX", it->first);
             remove(it->second->button);
             delete it->second;
             it = gameInfoContainers.erase(it);
-        } else {
-            ++it;
         }
     }
 
-    positionMutex.unlock();
-    containerMutex.unlock();
-
     setupFolders();
-
-    bResort = false;
-    resortPositions();
+    indexDirty = true;
 
     //! Only the initial list should open the last launched title's folder. A search
     //! may select a title in another folder while USB titles are still appearing.
@@ -719,15 +634,15 @@ void GuiIconGrid::OnLaunchClick(GuiButton *button, const GuiController *controll
         folderOpened(this, titleId);
         return;
     }
-    containerMutex.lock();
-    auto it    = gameInfoContainers.find(titleId);
-    bool valid = it != gameInfoContainers.end() && it->second->info != nullptr;
-    containerMutex.unlock();
-    if (!valid) {
-        DEBUG_FUNCTION_LINE("Nothing selected (%016llX), ignoring launch", titleId);
-        return;
+    {
+        std::lock_guard<std::recursive_mutex> guard(containerMutex);
+        auto it = gameInfoContainers.find(titleId);
+        if (it == gameInfoContainers.end() || it->second->info == nullptr) {
+            DEBUG_FUNCTION_LINE("Nothing selected (%016llX), ignoring launch", titleId);
+            return;
+        }
+        DEBUG_FUNCTION_LINE("Tried to launch %s (%016llX)", it->second->info->name.c_str(), titleId);
     }
-    DEBUG_FUNCTION_LINE("Tried to launch %s (%016llX)", it->second->info->name.c_str(), titleId);
     gameLaunchClicked(this, titleId);
 }
 
@@ -783,19 +698,12 @@ void GuiIconGrid::OnGameTitleAdded(gameInfo *info) {
     button->pointedOff.connect(this, &GuiIconGrid::OnGameButtonPointedOff);
 
     GameInfoContainer *container = new GameInfoContainer(button, image, info);
-    container->searchName        = GamePicker::normalizeForSearch(info->name + " " + info->longName);
-    container->sortName          = GamePicker::normalizeForSearch(displayName(info));
+    container->refreshNames();
     setUpdateBadge(container, Updates::hasUpdate(info->titleId));
-    containerMutex.lock();
+    std::lock_guard<std::recursive_mutex> guard(containerMutex);
     gameInfoContainers[info->titleId] = container;
-    containerMutex.unlock();
-
-    positionMutex.lock();
-    position.push_back(info->titleId);
-    positionMutex.unlock();
-
-    bResort          = true;
-    bUpdatePositions = true;
+    indexDirty                        = true;
+    bUpdatePositions                  = true;
 }
 
 void GuiIconGrid::setUpdateBadge(GameInfoContainer *container, bool show) {
@@ -813,35 +721,26 @@ void GuiIconGrid::setUpdateBadge(GameInfoContainer *container, bool show) {
 
 void GuiIconGrid::OnGameTitleUpdated(gameInfo *info) {
     DEBUG_FUNCTION_LINE_VERBOSE("Updating infos of %016llX", info->titleId);
-    containerMutex.lock();
-    auto it                      = gameInfoContainers.find(info->titleId);
-    GameInfoContainer *container = it == gameInfoContainers.end() ? nullptr : it->second;
-
-    if (container != nullptr) {
-        container->updateImageData();
-        //! Most updates only deliver an icon. Re-sort if the name changed, or
-        //! if a short name or product code just changed the search result.
-        auto name             = displayName(info);
-        auto key              = GamePicker::normalizeForSearch(name);
-        container->searchName = GamePicker::normalizeForSearch(info->name + " " + info->longName);
-        if (key != container->sortName) {
-            container->sortName = std::move(key);
-            bResort             = true;
-        } else if (isSearching() && query.matches(container->searchName, info->titleId, info->productCode) != (layout.offset(info->titleId) >= 0)) {
-            bResort = true;
-        }
-        if (info->titleId == selectedGame) {
-            bubbleName = name;
-        }
+    std::lock_guard<std::recursive_mutex> guard(containerMutex);
+    auto it = gameInfoContainers.find(info->titleId);
+    if (it == gameInfoContainers.end()) {
+        return;
     }
-    containerMutex.unlock();
+    auto *container = it->second;
+    container->updateImageData();
+    if (container->refreshNames()) {
+        indexDirty = true;
+    } else if (isSearching() && query.matches(container->searchName, info->titleId, info->productCode) != (layout.offset(info->titleId) >= 0)) {
+        //! A new product code or short name only affects matching.
+        matchesDirty = true;
+    }
+    if (info->titleId == selectedGame) {
+        bubbleName = displayName(info);
+    }
 }
 
 void GuiIconGrid::process() {
-    if (bResort) {
-        bResort = false;
-        resortPositions();
-        //! A name or product code can change membership without changing the sort.
+    if (indexDirty || matchesDirty) {
         if (rebuildLayout()) {
             uint64_t previous = selectedGame;
             setSelectedGame(layout.choose(previous));
@@ -886,11 +785,10 @@ void GuiIconGrid::process() {
     uint32_t updates = Updates::generation();
     if (updates != updatesSeen) {
         updatesSeen = updates;
-        containerMutex.lock();
+        std::lock_guard<std::recursive_mutex> guard(containerMutex);
         for (auto const &x : gameInfoContainers) {
             setUpdateBadge(x.second, Updates::hasUpdate(x.first));
         }
-        containerMutex.unlock();
     }
     //! inside a folder or a search the bottom bar replaces the message line
     bool searching = isSearching();
@@ -959,7 +857,6 @@ void GuiIconGrid::update(GuiController *c) {
 
 void GuiIconGrid::updateButtonPositions() {
     std::lock_guard<std::recursive_mutex> containerLock(containerMutex);
-    std::lock_guard<std::recursive_mutex> positionLock(positionMutex);
     //! The arrows are only hidden on the first / last page, never disabled: a button that
     //! gets disabled while its trigger is held (L that just went to the first page) never
     //! sees the release, keeps the press and ignored L (or R, or a tap) afterwards.
@@ -986,12 +883,7 @@ void GuiIconGrid::updateButtonPositions() {
     //! main grid (which hides what is inside folders)
     const auto &ids = layout.ids();
 
-    uint32_t elementSize = ids.size();
-    uint32_t pages       = (elementSize / (MAX_COLS * MAX_ROWS)) + 1;
-    if (elementSize % (MAX_COLS * MAX_ROWS) == 0 && pages > 1) {
-        pages--;
-    }
-
+    const auto pages      = layout.pageCount();
     uint32_t emptyIconUse = 0;
 
     if (curPage < 0) {
@@ -1002,7 +894,6 @@ void GuiIconGrid::updateButtonPositions() {
     }
 
     targetLeftPosition = -curPage * PAGE_STRIDE;
-    pageCount          = pages;
 
     if ((uint32_t) curPage < (pages - 1)) {
         arrowRightButton.setVisible(true);
@@ -1082,17 +973,14 @@ void GuiIconGrid::draw(CVideo *pVideo) {
     }
     pVideo->setStencilRender(false);
 
-    containerMutex.lock();
-    positionMutex.lock();
+    std::lock_guard<std::recursive_mutex> guard(containerMutex);
     GuiFrame::draw(pVideo);
     drawIconOverlays(pVideo);
     drawPageDots(pVideo);
     drawNameBubble(pVideo);
-    positionMutex.unlock();
-    containerMutex.unlock();
 }
 
-//! containerMutex and positionMutex are held
+//! containerMutex is held
 void GuiIconGrid::drawIconOverlays(CVideo *pVideo) {
     float reach = getWidth() * 0.5f + 100.0f;
     GX2SetDepthOnlyControl(GX2_DISABLE, GX2_DISABLE, GX2_COMPARE_FUNC_ALWAYS);
@@ -1122,6 +1010,7 @@ void GuiIconGrid::drawIconOverlays(CVideo *pVideo) {
 
 //! page indicator at the top: one dot per page, the current one wider and cyan
 void GuiIconGrid::drawPageDots(CVideo *pVideo) {
+    const auto pageCount = layout.pageCount();
     if (pageCount <= 1) {
         return;
     }
@@ -1136,7 +1025,7 @@ void GuiIconGrid::drawPageDots(CVideo *pVideo) {
     }
 }
 
-//! containerMutex and positionMutex are held
+//! containerMutex is held
 void GuiIconGrid::drawNameBubble(CVideo *pVideo) {
     if (selectedGame == 0 || bubbleName.empty()) {
         return;

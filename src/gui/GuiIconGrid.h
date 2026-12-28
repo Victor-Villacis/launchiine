@@ -20,6 +20,7 @@
 #include "gui/GamePicker.h"
 #include "gui/GuiDragListener.h"
 #include "gui/GuiTitleBrowser.h"
+#include "gui/PickerIndex.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/logger.h"
 #include <gui/GuiParticleImage.h>
@@ -84,12 +85,14 @@ private:
     bool rebuildLayout();
     void navigate(GamePicker::Move direction);
 
-    //! alphabetical order (system apps first), recomputed when names change
-    void resortPositions();
+    //! The render thread rebuilds the index once for a batch of name changes.
+    GamePicker::Index library;
+    void rebuildIndex();
 
     void setTitleText(const std::string &text);
 
-    bool bResort                 = false;
+    bool indexDirty              = false;
+    bool matchesDirty            = false;
     uint32_t displayOrderVersion = 0;
 
     //! folder whose content is shown, 0 for the main grid
@@ -99,8 +102,6 @@ private:
 
     //! create / rename / remove the folder icons to match Folders
     void setupFolders();
-
-    bool folderHasTitles(uint64_t folder);
 
     //! after the folder content changed: valid selection, page and redraw
     void afterFolderChange(uint64_t preferredSelection, const std::vector<uint64_t> &alternatives = {});
@@ -185,7 +186,6 @@ private:
     void updateButtonPositions();
 
     int32_t curPage                 = 0;
-    uint32_t pageCount              = 1;
     GuiImageData *pageDotData       = nullptr;
     GuiImageData *pageDotActiveData = nullptr;
     GuiImage *pageDot               = nullptr;
@@ -216,6 +216,8 @@ private:
                 AsyncExecutor::pushForDelete(badge);
             }
         }
+
+        bool refreshNames();
 
         void updateImageData() {
             if (image != nullptr && info != nullptr && info->imageData != nullptr) {
@@ -271,10 +273,8 @@ private:
     bool noticeShown              = false;
     bool messageShown             = false;
 
-    std::recursive_mutex positionMutex;
     std::recursive_mutex containerMutex;
     std::map<uint64_t, GameInfoContainer *> gameInfoContainers;
-    std::vector<uint64_t> position;
     std::vector<uint64_t> visibleTitles;
 
     std::vector<GuiImage *> emptyIcons;

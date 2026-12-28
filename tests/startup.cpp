@@ -27,6 +27,65 @@ namespace {
     void check(bool pass, const std::string &what) {
         if (!pass) throw std::runtime_error(what + " at " + std::to_string(ms) + "ms");
     }
+    // The worker should follow a moving selection, including a filtered view
+    // that no longer shows every job. Change the view during a metadata read.
+    void verifyPagePriority() {
+        ms = 0;
+        files.clear();
+        scanLog.clear();
+        acps = counts = 0;
+        active = [] { return Scenario{49, 49, 0}; };
+        GameList loader;
+        std::vector<uint64_t> order, shown;
+        for (int i = 0; i < 49; ++i) order.push_back(gameId(i));
+        loader.setDisplayOrder(order);
+        loader.titleUpdated.fn = [&](gameInfo *item) { shown.push_back(item->titleId); };
+        step = [&] {
+            loader.pollEvents();
+            if (acps == 1) {
+                loader.setFocusTitle(gameId(47));
+                loader.setDisplayOrder({gameId(47), gameId(48), gameId(46)});
+            } else if (acps == 4) {
+                loader.setFocusTitle(gameId(31));
+                loader.setDisplayOrder(order);
+            }
+        };
+        check(loader.load(gameId(19)) == 49, "wrong priority run count");
+        step = {};
+        active = {};
+        loader.pollEvents();
+        std::vector<uint64_t> expected{gameId(15), gameId(47), gameId(48), gameId(46)};
+        for (int i = 30; i <= 45; ++i) expected.push_back(gameId(i));
+        for (int i = 16; i < 30; ++i) expected.push_back(gameId(i));
+        for (int i = 0; i < 15; ++i) expected.push_back(gameId(i));
+        check(shown == expected, "loader lost focus order or duplicated a job on reorder");
+    }
+
+    // A fully loaded worker can be several frames ahead of texture creation.
+    // The readiness marker must not overtake a paused or backlogged frame.
+    void verifyRenderBacklog() {
+        ms = counts = 0;
+        files.clear();
+        scanLog.clear();
+        active = [] { return Scenario{8, 8, 0}; };
+        GameList loader;
+        check(loader.load() == 8, "missing backlog entries");
+        active = {};
+        loader.setPaused(true);
+        loader.pollEvents();
+        check(loader.readyTitleCount() == 0 && GuiImageData::live == 0, "created textures while paused");
+        loader.setPaused(false);
+        for (int expected : {3, 6, 8}) {
+            loader.pollEvents();
+            check(GuiImageData::live == expected, "texture frame budget violated");
+            check(loader.readyTitleCount() == (expected == 8 ? 8u : 0u), "ready marker out of sequence");
+        }
+        auto items = loader.snapshot();
+        check(items.size() == 8 && items[0] == loader.getGameInfo(gameId(0)), "unstable snapshot address");
+        items.clear();
+        check(loader.size() == 8, "snapshot exposed mutable membership");
+    }
+
     size_t observed = 0;
     Result run(const Boot &b) {
         Result result;
@@ -50,6 +109,7 @@ namespace {
         assert(!isUsbTitle(probe) && std::strcmp(storageLabel(probe), "SD") == 0);
         observed = 0;
         loader.observeTitles = [](const MCPTitleListType *records, size_t count) {
+            assert(opens == 0);
             assert((records || !count) && count == static_cast<size_t>(scanLog.back().second.raw));
             ++observed;
         };
@@ -58,7 +118,7 @@ namespace {
         auto observe = [&](GameList *list) {
             std::vector<uint64_t> order;
             std::set<uint64_t> seen;
-            for (auto *item : list->getFullGameList()) {
+            for (auto *item : list->snapshot()) {
                 check(item != nullptr, "null item");
                 check(seen.insert(item->titleId).second, "duplicate visible title ID");
                 check(item->appType == MCP_APP_TYPE_GAME || item->appType == MCP_APP_TYPE_GAME_WII, "update/DLC leaked into menu");
@@ -126,7 +186,7 @@ namespace {
             check(pointers.size() == size_t(loader.size()), "menu update event incomplete");
             check(loader.readyTitleCount() == size_t(loader.size()), "not all titles declared ready after processing");
             check(ret == loader.size(), "load() returned stale initial count");
-            for (auto *item : loader.getFullGameList()) {
+            for (auto *item : loader.snapshot()) {
                 check(item->name == gameName(item->titleId), "missing title name");
                 check(item->imageData != nullptr, "missing icon");
                 check(cacheN.count(item->titleId) && cacheI.count(item->titleId), "missing entry in generated cache");
@@ -161,6 +221,8 @@ int main() {
     Scenario shortLog{340, 380, 16};
     Scenario fullLog{409, 508, 16};
     try {
+        verifyPagePriority();
+        verifyRenderBacklog();
         verify({"seed", fullLog, fullLog, 0});
         Boot warm{"warm-issue-4", shortLog, fullLog, 4000, -1, false, true};
         verify(warm);

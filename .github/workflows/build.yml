@@ -15,8 +15,13 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test discovery, picker, catalog, launches and menu restoration
+      - name: Test discovery, menu actions, picker, catalog, launches and menu restoration
         run: CXX=clang++ tests/run.sh
+      - name: Exercise real PNG and JPEG decoding with generated artwork
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libgd-dev
+          CXX=clang++ tests/run.sh covers
   clang-format:
     runs-on: ubuntu-latest
     steps:

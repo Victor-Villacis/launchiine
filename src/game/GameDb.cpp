@@ -1,5 +1,6 @@
 #include "GameDb.h"
 #include "CatalogArchive.h"
+#include "CoverQueue.h"
 #include "GameDbMatch.h"
 #include "fs/FSUtils.h"
 #include "utils/logger.h"
@@ -14,15 +15,16 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <deque>
 #include <functional>
 #include <future>
 #include <gd.h>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <nn/ac.h>
 #include <set>
-#include <sys/stat.h>
+#include <type_traits>
+#include <utility>
 #include <zlib.h>
 
 namespace {
@@ -48,15 +50,7 @@ namespace {
     bool forceRefresh = false, refreshing = false;
     std::map<std::string, int64_t> misses;          // worker only, per title instead of a global cooldown
     std::map<std::string, std::string> wantedNames; // key -> title name (matched when the id is unknown)
-    //! covers in memory, the most recently used at the back
-    //! at least the covers MainWindow prefetches (this page and the two next to it, 3 x 15):
-    //! with fewer, the prefetch pushed its own first covers out again and every page change
-    //! read the same covers from the SD card once more (about 650 KB each)
-    constexpr size_t COVER_CACHE_SIZE = 48;
-    std::deque<std::pair<std::string, std::shared_ptr<const GameDb::Cover>>> coverCache;
-    std::string coverRequest;           // the TV waits for this one
-    std::deque<std::string> prefetch;   // then these
-    std::set<std::string> coverMissing; // no cover: not on GameTDB, or could not be loaded this run
+    CoverQueue covers;
     //! covers GameTDB does not have (every address answered 404), kept on the SD card so they
     //! are not asked for again at every start; looked for again after RECHECK_SECONDS
     constexpr const char *MISSING_COVERS_FILE = "fs:/vol/external01/wiiu/launchiine/covers/missing.txt";
@@ -72,48 +66,67 @@ namespace {
         return std::string(COVER_DIR) + "/" + id + ".lcv";
     }
 
-    //! JPEG -> RGB565 at most COVER_MAX_W wide. File: "LCV1", width, height (u16), pixels.
+    // FSUtils returns DMA-aligned storage allocated with memalign. Keep its
+    // lifetime scoped to the copy into a string or the decoded cover.
+    using FileBuffer = std::unique_ptr<uint8_t[], decltype(&std::free)>;
+
+    FileBuffer loadBuffer(const char *path, uint32_t &size) {
+        uint8_t *raw = nullptr;
+        auto result  = FSUtils::LoadFileToMem(path, &raw, &size);
+        FileBuffer bytes(raw, &std::free);
+        if (result <= 0) {
+            bytes.reset();
+        }
+        return bytes;
+    }
+
+    bool loadFile(const char *path, std::string &out) {
+        uint32_t size = 0;
+        auto bytes    = loadBuffer(path, size);
+        if (!bytes) {
+            return false;
+        }
+        out.assign(reinterpret_cast<const char *>(bytes.get()), size);
+        return true;
+    }
+
+    //! JPEG/PNG -> RGB565 at most COVER_MAX_W wide. File: "LCV1", width, height (u16), pixels.
     constexpr int COVER_MAX_W = 480, COVER_MAX_H = 1024;
     //! frontOnly: a full box (back, spine, front side by side) is cut to its front, the right
     //! part (GameCube case: 136 mm front, 14 mm spine)
     std::shared_ptr<GameDb::Cover> jpegToCover(const std::string &jpeg, bool frontOnly = false) {
-        bool png       = jpeg.size() > 4 && (uint8_t) jpeg[0] == 0x89 && jpeg[1] == 'P';
-        gdImagePtr src = png ? gdImageCreateFromPngPtr((int) jpeg.size(), (void *) jpeg.data()) : gdImageCreateFromJpegPtr((int) jpeg.size(), (void *) jpeg.data());
-        if (src == nullptr) {
+        using Image = std::unique_ptr<std::remove_pointer_t<gdImagePtr>, decltype(&gdImageDestroy)>;
+        bool png    = jpeg.size() > 4 && (uint8_t) jpeg[0] == 0x89 && jpeg[1] == 'P';
+        Image image(png ? gdImageCreateFromPngPtr((int) jpeg.size(), (void *) jpeg.data()) : gdImageCreateFromJpegPtr((int) jpeg.size(), (void *) jpeg.data()), &gdImageDestroy);
+        if (!image) {
             return nullptr;
         }
-        int w = gdImageSX(src), h = gdImageSY(src);
+        int w = gdImageSX(image.get()), h = gdImageSY(image.get());
         if (w <= 0 || h <= 0 || w > 8192 || h > 8192) {
-            gdImageDestroy(src);
             return nullptr;
         }
         if (frontOnly && w > h) {
-            int frontW      = (int) (w * 136 / 286);
-            gdImagePtr part = gdImageCreateTrueColor(frontW, h);
-            if (part == nullptr) {
-                gdImageDestroy(src);
+            int frontW = w * 136 / 286;
+            Image front(gdImageCreateTrueColor(frontW, h), &gdImageDestroy);
+            if (!front) {
                 return nullptr;
             }
-            gdImageCopy(part, src, 0, 0, w - frontW, 0, frontW, h);
-            gdImageDestroy(src);
-            src = part;
-            w   = frontW;
+            gdImageCopy(front.get(), image.get(), 0, 0, w - frontW, 0, frontW, h);
+            image = std::move(front);
+            w     = frontW;
         }
-        gdImagePtr img = src;
         if (w > COVER_MAX_W) {
-            int nh = (int) ((int64_t) h * COVER_MAX_W / w);
-            img    = gdImageCreateTrueColor(COVER_MAX_W, nh);
-            if (img == nullptr) {
-                gdImageDestroy(src);
+            int nh = h * COVER_MAX_W / w;
+            Image scaled(gdImageCreateTrueColor(COVER_MAX_W, nh), &gdImageDestroy);
+            if (!scaled) {
                 return nullptr;
             }
-            gdImageCopyResampled(img, src, 0, 0, 0, 0, COVER_MAX_W, nh, w, h);
-            gdImageDestroy(src);
-            w = COVER_MAX_W;
-            h = nh;
+            gdImageCopyResampled(scaled.get(), image.get(), 0, 0, 0, 0, COVER_MAX_W, nh, w, h);
+            image = std::move(scaled);
+            w     = COVER_MAX_W;
+            h     = nh;
         }
         if (w <= 0 || h <= 0 || h > COVER_MAX_H) {
-            gdImageDestroy(img);
             return nullptr;
         }
         auto cover    = std::make_shared<GameDb::Cover>();
@@ -124,11 +137,10 @@ namespace {
         for (int y = 0; y < h; y++) {
             for (int x = 0; x < w; x++) {
                 // Small PNG covers may use a palette and have no true-color rows.
-                int c = gdImageGetTrueColorPixel(img, x, y);
+                int c = gdImageGetTrueColorPixel(image.get(), x, y);
                 *px++ = (uint16_t) (((gdTrueColorGetRed(c) >> 3) << 11) | ((gdTrueColorGetGreen(c) >> 2) << 5) | (gdTrueColorGetBlue(c) >> 3));
             }
         }
-        gdImageDestroy(img);
         return cover;
     }
 
@@ -145,23 +157,20 @@ namespace {
     }
 
     std::shared_ptr<GameDb::Cover> loadCover(const std::string &path) {
-        uint8_t *buffer = nullptr;
-        uint32_t size   = 0;
-        if (FSUtils::LoadFileToMem(path.c_str(), &buffer, &size) <= 0 || buffer == nullptr) {
+        uint32_t size = 0;
+        auto buffer   = loadBuffer(path.c_str(), size);
+        if (!buffer || size <= 8 || memcmp(buffer.get(), "LCV1", 4) != 0) {
             return nullptr;
         }
-        std::shared_ptr<GameDb::Cover> cover;
-        if (size > 8 && memcmp(buffer, "LCV1", 4) == 0) {
-            uint16_t w = (buffer[4] << 8) | buffer[5], h = (buffer[6] << 8) | buffer[7];
-            if (w > 0 && w <= COVER_MAX_W && h > 0 && h <= COVER_MAX_H && size == 8 + (uint32_t) w * h * 2) {
-                cover         = std::make_shared<GameDb::Cover>();
-                cover->width  = w;
-                cover->height = h;
-                cover->pixels.resize((size_t) w * h);
-                memcpy(cover->pixels.data(), buffer + 8, (size_t) w * h * 2);
-            }
+        uint16_t w = (buffer[4] << 8) | buffer[5], h = (buffer[6] << 8) | buffer[7];
+        if (w == 0 || w > COVER_MAX_W || h == 0 || h > COVER_MAX_H || size != 8 + (uint32_t) w * h * 2) {
+            return nullptr;
         }
-        free(buffer);
+        auto cover    = std::make_shared<GameDb::Cover>();
+        cover->width  = w;
+        cover->height = h;
+        cover->pixels.resize((size_t) w * h);
+        memcpy(cover->pixels.data(), buffer.get() + 8, (size_t) w * h * 2);
         return cover;
     }
 
@@ -215,13 +224,10 @@ namespace {
     }
 
     void loadCache(std::map<std::string, GameDb::Info> &out) {
-        uint8_t *buffer = nullptr;
-        uint32_t size   = 0;
-        if (FSUtils::LoadFileToMem(CACHE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
+        std::string text;
+        if (!loadFile(CACHE_FILE, text)) {
             return;
         }
-        std::string text((const char *) buffer, size);
-        free(buffer);
         size_t pos = 0;
         while (pos < text.size()) {
             size_t end = text.find('\n', pos);
@@ -338,14 +344,7 @@ namespace {
     }
 
     bool getArchive(const char *path, const std::string &url, std::string &zip) {
-        uint8_t *buffer = nullptr;
-        uint32_t size   = 0;
-        if (FSUtils::LoadFileToMem(path, &buffer, &size) > 0 && buffer != nullptr) {
-            zip.assign((const char *) buffer, size);
-            free(buffer);
-            return true;
-        }
-        return download(url, zip);
+        return loadFile(path, zip) || download(url, zip);
     }
 
     // Stream the larger Wii catalog. A record can span several inflate blocks.
@@ -510,15 +509,17 @@ namespace {
         return true;
     }
 
-    //! front cover, by region of the id (4th letter), larger first
+    // Metadata and artwork use the same retry policy. Ignore future
+    // timestamps if the console clock has moved backwards.
+    bool recentMiss(int64_t since, int64_t now) {
+        return since > 0 && since <= now && now - since < RECHECK_SECONDS;
+    }
+
     void loadMissingCovers(int64_t now) {
-        uint8_t *buffer = nullptr;
-        uint32_t size   = 0;
-        if (FSUtils::LoadFileToMem(MISSING_COVERS_FILE, &buffer, &size) < 0 || buffer == nullptr) {
+        std::string text;
+        if (!loadFile(MISSING_COVERS_FILE, text)) {
             return;
         }
-        std::string text((const char *) buffer, size);
-        free(buffer);
         size_t pos = 0, kept = 0;
         while (pos < text.size()) {
             size_t end = text.find('\n', pos);
@@ -533,8 +534,7 @@ namespace {
             }
             std::string id = line.substr(0, space);
             int64_t since  = strtoll(line.c_str() + space + 1, nullptr, 10);
-            //! a week later (or with a clock that went back) GameTDB is asked again
-            if (since > 0 && since <= now && now - since < RECHECK_SECONDS) {
+            if (recentMiss(since, now)) {
                 coverNotOnServer[id] = since;
                 kept++;
             }
@@ -624,7 +624,7 @@ namespace {
         std::set<std::string> ids;
         for (const auto &game : library) {
             auto miss   = misses.find(game.first);
-            bool recent = miss != misses.end() && miss->second > 0 && now >= miss->second && now - miss->second < RECHECK_SECONDS;
+            bool recent = miss != misses.end() && recentMiss(miss->second, now);
             if (force || (!data.count(game.first) && !recent)) {
                 wantedNames.insert(game);
                 ids.insert(game.first);
@@ -638,7 +638,7 @@ namespace {
             coverNotOnServer.clear();
             saveMissingCovers();
             std::lock_guard<std::mutex> guard(lock);
-            coverMissing.clear();
+            covers.retryMissing();
         }
         wiiIncomplete = false;
         Metadata fresh;
@@ -661,14 +661,33 @@ namespace {
         std::lock_guard<std::mutex> guard(lock);
         for (const auto &id : ids) {
             if (coverSource(infos, id) != coverSource(data, id)) {
-                coverMissing.erase(id);
-                coverCache.erase(std::remove_if(coverCache.begin(), coverCache.end(), [&](const auto &x) { return x.first == id; }), coverCache.end());
+                covers.invalidate(id);
             }
             auto info = data.find(id);
             if (info != data.end()) {
                 infos[id] = info->second;
             }
         }
+    }
+
+    // Resolve the catalog ID before constructing a file path. Only an
+    // unambiguous HTTP miss is persisted across sessions.
+    CoverQueue::Image resolveCover(const std::string &source) {
+        if (source.empty()) {
+            return nullptr;
+        }
+        const std::string file = coverFile(source.rfind("wii/", 0) == 0 ? "wii-" + source.substr(4) : source);
+        auto image             = loadCover(file);
+        if (image || networkFailed || coverNotOnServer.count(source)) {
+            return image;
+        }
+        bool notOnServer = false;
+        image            = downloadCover(source, file, notOnServer);
+        if (notOnServer) {
+            coverNotOnServer[source] = time(nullptr);
+            saveMissingCovers();
+        }
+        return image;
     }
 
     void run() {
@@ -680,76 +699,42 @@ namespace {
             infos = data;
             changeCounter++;
         }
-        // New library snapshots take priority over speculative cover downloads.
+        // Take one job under lock. A new snapshot can change cover IDs, so
+        // resolve it before taking more requests from the cover queue.
         while (!stopRequested) {
-            std::string id;
+            Library library;
+            bool force = false;
+            std::string key;
             {
                 std::unique_lock<std::mutex> guard(lock);
-                auto cached = [](const std::string &key) {
-                    for (auto &entry : coverCache) {
-                        if (entry.first == key) {
-                            return true;
-                        }
+                while (!stopRequested && pendingGames.empty()) {
+                    key = covers.takeNext();
+                    if (!key.empty()) {
+                        break;
                     }
-                    return coverMissing.count(key) != 0;
-                };
-                while (!prefetch.empty() && cached(prefetch.front())) {
-                    prefetch.pop_front();
+                    wake.wait(guard);
                 }
-                wake.wait(guard, [&] { return stopRequested || !pendingGames.empty() || (!coverRequest.empty() && !cached(coverRequest)) || !prefetch.empty(); });
                 if (stopRequested) {
                     break;
                 }
                 if (!pendingGames.empty()) {
-                    Library library;
                     library.swap(pendingGames);
-                    refreshing   = true;
-                    bool force   = forceRefresh;
-                    forceRefresh = false;
-                    guard.unlock();
-                    refresh(library, force, data);
-                    guard.lock();
-                    refreshing = false;
-                    changeCounter++;
-                    continue;
-                }
-                if (!coverRequest.empty() && !cached(coverRequest)) {
-                    id = coverRequest;
-                } else if (!prefetch.empty()) {
-                    id = prefetch.front();
-                    prefetch.pop_front();
-                    if (cached(id)) {
-                        continue;
-                    }
-                } else {
-                    continue;
+                    refreshing = true;
+                    force      = std::exchange(forceRefresh, false);
                 }
             }
 
-            const std::string source = coverSource(data, id);
-            bool notOnServer         = false;
-            std::shared_ptr<GameDb::Cover> cover;
-            if (!source.empty()) {
-                const std::string file = coverFile(source.rfind("wii/", 0) == 0 ? "wii-" + source.substr(4) : source);
-                cover                  = loadCover(file);
-                if (!cover && !networkFailed && !coverNotOnServer.count(source)) {
-                    cover = downloadCover(source, file, notOnServer);
-                }
-            }
-            if (notOnServer) {
-                coverNotOnServer[source] = time(nullptr);
-                saveMissingCovers();
-            }
-            std::lock_guard<std::mutex> guard(lock);
-            if (!cover) {
-                coverMissing.insert(id);
+            if (!library.empty()) {
+                refresh(library, force, data);
+                std::lock_guard<std::mutex> guard(lock);
+                refreshing = false;
+                changeCounter++;
             } else {
-                coverCache.emplace_back(id, cover);
-                while (coverCache.size() > COVER_CACHE_SIZE) {
-                    coverCache.pop_front();
-                }
+                auto image = resolveCover(coverSource(data, key));
+                std::lock_guard<std::mutex> guard(lock);
+                covers.publish(key, std::move(image));
+                changeCounter++;
             }
-            changeCounter++;
         }
     }
 } // namespace
@@ -825,10 +810,7 @@ void GameDb::stop() {
         forceRefresh = refreshing = networkFailed = false;
         misses.clear();
         coverNotOnServer.clear();
-        coverMissing.clear();
-        coverCache.clear();
-        coverRequest.clear();
-        prefetch.clear();
+        covers = CoverQueue{};
         infos.clear();
     }
 }
@@ -844,34 +826,18 @@ bool GameDb::get(const std::string &id, Info &out) {
 }
 
 GameDb::CoverState GameDb::getCover(const std::string &id, std::shared_ptr<const Cover> &out) {
-    if (id.empty()) {
-        return CoverState::None;
-    }
     std::lock_guard<std::mutex> guard(lock);
-    for (auto it = coverCache.begin(); it != coverCache.end(); ++it) {
-        if (it->first == id) {
-            out = it->second;
-            //! most recently used to the back
-            auto entry = *it;
-            coverCache.erase(it);
-            coverCache.push_back(entry);
-            return CoverState::Ready;
-        }
+    auto request = covers.request(id, out);
+    if (request.wakeWorker) {
+        wake.notify_one();
     }
-    if (coverMissing.count(id) != 0) {
-        return CoverState::None;
-    }
-    if (coverRequest != id) {
-        coverRequest = id;
-        wake.notify_all();
-    }
-    return CoverState::Pending;
+    return request.state;
 }
 
 void GameDb::prefetchCovers(const std::vector<std::string> &ids) {
     std::lock_guard<std::mutex> guard(lock);
-    prefetch.assign(ids.begin(), ids.end());
-    wake.notify_all();
+    covers.prefetch(ids);
+    wake.notify_one();
 }
 
 uint32_t GameDb::generation() {

@@ -123,16 +123,24 @@ CURLcode curl_easy_perform(CURL *c) {
 
 #ifndef USE_SYSTEM_GD
 // The pixel fixture only exercises post-decode handling. No real codec is used.
-struct FakeImage {};
+struct FakeImage {
+    static inline int live = 0;
+    int width, height;
+    FakeImage(int w = 1, int h = 1) : width(w), height(h) { ++live; }
+    ~FakeImage() { --live; }
+};
 using gdImagePtr = FakeImage *;
 gdImagePtr gdImageCreateFromJpegPtr(int n, void *data) {
-    return std::string((char *) data, n) == "red" ? new FakeImage : nullptr;
+    std::string sample((char *) data, n);
+    if (sample == "wide") return new FakeImage(800, 400);
+    if (sample == "tall") return new FakeImage(400, 1025);
+    return sample == "red" ? new FakeImage : nullptr;
 }
 gdImagePtr gdImageCreateFromPngPtr(int n, void *data) {
     return std::string((char *) data, n) == "\x89PNGfixture" ? new FakeImage : nullptr;
 }
-int gdImageSX(gdImagePtr) { return 1; }
-int gdImageSY(gdImagePtr) { return 1; }
+int gdImageSX(gdImagePtr image) { return image->width; }
+int gdImageSY(gdImagePtr image) { return image->height; }
 void gdImageDestroy(gdImagePtr ptr) { delete ptr; }
 gdImagePtr gdImageCreateTrueColor(int, int) { return nullptr; }
 void gdImageCopy(gdImagePtr, gdImagePtr, int, int, int, int, int, int) { std::abort(); }

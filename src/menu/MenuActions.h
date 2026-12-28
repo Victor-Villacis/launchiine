@@ -1,0 +1,44 @@
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <string>
+#include <utility>
+#include <vector>
+
+// A dialog owns its commands. Bind values when presenting each label so
+// optional rows, duplicate names and later library changes cannot shift them.
+class MenuActions {
+public:
+    using Action = std::function<void()>;
+
+    void add(std::string label, Action action) {
+        rows.push_back({std::move(label), std::move(action)});
+    }
+
+    std::vector<std::string> labels() const {
+        std::vector<std::string> result;
+        result.reserve(rows.size());
+        for (const auto &row : rows) {
+            result.push_back(row.label);
+        }
+        return result;
+    }
+
+    // Consume the whole dialog before invoking a command. The action may
+    // immediately open another dialog or queue a keyboard prompt.
+    Action take(int32_t index) {
+        auto choices = std::exchange(rows, {});
+        if (index < 0 || (size_t) index >= choices.size()) {
+            return {};
+        }
+        return std::move(choices[index].action);
+    }
+
+private:
+    struct Row {
+        std::string label;
+        Action action;
+    };
+    std::vector<Row> rows;
+};

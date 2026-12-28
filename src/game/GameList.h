@@ -1,6 +1,7 @@
 #ifndef GAME_LIST_H_
 #define GAME_LIST_H_
 
+#include "TitleId.h"
 #include <atomic>
 #include <coreinit/cache.h>
 #include <coreinit/mcp.h>
@@ -9,6 +10,7 @@
 #include <deque>
 #include <gui/GuiImageData.h>
 #include <gui/sigslot.h>
+#include <memory>
 #include <mutex>
 #include <stdint.h>
 #include <string>
@@ -24,17 +26,6 @@ typedef struct _gameInfo {
     GuiImageData *imageData;
     MCPTitleListType mcpInfo; // as reported by MCP_TitleList, needed to launch homebrew
 } gameInfo;
-
-//! Homebrew (.rpx/.wuhb in sd:/wiiu/apps) added by the Aroma homebrew_on_menu plugin
-static inline bool isHomebrewTitle(uint64_t titleId) {
-    return (titleId >> 32) == 0x0005000F;
-}
-
-//! System Settings, eShop, Miiverse, ... (00050010, 00050030)
-static inline bool isSystemTitleId(uint64_t titleId) {
-    uint32_t upper = titleId >> 32;
-    return upper == 0x00050010 || upper == 0x00050030;
-}
 
 //! MCP can abbreviate the indexed device to "usb" or "mlc". Homebrew
 //! paths are virtual and must not be counted as installed games on NAND.
@@ -84,7 +75,9 @@ public:
     using SnapshotObserver         = void (*)(const MCPTitleListType *, size_t);
     SnapshotObserver observeTitles = nullptr;
 
-    uint32_t nameRevision() const {
+    //! Render thread only. First reads are covered by readyTitleCount().
+    //! Track later corrections independently, even during the next USB batch.
+    uint32_t readyNameRevision() const {
         return namesChanged;
     }
 
@@ -93,10 +86,8 @@ public:
     ~GameList();
 
     int32_t size() {
-        lock();
-        int32_t res = fullGameList.size();
-        unlock();
-        return res;
+        std::lock_guard<std::mutex> guard(listLock);
+        return (int32_t) fullGameList.size();
     }
 
     int32_t gameCount() {
@@ -108,22 +99,15 @@ public:
     }
 
     gameInfo *operator[](int32_t i) {
-        lock();
-        gameInfo *res = nullptr;
-        if (i >= 0 && i < (int32_t) fullGameList.size()) {
-            res = fullGameList[i];
-        }
-        unlock();
-        return res;
+        std::lock_guard<std::mutex> guard(listLock);
+        return i >= 0 && (size_t) i < fullGameList.size() ? fullGameList[i].get() : nullptr;
     }
 
     gameInfo *getGameInfo(uint64_t titleId);
 
-    void clear();
-
-    std::vector<gameInfo *> &getFullGameList(void) {
-        return fullGameList;
-    }
+    //! Render thread only. Copy membership under lock. Titles belong to this
+    //! list and stay at stable addresses until the menu is destroyed.
+    std::vector<gameInfo *> snapshot() const;
 
     //! Worker thread only. Returns early once stopLoading() was called.
     //! Details are loaded starting at the page that holds priorityTitleId, then outwards
@@ -159,7 +143,8 @@ public:
     //! Order of the icons on screen, so the loader can work page by page
     void setDisplayOrder(const std::vector<uint64_t> &order) {
         std::lock_guard<std::mutex> guard(focusLock);
-        displayOrder = order;
+        displayOrder  = order;
+        layoutChanged = true;
     }
 
     std::vector<uint64_t> getDisplayOrder() {
@@ -171,20 +156,15 @@ public:
     sigslot::signal1<gameInfo *> titleUpdated;
     sigslot::signal1<gameInfo *> titleAdded;
 
-    void lock() {
-        _lock.lock();
-    }
+private:
+    class Loader;
 
-    void unlock() {
-        _lock.unlock();
-    }
-
-protected:
     struct PendingEvent {
         enum Type {
             LIST_CHANGED,
             DETAILS_READY,
             TITLE_UPDATED,
+            NAME_REFRESHED,
         } type;
         gameInfo *info          = nullptr;
         std::string name        = "";
@@ -200,9 +180,8 @@ protected:
 
     void queueEvent(PendingEvent &&event);
 
-    std::vector<gameInfo *> fullGameList;
-
-    std::recursive_mutex _lock;
+    std::vector<std::unique_ptr<gameInfo>> fullGameList;
+    mutable std::mutex listLock;
 
     std::mutex pendingLock;
     std::vector<PendingEvent> pendingEvents;
@@ -221,6 +200,7 @@ protected:
     std::mutex focusLock;
     uint64_t focusTitle = 0;
     std::vector<uint64_t> displayOrder;
+    bool layoutChanged = false;
 };
 
 #endif

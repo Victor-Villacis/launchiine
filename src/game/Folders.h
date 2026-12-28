@@ -44,6 +44,17 @@ namespace Folders {
     //! user folders, in creation order
     std::vector<UserFolder> userFolders();
 
+    //! Folder names occupy one tab-delimited field. Leave search input alone.
+    inline std::string cleanName(std::string text) {
+        for (char &c : text) {
+            if (c == '\t' || c == '\r' || c == '\n') {
+                c = ' ';
+            }
+        }
+        const auto first = text.find_first_not_of(' ');
+        return first == std::string::npos ? "" : text.substr(first, text.find_last_not_of(' ') - first + 1);
+    }
+
     //! returns the id of the new folder
     uint64_t createFolder(const std::string &name);
 

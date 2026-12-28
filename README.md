@@ -161,6 +161,10 @@ $u = New-Object System.Net.Sockets.UdpClient 4405; $ep = New-Object System.Net.I
 ```
 Builds made with `make VERBOSE=1` additionally log every title, texture and a render heartbeat.
 
+### Development and tests
+
+See the [library and menu architecture](docs/architecture.md) for component responsibilities, event ordering and the tests for each change. The [host and console test plan](docs/usb-startup.md) explains how to exercise the loader, search, catalog, menu commands, title handoff and rollback.
+
 ### Building
 With Docker (nothing else needed on the host):
 ```
