@@ -22,10 +22,10 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(startup library picker launch restore updates gamedb catalog) ;;
+    all) cases=(startup library picker menu launch restore updates gamedb catalog) ;;
     threaded) cases=(threaded updates catalog); check=thread ;;
-    startup|library|picker|launch|restore|updates|gamedb|catalog|covers) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|startup|library|picker|launch|restore|updates|gamedb|catalog|covers]" >&2; exit 2 ;;
+    startup|library|picker|menu|launch|restore|updates|gamedb|catalog|covers) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|startup|library|picker|menu|launch|restore|updates|gamedb|catalog|covers]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"

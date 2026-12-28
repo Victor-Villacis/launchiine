@@ -21,6 +21,7 @@
 #include "KeyboardHelper.h"
 #include "ListMenuFrame.h"
 #include "MainDrcButtonsFrame.h"
+#include "MenuActions.h"
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
@@ -187,7 +188,12 @@ private:
     //! Y: move a title / rename or delete a user folder
     void OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleId);
 
-    void openListMenu(const std::string &title, const std::vector<std::string> &options);
+    bool dialogActive() const;
+    void openListMenu(const std::string &title, MenuActions actions, int32_t selection = 0);
+    void openFolderSettings(uint64_t folder, uint64_t neighbor);
+    void openFolderColors(uint64_t folder);
+    void confirmDeleteFolder(uint64_t folder, uint64_t neighbor);
+    void requestCatalogRefresh();
 
     void closeListMenu();
 
@@ -195,12 +201,14 @@ private:
 
     void OnListMenuCancelled(ListMenuFrame *menu);
 
-    void moveTitle(uint64_t titleId, uint64_t folder);
+    void moveTitle(uint64_t titleId, uint64_t folder, uint64_t neighbor);
 
     //! refresh both screens and select the first visible of preferred
     void refreshFolderViews(const std::vector<uint64_t> &preferred, const std::string &message);
 
-    std::string titleName(uint64_t titleId);
+    using FolderNameAction = std::function<void(const std::string &)>;
+    void requestFolderName(FolderNameAction action);
+    void processKeyboard();
 
     void openTextKeyboard(int32_t maxTextLength);
 
@@ -248,23 +256,8 @@ private:
 
     AccountSelectFrame *accountFrame = nullptr;
 
-    enum class MenuKind { None,
-                          MoveTitle,
-                          FolderOptions,
-                          FolderColor,
-                          ConfirmDelete,
-                          Settings,
-                          WiiDisplay };
-    enum class KeyboardPurpose { Search,
-                                 NewFolder,
-                                 RenameFolder };
-    //! special destination in the "Move to" menu
-    static constexpr uint64_t NEW_FOLDER = 1;
-    //! actions of the folder settings menu (kept in menuDestinations)
-    static constexpr uint64_t FOLDER_ACTION_COLOR  = 1;
-    static constexpr uint64_t FOLDER_ACTION_RENAME = 2;
-    static constexpr uint64_t FOLDER_ACTION_DELETE = 3;
-
+    MenuActions menuActions;
+    FolderNameAction onFolderName;
     ListMenuFrame *listMenu = nullptr;
     //! TV: cover and description of the selected game (X puts the icon grid on the TV instead)
     class TvInfoFrame *tvInfo = nullptr;
@@ -272,21 +265,15 @@ private:
     bool reportRefresh        = false;
     TitleCatalog catalog;
     void updateTvInfo(uint64_t titleId);
-    MenuKind menuKind     = MenuKind::None;
-    uint64_t menuTarget   = 0; // the title or folder the menu is about
-    uint64_t menuNeighbor = 0; // selected after the title moved away
-    std::vector<uint64_t> menuDestinations;
-    KeyboardPurpose keyboardPurpose  = KeyboardPurpose::Search;
-    int32_t pendingKeyboardFrames    = 0; // open the keyboard after the A press is released
-    int32_t pendingKeyboardMaxLength = -1;
-    GuiFrame *userFrame              = nullptr;
-    GuiButton *userButton            = nullptr;
-    GuiImageData *userMiiData        = nullptr;
-    GuiImage *userMiiImage           = nullptr;
-    GuiImageData *userFrameData      = nullptr;
-    GuiImage *userFrameImage         = nullptr;
-    GuiImageData *onlineBadgeData    = nullptr;
-    GuiImage *onlineBadgeImage       = nullptr;
+    int32_t pendingKeyboardFrames = 0; // open the keyboard after the A press is released
+    GuiFrame *userFrame           = nullptr;
+    GuiButton *userButton         = nullptr;
+    GuiImageData *userMiiData     = nullptr;
+    GuiImage *userMiiImage        = nullptr;
+    GuiImageData *userFrameData   = nullptr;
+    GuiImage *userFrameImage      = nullptr;
+    GuiImageData *onlineBadgeData = nullptr;
+    GuiImage *onlineBadgeImage    = nullptr;
     GuiTrigger userTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
     GuiTrigger userWpadTrigger{GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A};
     GuiTrigger userXTrigger{GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_X, true};
@@ -316,15 +303,11 @@ private:
     bool badgeWiiRemote     = false;
     //! controller used last: -1 GamePad, 0-3 wireless (the keyboard follows it)
     int32_t lastWpadChannel = -1;
-    //! folder open when the ZL menu was opened (it offers the folder settings)
-    uint64_t menuFolder = 0;
     void setBadgeController(bool wiiRemote);
     GuiFrame *makeBadge(GuiImage *&image, GuiText *&text, int32_t alignment, float x, float y);
     std::vector<GuiFrame *> badgeFrames;
     GuiTrigger swapTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
-    bool launchInProgress = false;
-    //! options of the open "Select a display option" menu (WiiDisplay::Option values)
-    std::vector<int32_t> wiiDisplayOptions;
+    bool launchInProgress  = false;
     uint32_t inputCooldown = 0;
 };
 

@@ -48,6 +48,7 @@
 #include <nn/acp/title.h>
 #include <sys/stat.h>
 #include <sysapp/launch.h>
+#include <utility>
 
 MainWindow::MainWindow(int32_t w, int32_t h)
     : width(w), height(h), gameClickSound(Resources::GetSound("game_click.mp3")), mainSwitchButtonFrame(nullptr), currentTvFrame(nullptr), currentDrcFrame(nullptr) {
@@ -344,52 +345,46 @@ void MainWindow::process() {
         }
     }
 
+    processKeyboard();
+}
+
+void MainWindow::requestFolderName(FolderNameAction action) {
+    onFolderName          = std::move(action);
+    pendingKeyboardFrames = 10; // wait for the button that chose the action to be released
+}
+
+void MainWindow::processKeyboard() {
     if (pendingKeyboardFrames > 0 && --pendingKeyboardFrames == 0) {
-        openTextKeyboard(pendingKeyboardMaxLength);
+        openTextKeyboard(32);
+    }
+    // The keyboard still needs checkResult during its fade-out.
+    if (!keyboardInstance || !keyboardInstance->isReady() || !keyboardInstance->checkResult()) {
+        return;
     }
 
-    if (keyboardInstance != nullptr && keyboardInstance->isReady()) {
-        //! must run every frame, also while the keyboard is fading out
-        if (keyboardInstance->checkResult()) {
-            std::string result = keyboardInstance->getResult();
-            bool confirmed     = keyboardInstance->wasConfirmed();
+    currentTvFrame->clearState(GuiElement::STATE_DISABLED);
+    currentDrcFrame->clearState(GuiElement::STATE_DISABLED);
+    mainSwitchButtonFrame->clearState(GuiElement::STATE_DISABLED);
+    inputCooldown   = 15;
+    auto submitName = std::exchange(onFolderName, {});
+    if (!keyboardInstance->wasConfirmed()) {
+        return;
+    }
 
-            currentTvFrame->clearState(GuiElement::STATE_DISABLED);
-            currentDrcFrame->clearState(GuiElement::STATE_DISABLED);
-            mainSwitchButtonFrame->clearState(GuiElement::STATE_DISABLED);
-            inputCooldown = 15;
-
-            if (keyboardPurpose == KeyboardPurpose::Search) {
-                if (confirmed) {
-                    DEBUG_FUNCTION_LINE("Search filter: \"%s\"", result.c_str());
-                    currentTvFrame->setFilter(result);
-                    if (currentDrcFrame != currentTvFrame) {
-                        currentDrcFrame->setFilter(result);
-                    }
-                    gameList.setFocusTitle((gridOnTv ? currentTvFrame : currentDrcFrame)->getSelectedGame());
-                }
-            } else {
-                //! folder names: one line, no surrounding spaces
-                std::string name;
-                for (char c : result) {
-                    name += (c == '\t' || c == '\n' || c == '\r') ? ' ' : c;
-                }
-                name.erase(0, name.find_first_not_of(' '));
-                name.erase(name.find_last_not_of(' ') + 1);
-
-                if (!confirmed || name.empty()) {
-                    // nothing to do
-                } else if (keyboardPurpose == KeyboardPurpose::NewFolder) {
-                    uint64_t folder = Folders::createFolder(name);
-                    moveTitle(menuTarget, folder);
-                } else {
-                    Folders::renameFolder(menuTarget, name);
-                    refreshFolderViews({menuTarget}, "Renamed to \"" + name + "\"");
-                }
-            }
-            keyboardPurpose = KeyboardPurpose::Search;
+    const auto result = keyboardInstance->getResult();
+    if (submitName) {
+        const auto name = Folders::cleanName(result);
+        if (!name.empty()) {
+            submitName(name);
         }
+        return;
     }
+    DEBUG_FUNCTION_LINE("Search filter: \"%s\"", result.c_str());
+    currentTvFrame->setFilter(result);
+    if (currentDrcFrame != currentTvFrame) {
+        currentDrcFrame->setFilter(result);
+    }
+    gameList.setFocusTitle((gridOnTv ? currentTvFrame : currentDrcFrame)->getSelectedGame());
 }
 
 bool MainWindow::isKeyboardOpen() const {
@@ -429,7 +424,7 @@ void MainWindow::update(GuiController *controller) {
     }
 
     //! buttons for every controller (Pro Controller / Wii Remote too, without a GamePad)
-    bool idle = accountFrame == nullptr && listMenu == nullptr && !isKeyboardOpen() && pendingKeyboardFrames == 0 && !launchInProgress && !isInputBlocked();
+    bool idle = !dialogActive() && !isInputBlocked();
     if (idle && currentDrcFrame != nullptr && tvInfo != nullptr) {
         if (controller->data.buttons_d & GuiTrigger::BUTTON_X) {
             //! back to the GamePad: the TV shows the game info again (not the ZR mirror)
@@ -810,10 +805,10 @@ void MainWindow::OnGameListFilterButtonClicked(GuiElement *element) {
         return;
     }
 
-    if (listMenu != nullptr || accountFrame != nullptr || isInputBlocked() || pendingKeyboardFrames > 0) {
+    if (dialogActive() || isInputBlocked()) {
         return;
     }
-    keyboardPurpose = KeyboardPurpose::Search;
+    onFolderName = {};
     openTextKeyboard(-1);
 }
 
@@ -829,7 +824,7 @@ void MainWindow::openTextKeyboard(int32_t maxTextLength) {
             return;
         }
     }
-    keyboardPurpose = KeyboardPurpose::Search;
+    onFolderName = {};
 }
 
 void MainWindow::OnLayoutSwitchEffectFinish(GuiElement *element) {
@@ -886,15 +881,14 @@ void MainWindow::OnCloseEffectFinish(GuiElement *element) {
     AsyncExecutor::pushForDelete(element);
 }
 
+bool MainWindow::dialogActive() const {
+    return listMenu || accountFrame || launchInProgress || isKeyboardOpen() || pendingKeyboardFrames > 0;
+}
+
 void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
-    if (listMenu != nullptr || accountFrame != nullptr || launchInProgress || isKeyboardOpen() || pendingKeyboardFrames > 0) {
+    if (dialogActive()) {
         return;
     }
-    menuKind = MenuKind::Settings;
-    //! inside a folder: its settings too, for controllers that can't tap the wrench
-    GuiTitleBrowser *grid = gridOnTv ? currentTvFrame : currentDrcFrame;
-    menuFolder            = grid != nullptr ? grid->getCurrentFolder() : 0;
-    std::string theme     = Theme::isDark() ? "Light theme" : "Dark theme";
     size_t games = 0, usb = 0;
     for (const auto *info : gameList.snapshot()) {
         if (TitleCatalog::eligible(info->titleId)) {
@@ -905,11 +899,29 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     std::string header = std::to_string(games) + " games   ·   " + std::to_string(usb) + " USB";
     std::string db     = GameDb::busy() ? "Checking GameTDB" : "Refresh GameTDB";
     db += "  (" + std::to_string(catalog.matched()) + "/" + std::to_string(games) + ")";
-    std::vector<std::string> options = {"System Settings", "Original Wii U Menu", theme, db};
-    if (menuFolder != 0) {
-        options.insert(options.begin(), "Folder settings");
+    MenuActions options;
+    auto *grid        = gridOnTv ? currentTvFrame : currentDrcFrame;
+    const auto folder = grid ? grid->getCurrentFolder() : 0;
+    if (folder != 0) {
+        options.add("Folder settings", [this, folder] {
+            OnFolderMenuRequested(gridOnTv ? currentTvFrame : currentDrcFrame, folder);
+        });
     }
-    openListMenu(header, options);
+    options.add("System Settings", [this] { openSystemSettings(); });
+    options.add("Original Wii U Menu", [this] { openOriginalMenu(); });
+    options.add(Theme::isDark() ? "Light theme" : "Dark theme", [this] { switchTheme(); });
+    options.add(db, [this] { requestCatalogRefresh(); });
+    openListMenu(header, std::move(options));
+}
+
+void MainWindow::requestCatalogRefresh() {
+    if (GameDb::busy()) {
+        showNotice("GameTDB lookup in progress");
+        return;
+    }
+    catalog.sync(gameList, true);
+    reportRefresh = catalog.size() > 0;
+    showNotice(reportRefresh ? "Refreshing game details and missing covers" : "Waiting for game details");
 }
 
 namespace {
@@ -1037,65 +1049,83 @@ void MainWindow::connectFolderSignals() {
     }
 }
 
-std::string MainWindow::titleName(uint64_t titleId) {
-    if (Folders::isFolder(titleId)) {
-        return Folders::folderName(titleId);
-    }
-    const auto *info = gameList.getGameInfo(titleId);
-    return info ? info->name : "";
-}
-
 void MainWindow::OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleId) {
-    if (listMenu != nullptr || accountFrame != nullptr || launchInProgress || isKeyboardOpen() || pendingKeyboardFrames > 0) {
+    if (!element || dialogActive()) {
         return;
     }
-    menuTarget   = titleId;
-    menuNeighbor = element->neighborOf(titleId);
-    menuDestinations.clear();
-
+    const auto neighbor = element->neighborOf(titleId);
     if (Folders::isFolder(titleId)) {
-        //! like the Wii U Menu's folder settings; the built-in folders only change color
-        menuKind                        = MenuKind::FolderOptions;
-        std::vector<std::string> labels = {"Change color"};
-        menuDestinations.push_back(FOLDER_ACTION_COLOR);
-        if (Folders::isUserFolder(titleId)) {
-            labels.emplace_back("Rename");
-            menuDestinations.push_back(FOLDER_ACTION_RENAME);
-            labels.emplace_back("Delete folder");
-            menuDestinations.push_back(FOLDER_ACTION_DELETE);
-        }
-        openListMenu("Folder settings: " + Folders::folderName(titleId), labels);
+        openFolderSettings(titleId, neighbor);
         return;
     }
 
-    menuKind         = MenuKind::MoveTitle;
-    uint64_t current = Folders::folderOf(titleId);
-    uint64_t natural = Folders::naturalFolder(titleId);
-    std::vector<std::string> labels;
+    MenuActions options;
+    auto destination = [&](const std::string &label, uint64_t folder) {
+        options.add(label, [this, titleId, folder, neighbor] { moveTitle(titleId, folder, neighbor); });
+    };
+    const auto current = Folders::folderOf(titleId);
+    const auto natural = Folders::naturalFolder(titleId);
     if (current != 0) {
-        menuDestinations.push_back(0);
-        labels.emplace_back("Main grid");
+        destination("Main grid", 0);
     }
-    if (natural != 0 && current != natural) {
-        menuDestinations.push_back(natural);
-        labels.push_back(Folders::folderName(natural) + " folder");
+    if (natural != 0 && natural != current) {
+        destination(Folders::folderName(natural) + " folder", natural);
     }
-    for (auto &folder : Folders::userFolders()) {
+    for (const auto &folder : Folders::userFolders()) {
         if (folder.id != current) {
-            menuDestinations.push_back(folder.id);
-            labels.push_back(folder.name);
+            destination(folder.name, folder.id);
         }
     }
-    menuDestinations.push_back(NEW_FOLDER);
-    labels.emplace_back("New folder...");
-
-    std::string name = titleName(titleId);
-    openListMenu(name.empty() ? "Move to" : "Move \"" + name + "\" to", labels);
+    options.add("New folder...", [this, titleId, neighbor] {
+        requestFolderName([this, titleId, neighbor](const std::string &name) {
+            moveTitle(titleId, Folders::createFolder(name), neighbor);
+        });
+    });
+    const auto *info = gameList.getGameInfo(titleId);
+    openListMenu(!info || info->name.empty() ? "Move to" : "Move \"" + info->name + "\" to", std::move(options));
 }
 
-void MainWindow::openListMenu(const std::string &title, const std::vector<std::string> &options) {
+void MainWindow::openFolderSettings(uint64_t folder, uint64_t neighbor) {
+    MenuActions options;
+    options.add("Change color", [this, folder] { openFolderColors(folder); });
+    if (Folders::isUserFolder(folder)) {
+        options.add("Rename", [this, folder] {
+            requestFolderName([this, folder](const std::string &name) {
+                Folders::renameFolder(folder, name);
+                refreshFolderViews({folder}, "Renamed to \"" + name + "\"");
+            });
+        });
+        options.add("Delete folder", [this, folder, neighbor] { confirmDeleteFolder(folder, neighbor); });
+    }
+    openListMenu("Folder settings: " + Folders::folderName(folder), std::move(options));
+}
+
+void MainWindow::openFolderColors(uint64_t folder) {
+    MenuActions options;
+    for (const auto &choice : Folders::colorChoices()) {
+        options.add(choice.name, [this, folder, rgb = choice.rgb] {
+            Folders::setFolderColor(folder, rgb);
+            refreshFolderViews({folder}, "");
+        });
+    }
+    openListMenu("Color of " + Folders::folderName(folder), std::move(options));
+}
+
+void MainWindow::confirmDeleteFolder(uint64_t folder, uint64_t neighbor) {
+    MenuActions options;
+    const auto name = Folders::folderName(folder);
+    options.add("Delete (games go to the main grid)", [this, folder, neighbor, name] {
+        Folders::deleteFolder(folder);
+        refreshFolderViews({neighbor}, "Deleted the folder \"" + name + "\"");
+    });
+    options.add("Cancel", {});
+    openListMenu("Delete \"" + name + "\"?", std::move(options));
+}
+
+void MainWindow::openListMenu(const std::string &title, MenuActions actions, int32_t selection) {
     closeListMenu();
-    listMenu = new ListMenuFrame(width, height, title, options);
+    menuActions = std::move(actions);
+    listMenu    = new ListMenuFrame(width, height, title, menuActions.labels(), selection);
     listMenu->optionChosen.connect(this, &MainWindow::OnListMenuChosen);
     listMenu->cancelled.connect(this, &MainWindow::OnListMenuCancelled);
     append(listMenu);
@@ -1109,118 +1139,30 @@ void MainWindow::closeListMenu() {
     listMenu->cancelled.disconnect(this);
     remove(listMenu);
     AsyncExecutor::pushForDelete(listMenu);
-    listMenu = nullptr;
+    listMenu    = nullptr;
+    menuActions = {};
     //! the A/B press that closed the menu must not reach the grid
     inputCooldown = 15;
 }
 
 void MainWindow::OnListMenuCancelled(ListMenuFrame *menu) {
-    closeListMenu();
-    menuKind = MenuKind::None;
-}
-
-void MainWindow::OnListMenuChosen(ListMenuFrame *menu, int32_t index) {
-    MenuKind kind = menuKind;
-    closeListMenu();
-    menuKind = MenuKind::None;
-
-    switch (kind) {
-        case MenuKind::MoveTitle: {
-            if (index < 0 || index >= (int32_t) menuDestinations.size()) {
-                return;
-            }
-            uint64_t destination = menuDestinations[index];
-            if (destination == NEW_FOLDER) {
-                keyboardPurpose          = KeyboardPurpose::NewFolder;
-                pendingKeyboardMaxLength = 32;
-                pendingKeyboardFrames    = 10;
-            } else {
-                moveTitle(menuTarget, destination);
-            }
-            break;
-        }
-        case MenuKind::FolderOptions: {
-            if (index < 0 || index >= (int32_t) menuDestinations.size()) {
-                return;
-            }
-            uint64_t action = menuDestinations[index];
-            if (action == FOLDER_ACTION_COLOR) {
-                menuKind = MenuKind::FolderColor;
-                std::vector<std::string> names;
-                for (auto &choice : Folders::colorChoices()) {
-                    names.emplace_back(choice.name);
-                }
-                openListMenu("Color of " + Folders::folderName(menuTarget), names);
-            } else if (action == FOLDER_ACTION_RENAME) {
-                keyboardPurpose          = KeyboardPurpose::RenameFolder;
-                pendingKeyboardMaxLength = 32;
-                pendingKeyboardFrames    = 10;
-            } else {
-                menuKind = MenuKind::ConfirmDelete;
-                openListMenu("Delete \"" + Folders::folderName(menuTarget) + "\"?", {"Delete (games go to the main grid)", "Cancel"});
-            }
-            break;
-        }
-        case MenuKind::WiiDisplay: {
-            if (index < 0 || index >= (int32_t) wiiDisplayOptions.size()) {
-                return;
-            }
-            auto option = (WiiDisplay::Option) wiiDisplayOptions[index];
-            if (!WiiDisplay::apply(option)) {
-                DEBUG_FUNCTION_LINE("Could not apply the Wii display option");
-                showNotice("Display setting unavailable. Using the system default.");
-            } else {
-                WiiDisplay::saveChoice(menuTarget, option);
-            }
-            startLaunch(menuTarget);
-            break;
-        }
-        case MenuKind::Settings:
-            if (menuFolder != 0) {
-                if (index == 0) {
-                    OnFolderMenuRequested(gridOnTv ? currentTvFrame : currentDrcFrame, menuFolder);
-                    break;
-                }
-                index--;
-            }
-            if (index == 0) {
-                openSystemSettings();
-            } else if (index == 1) {
-                openOriginalMenu();
-            } else if (index == 2) {
-                switchTheme();
-            } else if (index == 3) {
-                if (GameDb::busy()) {
-                    showNotice("GameTDB lookup in progress");
-                } else {
-                    catalog.sync(gameList, true);
-                    reportRefresh = catalog.size() > 0;
-                    showNotice(reportRefresh ? "Refreshing game details and missing covers" : "Waiting for game details");
-                }
-            }
-            break;
-        case MenuKind::FolderColor: {
-            auto &choices = Folders::colorChoices();
-            if (index < 0 || index >= (int32_t) choices.size()) {
-                return;
-            }
-            Folders::setFolderColor(menuTarget, choices[index].rgb);
-            refreshFolderViews({menuTarget}, "");
-            break;
-        }
-        case MenuKind::ConfirmDelete:
-            if (index == 0) {
-                std::string name = Folders::folderName(menuTarget);
-                Folders::deleteFolder(menuTarget);
-                refreshFolderViews({menuNeighbor}, "Deleted the folder \"" + name + "\"");
-            }
-            break;
-        default:
-            break;
+    if (menu == listMenu) {
+        closeListMenu();
     }
 }
 
-void MainWindow::moveTitle(uint64_t titleId, uint64_t folder) {
+void MainWindow::OnListMenuChosen(ListMenuFrame *menu, int32_t index) {
+    if (menu != listMenu) {
+        return;
+    }
+    auto action = menuActions.take(index);
+    closeListMenu();
+    if (action) {
+        action();
+    }
+}
+
+void MainWindow::moveTitle(uint64_t titleId, uint64_t folder, uint64_t neighbor) {
     uint64_t source = Folders::folderOf(titleId);
     Folders::moveTo(titleId, folder);
     DEBUG_FUNCTION_LINE("Moved %016llX from %016llX to %016llX", titleId, source, folder);
@@ -1228,7 +1170,7 @@ void MainWindow::moveTitle(uint64_t titleId, uint64_t folder) {
     std::string message = folder == 0 ? "Moved to the main grid" : "Moved to \"" + Folders::folderName(folder) + "\"";
     //! still visible (e.g. search results): keep it selected; otherwise the title next to it,
     //! or the folder it went into
-    refreshFolderViews({titleId, menuNeighbor, folder}, message);
+    refreshFolderViews({titleId, neighbor, folder}, message);
 }
 
 void MainWindow::refreshFolderViews(const std::vector<uint64_t> &preferred, const std::string &message) {
@@ -1279,7 +1221,7 @@ void MainWindow::OnGameSelectionChange(GuiTitleBrowser *element, uint64_t select
 }
 
 void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t titleID) {
-    if (launchInProgress || listMenu != nullptr || accountFrame != nullptr || isKeyboardOpen() || pendingKeyboardFrames > 0 || (element && isInputBlocked())) {
+    if (dialogActive() || (element && isInputBlocked())) {
         //! A pressed twice, or touch + button in the same frame, or a menu is open
         DEBUG_FUNCTION_LINE("Launch already in progress, ignoring %016llX", titleID);
         return;
@@ -1304,26 +1246,27 @@ bool MainWindow::askWiiDisplay(uint64_t titleId) {
     }
     bool gamePad = WiiDisplay::supportsGamePad(titleId);
     auto options = WiiDisplay::optionsFor(gamePad);
-    std::vector<std::string> labels;
-    wiiDisplayOptions.clear();
+    MenuActions choices;
     int32_t selection = 0;
     WiiDisplay::Option last;
     bool hasLast = WiiDisplay::lastChoice(titleId, last);
     for (size_t i = 0; i < options.size(); i++) {
-        labels.push_back(WiiDisplay::label(options[i]));
-        wiiDisplayOptions.push_back((int32_t) options[i]);
-        if (hasLast && options[i] == last) {
+        const auto option = options[i];
+        if (hasLast && option == last) {
             selection = (int32_t) i;
         }
+        choices.add(WiiDisplay::label(option), [this, titleId, option] {
+            if (WiiDisplay::apply(option)) {
+                WiiDisplay::saveChoice(titleId, option);
+            } else {
+                DEBUG_FUNCTION_LINE("Could not apply the Wii display option");
+                showNotice("Display setting unavailable. Using the system default.");
+            }
+            startLaunch(titleId);
+        });
     }
     DEBUG_FUNCTION_LINE("Wii title %016llX (GamePad %d): asking for the display option", titleId, gamePad);
-    menuKind   = MenuKind::WiiDisplay;
-    menuTarget = titleId;
-    closeListMenu();
-    listMenu = new ListMenuFrame(width, height, "Select a display option", labels, selection);
-    listMenu->optionChosen.connect(this, &MainWindow::OnListMenuChosen);
-    listMenu->cancelled.connect(this, &MainWindow::OnListMenuCancelled);
-    append(listMenu);
+    openListMenu("Select a display option", std::move(choices), selection);
     return true;
 }
 
