@@ -11,6 +11,8 @@ python3 -B tests/test_cemu.py
 python3 tests/cemu.py prepare "$HOME/Launchiine-test-317" --rpx ./men.rpx
 ```
 
+For timing comparisons, add `--single-window` to prepare and verify if opening both host windows causes long pauses. This changes only the disposable profile's `open_pad` setting. The launcher still renders both surfaces. Keep the host window count the same when comparing builds. Repeat with the default profile to inspect the actual TV and GamePad views together.
+
 1. Use a separate copy of Cemu with [portable mode support](https://github.com/cemu-project/Cemu/blob/v2.6/src/gui/CemuApp.cpp). On macOS put the copy of `Cemu.app` inside the new folder alongside `portable` and `launch`. Keep your normal Cemu app and profile separate.
 2. Use an offline test environment. The script disables emulator update checks and Discord presence, but it does not block network access. The menu can still try to fetch version lists and GameTDB records. The offline test expects these requests to fail.
 3. Launch the wrapped executable from that copy. For macOS use the commands below. Confirm that the MLC path and log are inside the test directory. Stop if Cemu uses a different profile. Other platforms need a portable build with the same folder layout.
