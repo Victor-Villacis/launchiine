@@ -8,7 +8,6 @@
 #include <cstdlib>
 #include <malloc.h>
 #include <map>
-#include <set>
 #include <string_view>
 
 namespace {
@@ -245,26 +244,6 @@ void Folders::deleteFolder(uint64_t folder) {
     sColors.erase(folder);
     DEBUG_FUNCTION_LINE("Deleted folder %016llX", folder);
     save();
-}
-
-void Folders::deleteEmptyFolders(const std::vector<uint64_t> &titles) {
-    load();
-    std::set<uint64_t> used;
-    for (auto titleId : titles) {
-        auto it = sMoved.find(titleId);
-        if (it != sMoved.end()) {
-            used.insert(it->second);
-        }
-    }
-    std::vector<uint64_t> empty;
-    for (auto &f : sUserFolders) {
-        if (used.count(f.id) == 0) {
-            empty.push_back(f.id);
-        }
-    }
-    for (auto id : empty) {
-        deleteFolder(id);
-    }
 }
 
 std::string Folders::folderName(uint64_t folder) {

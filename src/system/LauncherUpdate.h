@@ -110,6 +110,13 @@ namespace LauncherUpdate {
             return !absent(directory() + "previous.rpx") || !absent(directory() + "previous.wps");
         }
 
+        // A recovery marker may be mid-transfer or unreadable. Only enable
+        // the updater when all three paths are confirmed absent.
+        bool hasRecoveryMarker() const {
+            return !absent(root + "/launchiine/safe-mode.txt") || !absent(root + "/launchiine/restore-men.txt") ||
+                   !absent(root + "/environments/aroma/men.rpx.launchiine-off");
+        }
+
         bool read(Package &package) const {
             auto *file = fopen((directory() + "manifest.txt").c_str(), "rb");
             if (!file) return false;
@@ -131,10 +138,11 @@ namespace LauncherUpdate {
             const auto plugin    = aroma + "plugins/launchiine_helper.wps";
             const auto oldMenu   = stage + "previous.rpx";
             const auto oldPlugin = stage + "previous.wps";
-            if (!absent(root + "/launchiine/restore-men.txt") || !absent(menu + ".launchiine-off") ||
-                hasPrevious() || !validFile(menu, false) || !validFile(plugin, true)) return Result::Blocked;
+            if (hasPrevious() || !validFile(menu, false) || !validFile(plugin, true)) return Result::Blocked;
             if (!validFile(stage + "men.rpx", false, &package.menu) ||
                 !validFile(stage + "launchiine_helper.wps", true, &package.plugin)) return Result::Invalid;
+            // Recheck after the potentially slow CRC scan, before any moves.
+            if (hasRecoveryMarker()) return Result::Blocked;
             const std::pair<std::string, std::string> steps[] = {
                     {menu, oldMenu},
                     {plugin, oldPlugin},

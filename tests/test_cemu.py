@@ -55,6 +55,20 @@ class EmulatorTest(unittest.TestCase):
         (self.prefs / "icons.bin").write_bytes(icons)
         (self.prefs / "names.txt").write_text("".join(names))
 
+    def test_single_window_only_changes_host_presentation(self):
+        default = (self.profile / "settings.xml").read_text()
+        self.assertIn("<open_pad>true</open_pad>", default)
+        self.args.root = self.root.parent / "one-window"
+        self.args.single_window = True
+        with redirect_stdout(io.StringIO()):
+            cemu.prepare(self.args)
+        other = self.args.root / "portable"
+        self.assertEqual((other / "settings.xml").read_text(),
+                         default.replace("<open_pad>true", "<open_pad>false"))
+        for file in other.rglob("*"):
+            if file.is_file() and file.name != "settings.xml":
+                self.assertEqual(file.read_bytes(), (self.profile / file.relative_to(other)).read_bytes())
+
     def library_profile(self):
         # macOS /var may be a symlink. Use the same direct local paths required by the compiler.
         self.args.root = self.root.parent.resolve() / "library"

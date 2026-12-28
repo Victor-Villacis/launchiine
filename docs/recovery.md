@@ -10,6 +10,10 @@
 
 ## Recovering a preference file
 
-Quick settings are scoped to the active shared or personal directory. Launchiine verifies the staged bytes, rechecks the current file and retains one readable revision in `quick-settings.prev` where possible. It reads that revision if a rename was interrupted. An unreadable or malformed primary with a valid previous copy opens read-only. Inspect both files with the console powered off before removing a damaged primary. A newer, unrecognized format may simply require the newer launcher.
+Quick settings are scoped to the active shared or personal directory. Launchiine verifies the staged bytes, rechecks the current file and retains one readable revision in `quick-settings.prev` where possible. It reads that revision if a rename was interrupted. If the primary file is present but damaged, the launcher can read the previous shared settings in read-only mode. For personal settings, that fallback also requires an intact `personal=1` line at the start of the current file. A torn header, an unreadable file or an opt-out leaves the older personal history hidden. Inspect both files with the console powered off before removing a damaged primary. A newer, unrecognized format may simply require the newer launcher.
 
 Privacy changes such as clearing history can discard the previous revision. The journal is limited to quick settings. It cannot guarantee FAT power-loss durability, restore missing saves or repair files outside this directory. A partial staged file is never treated as committed. Do not remove unknown files to force a save.
+
+## Before applying an update
+
+The updater checks for `launchiine/safe-mode.txt`, `launchiine/restore-men.txt` and `environments/aroma/men.rpx.launchiine-off` under `sd:/wiiu/`. Even a partial or unreadable marker blocks the update. The updater checks again after verifying the staged pair and before renaming either file. Finish recovery first and avoid concurrent FTP writes while updating. These checks cannot lock out another writer or make a FAT rename sequence atomic.

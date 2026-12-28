@@ -6,7 +6,7 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 for header in gui/sounds/SoundHandler.hpp sndcore2/core.h coreinit/{cache,dynload,mcp,memexpheap,memheap,thread,time,userconfig}.h \
-    nn/{pdm,act}.h nn/acp/{nn_acp_types,title}.h malloc.h glm/glm.hpp gui/{GuiController,GuiElement,GuiImageData,sigslot}.h \
+    nn/{pdm,act}.h nn/acp/{nn_acp_types,title}.h malloc.h glm/glm.hpp gui/{GuiController,GuiElement,GuiImageData,GuiSound,sigslot}.h \
     common/common.h utils/{AsyncExecutor,TgaUtils,logger}.h fs/FSUtils.h \
     coreinit/title.h sysapp/{launch,switch,title}.h nn/ac.h nsysnet/nssl.h curl/curl.h; do
     mkdir -p "$tmp/$(dirname "$header")"
@@ -27,7 +27,7 @@ case "${1:-all}" in
     covers) cases=(covers theme_assets) ;;
     scaling)
         # Informational host timings, never a wall-clock gate for CI.
-        for name in load_order picker matching stream; do
+        for name in load_order picker matching stream cover_queue; do
             "${CXX:-c++}" "${flags[@]}" -O2 "${name}_benchmark.cpp" -o "$tmp/bench"
             "$tmp/bench"
         done

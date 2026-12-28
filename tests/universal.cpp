@@ -79,6 +79,22 @@ namespace {
         assert(index.search(q, {}) == std::vector<uint32_t>{1});
     }
 
+    void ranking() {
+        // The first occurrence may be weaker than a later word, a localized
+        // title or a live short name. Order by best match, then source order.
+        Index index;
+        constexpr uint64_t id = 0x0005000010000100ULL;
+        index.bind({{id, "Grace", "", "Wii U", "USB", false, ""},
+                    {id + 1, "Grace Race", "", "Wii U", "USB", false, ""},
+                    {id + 2, "Solar Race", "", "Wii U", "USB", false, "Race Day"},
+                    {id + 3, "Race Day", "", "Wii U", "USB", false, "Race"}});
+        Query q;
+        q.scope = Scope::All;
+        q.text  = "race";
+        assert(index.search(q, {}) == std::vector<uint32_t>({3, 2, 1, 0}));
+        assert(!index.approximate());
+    }
+
     void search() {
         Index index;
         assert(index.parse(file(base + edition + addon + other + classic, 5, 2)));
@@ -103,7 +119,7 @@ namespace {
             return index.search(q, {});
         };
         using Rows = std::vector<uint32_t>;
-        assert(find("").size() == 3);
+        assert(find("") == Rows({5, 0, 1}));
         assert(find("@USB solar") == Rows{0});
         assert(find("@console") == Rows{1});
         assert(find("@homebrew") == Rows{5});
@@ -117,7 +133,23 @@ namespace {
         assert(find("") == Rows({0, 2}));
         assert(find("0005000E10000001") == Rows{2});
         q.scope = Scope::All;
-        assert(find("").size() == 6);
+        assert(find("") == Rows({0, 1, 2, 3, 4, 5}));
+        // Each filter must independently disable the unfiltered shortcut.
+        q.platform = "GameCube";
+        assert(find("") == Rows{3});
+        q.platform.clear();
+        q.publisher = "Bright";
+        assert(find("") == Rows{4});
+        q.publisher.clear();
+        q.genre = "adventure";
+        assert(find("") == Rows{0});
+        q.genre.clear();
+        q.year = 2015;
+        assert(find("") == Rows{1});
+        q.year    = 0;
+        q.players = 3;
+        assert(find("") == Rows{0});
+        q.players = 0;
         assert(find("@vc Cafe") == Rows{4});
         assert(find("CAFÉ") == Rows{4});
         assert(find("cafe\xCC\x81") == Rows{4});
@@ -129,6 +161,8 @@ namespace {
             assert(find(typo) == Rows{3} && index.approximate());
         }
         assert(find("solra dash").size() == 3 && index.approximate());
+        assert(find("8 solra").size() == 2 && index.approximate());
+        assert(find("9 solar").empty() && !index.approximate());
         assert(find("solra dsha").empty() && !index.approximate());
         assert(find("0005000010000004").empty());
         assert(find(std::string(257, 'x')).empty());
@@ -217,6 +251,7 @@ namespace {
 int main(int argc, char **argv) {
     invalid();
     localized();
+    ranking();
     search();
     if (argc == 2) benchmark(argv[1]);
     std::cout << "Offline library PASS for scope boundaries, aliases, spelling, filters, wishlist and live bindings\n";

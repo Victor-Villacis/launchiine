@@ -75,9 +75,6 @@ namespace Folders {
     //! its titles go back to the main grid
     void deleteFolder(uint64_t folder);
 
-    //! delete user folders without titles (titles is every title on the console)
-    void deleteEmptyFolders(const std::vector<uint64_t> &titles);
-
     std::string folderName(uint64_t folder);
 
     //! icon color (0xRRGGBB) of a folder

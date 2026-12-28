@@ -220,9 +220,10 @@ def prepare(args):
     music, effects = AUDIO_MODES[args.audio]
     disabled = "false" if music or effects else "true"
     (profiles / f"{MENU:016x}.ini").write_text(f"[Audio]\ndisableAudio = {disabled}\n[CPU]\ncpuMode = 1\n")
-    # OSConsole and unsupported API messages, dual screens, Vulkan, silent output.
+    # Only change host presentation. The RPX still renders the TV and GamePad.
+    open_pad = "false" if getattr(args, "single_window", False) else "true"
     (portable / "settings.xml").write_text(
-        "<content><logflag>131076</logflag><open_pad>true</open_pad>"
+        f"<content><logflag>131076</logflag><open_pad>{open_pad}</open_pad>"
         "<window_size><x>800</x><y>450</y></window_size><pad_size><x>854</x><y>480</y></pad_size>"
         "<Audio><TVVolume>0</TVVolume><PadVolume>0</PadVolume></Audio>"
         "<check_update>false</check_update><use_discord_presence>false</use_discord_presence>"
@@ -580,6 +581,9 @@ def verify(args):
         else:
             print("Recovery PASS. Restart in the same profile and verify again without --recovery.")
         return
+    if getattr(args, "single_window", False):
+        print("One-window timing profile. Check both displays separately in the default profile.")
+        return
     if getattr(args, "pin", ""):
         print("Check the search controls, selected hit and count or empty state on both displays.")
         return
@@ -593,6 +597,8 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("prepare", "verify"))
     parser.add_argument("root", type=Path, help="New directory for an isolated Cemu test")
     parser.add_argument("--rpx", type=Path, default=Path("men.rpx"))
+    parser.add_argument("--single-window", action="store_true",
+                        help="Run timing tests without opening a separate GamePad window on the host")
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
     parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
                         help="Exercise launcher audio at startup with host output muted (default off)")

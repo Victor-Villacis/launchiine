@@ -150,7 +150,7 @@ Open **ZR → Search library**. With a Wii Remote use **B → Quick menu → Sea
 
 **Emulator library** opens a separate browser with the current search text. It combines recognized installed Virtual Console games and an optional [local game index](docs/emulators.md). Filter by platform or collection, select a game and open **Game information** for artwork and file status. The Classic grid keeps its icon order.
 
-**Available to Install**, **All Games** and the wishlist require an optional [offline index built on a computer](docs/library-builder.md). The file belongs at `sd:/wiiu/launchiine/library-v1.tsv`. It is read on first use, so it adds no startup scan. If the file is damaged or absent, **My Library** remains available. In recovery mode the original keyboard opens directly.
+**Available to Install**, **All Games** and the wishlist require an optional [offline index built on a computer](docs/library-builder.md). The file belongs at `sd:/wiiu/launchiine/library-v1.tsv`. Search uses the strongest match across alternate names, so an exact match in a later translation outranks a partial match in the first one. It is read on first use, so it adds no startup scan. If the file is damaged or absent, **My Library** remains available. In recovery mode the original keyboard opens directly.
 
 - Try a name, initials, product code or 16-digit title ID. Regional names can match the same edition. If there are no direct hits, the browser tries a single spelling correction and labels approximate matches.
 - Choose **Filter results** for platform, genre, minimum local players, release year or publisher. Filters combine. Unknown metadata will not satisfy a selected filter. **Clear search and filters** starts over.
@@ -215,6 +215,8 @@ These two Cemu captures show the same selection on both screens in a 315-title t
 Launchiine reads cached details first. The GameTDB worker prioritizes the selected cover, then the current and adjacent pages. It keeps up to 48 decoded covers in memory. Missing artwork falls back to the title icon. Name matching for injects can be approximate. [Game details example](docs/screenshots/tv-info.png)
 
 **ZL → Library and layout → Refresh GameTDB** retries missing matches and artwork. The fraction counts metadata matches among titles ready for lookup. Cover loading can continue after the lookup finishes. Confirmed misses are normally retried after a week.
+
+If the artwork server is unreachable twice in a row, the launcher pauses cover requests for a minute. Disk covers, icons and metadata lookups still work. Revisit the page after the pause or use **Refresh GameTDB** to retry immediately. Connection failures never enter the week-long missing-cover file.
 
 To preload a compatible cache, place `gamedb8.txt` and the `covers/` directory directly under `sd:/wiiu/launchiine/`. Keep the original filenames and the `LCV1` format. Ordinary JPEG or PNG files cannot be renamed to `.lcv`. Optional local [Wii U](https://www.gametdb.com/wiiutdb.zip?LANG=EN) and [Wii/GameCube](https://www.gametdb.com/wiitdb.zip?LANG=EN&FALLBACK=TRUE&WIIWARE=TRUE&GAMECUBE=TRUE) catalog ZIPs supply metadata only. Local archives take priority even during refresh. Replace a stale or damaged archive before trying again.
 

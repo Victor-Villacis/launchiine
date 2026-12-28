@@ -11,6 +11,8 @@ python3 -B tests/test_cemu.py
 python3 tests/cemu.py prepare "$HOME/Launchiine-test-317" --rpx ./men.rpx
 ```
 
+For timing comparisons, add `--single-window` to prepare and verify if opening both host windows causes long pauses. This changes only the disposable profile's `open_pad` setting. The launcher still renders both surfaces. Keep the host window count the same when comparing builds. Repeat with the default profile to inspect the actual TV and GamePad views together.
+
 1. Use a separate copy of Cemu with [portable mode support](https://github.com/cemu-project/Cemu/blob/v2.6/src/gui/CemuApp.cpp). On macOS put the copy of `Cemu.app` inside the new folder alongside `portable` and `launch`. Keep your normal Cemu app and profile separate.
 2. Use an offline test environment. The script disables emulator update checks and Discord presence, but it does not block network access. The menu can still try to fetch version lists and GameTDB records. The offline test expects these requests to fail.
 3. Launch the wrapped executable from that copy. For macOS use the commands below. Confirm that the MLC path and log are inside the test directory. Stop if Cemu uses a different profile. Other platforms need a portable build with the same folder layout.
@@ -162,7 +164,7 @@ The profile contains 999 distinct full-size icons and 999 synthetic covers. It e
 
 During the ten rounds the driver sends GamePad X, ZL, ZR and B through the normal menu update path. Selection jumps and query changes use the launcher's own actions. It never presses Start, requests a handoff or simulates a physical controller or software keyboard.
 
-The verifier checks CPU and startup evidence, all 24 measured sorts, 400 alternating screen changes, 40 dialog cycles, 200 jumps, 80 query changes, consistent focus, stable settled resource reference counts, more disk hits than the 48-cover capacity and every timing sample. It rejects a partial run even when every cached ID is present. The first opening includes decoding the panel. Compare subsequent opens separately. Each 300-frame window measures work before VSync, including the driver. Compare the 16,667 µs and 20,000 µs counts across windows. Keep P95 and P99 per window. Averaging percentiles does not recover a session percentile. The startup probe ages out of the ring before round one is sampled. Image and sound reference counts cover the resource manager. They cannot detect every possible leak in libgui, Cemu or a GPU driver.
+The verifier checks CPU and startup evidence, all 24 measured sorts, 400 alternating screen changes, 40 dialog cycles, 200 jumps, 80 query changes, consistent focus, stable settled resource reference counts, more disk hits than the 48-cover capacity and every timing sample. It rejects a partial run even when every cached ID is present. The first opening includes decoding the panel. Compare subsequent opens separately. Each 300-frame window measures work before VSync, including the driver. Compare the 16,667 µs and 20,000 µs counts across windows. Keep P95 and P99 per window. Averaging percentiles does not recover a session percentile. The startup probe ages out of the ring before round one is sampled. Image counts cover resource manager references. Sound counts cover occupied effect slots, including custom effects. The music loop is separate. They cannot detect every possible leak in libgui, Cemu or a GPU driver.
 
 ## Repeat with the ordinary beta
 

@@ -86,27 +86,27 @@ void TvInfoFrame::setCover(RawImage *image) {
         AsyncExecutor::pushForDelete(coverImage); // deleted once the GPU is done with it
         coverImage = nullptr;
     }
-    if (image == nullptr) {
+    if (!image) {
+        coverUpload.reset();
         return;
     }
-    if (!image->isValid()) {
-        delete image;
-        return;
-    }
-    coverImage  = image;
-    float scale = std::min(COVER_MAX_W / coverImage->getWidth(), COVER_MAX_H / coverImage->getHeight());
-    coverImage->setScale(scale);
-    coverImage->setPosition(COVER_X, 0);
-    append(coverImage);
+    std::unique_ptr<RawImage> pending(image);
+    if (!image->isValid()) return;
+    image->setScale(std::min(COVER_MAX_W / image->getWidth(), COVER_MAX_H / image->getHeight()));
+    image->setPosition(COVER_X, 0);
+    append(image);
+    coverImage = pending.release();
 }
 
 //! true when the cover is known (shown, or the game has none)
 bool TvInfoFrame::tryCover() {
     std::shared_ptr<const GameDb::Cover> cover;
     auto state = GameDb::getCover(gameDbId, cover);
+    // Once resolved, wait for a worker publication or a changed selection.
+    if (state != GameDb::CoverState::Pending) framesSinceShown = ICON_AFTER_FRAMES + 1;
     if (state == GameDb::CoverState::Ready) {
         //! raw pixels from the worker: a row copy, nothing to decode here
-        setCover(new RawImage(cover->width, cover->height, cover->pixels.data()));
+        coverUpload.attempt(cover, [this](const auto &pixels) { setCover(new RawImage(pixels.width, pixels.height, pixels.pixels.data())); });
         coverLoaded = coverImage != nullptr;
         showIcon(!coverLoaded);
         if (creditText.isVisible() != (hasInfo || coverLoaded)) {

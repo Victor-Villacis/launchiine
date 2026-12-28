@@ -3,7 +3,7 @@
 #include "game/Theme.h"
 #include "utils/AsyncExecutor.h"
 #include <gui/GuiImageData.h>
-#include <gui/GuiSound.h>
+#include <memory>
 #include <strings.h>
 
 namespace {
@@ -23,9 +23,9 @@ namespace {
         }
         auto *file = findFile(name.c_str());
         if (!file) return nullptr;
-        auto *item = new T(file->data, file->size);
-        cache.emplace(name, std::make_pair(1u, item));
-        return item;
+        auto item = std::make_unique<T>(file->data, file->size);
+        cache.emplace(name, std::make_pair(1u, item.get()));
+        return item.release();
     }
 
     template<class T>
@@ -69,13 +69,4 @@ GuiImageData *Resources::GetImageData(const char *name) {
 
 void Resources::RemoveImageData(GuiImageData *image) {
     if (instance && image) release(instance->imageDataMap, image);
-}
-
-GuiSound *Resources::GetSound(const char *name) {
-    if (!instance) instance = new Resources;
-    return acquire(instance->soundDataMap, name);
-}
-
-void Resources::RemoveSound(GuiSound *sound) {
-    if (instance && sound) release(instance->soundDataMap, sound);
 }

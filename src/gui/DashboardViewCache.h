@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/GameDb.h"
+#include "CoverUpload.h"
 #include "gui/GamePicker.h"
 #include <algorithm>
 #include <array>
@@ -10,7 +10,7 @@
 namespace Dashboard {
     // Visible thumbnails are bound by title ID, independent of their position.
     // Retiring a texture must still use the render thread's deferred deletes.
-    template<class Image, class Retire>
+    template<class Image, class Retire, size_t Capacity = GamePicker::PER_PAGE>
     class PosterPage {
     public:
         void clear() {
@@ -36,7 +36,7 @@ namespace Dashboard {
                 changed = slots[i].id != (i < count ? ids[first + i] : 0);
             }
             if (changed) {
-                std::array<Poster, GamePicker::PER_PAGE> updated{};
+                std::array<Poster, Capacity> updated{};
                 for (size_t i = 0; i < count; ++i) {
                     const auto id = ids[first + i];
                     auto &slot    = updated[i];
@@ -73,11 +73,7 @@ namespace Dashboard {
             while (next < count) {
                 auto &p = slots[next++];
                 if (p.image || p.key.empty()) continue;
-                auto pixels = GameDb::peekCover(p.key);
-                if (!pixels) continue;
-                p.image.reset(upload(*pixels));
-                if (p.image) p.source = pixels;
-                break;
+                if (p.source.attempt(GameDb::peekCover(p.key), [&](const auto &pixels) { p.image.reset(upload(pixels)); })) break;
             }
         }
 
@@ -85,10 +81,10 @@ namespace Dashboard {
         struct Poster {
             uint64_t id = 0;
             std::string key;
-            std::weak_ptr<const GameDb::Cover> source;
+            CoverUpload source;
             std::unique_ptr<Image, Retire> image;
         };
-        std::array<Poster, GamePicker::PER_PAGE> slots{};
+        std::array<Poster, Capacity> slots{};
         uint32_t keyRevision = 0, generation = 0;
         size_t next = 0;
     };

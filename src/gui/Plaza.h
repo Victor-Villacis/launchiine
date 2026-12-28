@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <new>
 #include <vector>
 
 // All coordinates use the menu's 1280 x 720 space. The scene has no hit
@@ -47,6 +48,16 @@ namespace Plaza {
     // is unavailable, and the grid backdrop requires no caption or courtyard.
     struct Failures {
         bool caption = false, crowd = false, courtyard = false, gallery = false;
+        template<class Load>
+        static bool prepare(bool &failed, Load load) {
+            if (failed) return false;
+            try {
+                failed = !load();
+            } catch (const std::bad_alloc &) {
+                failed = true;
+            }
+            return !failed;
+        }
         bool blocks(Mode mode) const {
             if (mode == Mode::Off) return false;
             if (mode == Mode::Gallery) return gallery || caption;
@@ -106,24 +117,18 @@ namespace Plaza {
         }
 
         Pose sample(const Path &p, unsigned i, bool featuredPlayer = false) const {
-            constexpr float tau   = 6.283185307f;
+            static const Motion motion;
             const unsigned offset = (frame + i * 137) % PERIOD;
             const unsigned phase  = offset % 720;
-            // Walk to a neighbor, stop to chat, then walk back.
-            const float u         = (phase % 360) / 255.f;
-            const float progress  = (1.f - std::cos(std::min(u, 1.f) * tau * .5f)) * .5f;
-            const float progressX = phase < 360 ? progress : 1.f - progress;
-            const float pace      = std::min(1.f, std::max(0.f, std::min(u, 1.f - u) * 8.f));
-            const float step      = std::sin((phase % 360) * tau / 34.f) * pace;
+            const auto &pose      = motion.stride[phase % 360];
+            const float progressX = phase < 360 ? pose.progress : 1.f - pose.progress;
             const bool happy      = reaction && (featuredPlayer || (i + unsigned(focus >> 8)) % 3 == 0);
-            const auto chatting   = (offset + 151) % 360;
-            float speech          = std::clamp(std::min(float(chatting), 96.f - chatting) / 12.f, 0.f, 1.f);
+            float speech          = pose.speech;
             if (happy) speech = std::max(speech, std::min(1.f, std::min(float(reaction), 42.f - reaction) / 7.f));
 
             return {p.x + (2.f * progressX - 1.f) * p.radius,
-                    p.y + p.rise * std::sin((offset % 720) * tau / 720.f), p.scale, step,
-                    std::abs(step) * 4.f + 1.4f * std::sin((offset % 120) * tau / 120.f),
-                    (happy || u >= 1) ? 12.f + 9.f * std::sin((offset % 30) * tau / 30.f) : -step * 4.f,
+                    p.y + p.rise * motion.rise[phase], p.scale, pose.step, pose.bounce,
+                    (happy || phase % 360 >= 255) ? pose.wave : -pose.step * 4.f,
                     speech,
                     (i * 5 + 2) % 8, happy ? 0u : ((offset + 151) / 360 + i) % 5};
         }
@@ -132,6 +137,31 @@ namespace Plaza {
         static constexpr uint32_t PERIOD = 3600;
 
     private:
+        // Walking repeats every 360 ticks. Only direction and height differ
+        // on the return journey. Share one table across all visitors and screens.
+        struct Motion {
+            struct Stride {
+                float progress, step, bounce, wave, speech;
+            };
+            Stride stride[360];
+            float rise[720];
+            Motion() {
+                constexpr float tau = 6.283185307f;
+                for (unsigned i = 0; i < 720; ++i) rise[i] = std::sin(i * tau / 720.f);
+                for (unsigned i = 0; i < 360; ++i) {
+                    auto &s             = stride[i];
+                    const float u       = i / 255.f;
+                    const float pace    = std::clamp(std::min(u, 1.f - u) * 8.f, 0.f, 1.f);
+                    const auto chatting = (i + 151) % 360;
+                    s.progress          = (1.f - std::cos(std::min(u, 1.f) * tau * .5f)) * .5f;
+                    s.step              = std::sin(i * tau / 34.f) * pace;
+                    s.bounce            = std::abs(s.step) * 4.f + 1.4f * std::sin((i % 120) * tau / 120.f);
+                    s.wave              = 12.f + 9.f * std::sin((i % 30) * tau / 30.f);
+                    s.speech            = std::clamp(std::min(float(chatting), 96.f - chatting) / 12.f, 0.f, 1.f);
+                }
+            }
+        };
+
         uint64_t focus = 0;
         uint32_t frame = 0, reaction = 0;
     };

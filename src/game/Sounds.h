@@ -22,4 +22,9 @@ namespace Sounds {
     //! loads the sounds (call once the sound system runs)
     void init();
     void play(Id id);
+    // Only from the release callback after MenuAudio has drained AX.
+    void shutdown();
+#ifdef LAUNCHIINE_CEMU_STRESS
+    unsigned activeCount();
+#endif
 } // namespace Sounds

@@ -19,6 +19,7 @@ namespace Fixture {
     std::mutex fileLock;
     std::atomic<unsigned> requests{0}, cancellations{0};
     std::atomic<unsigned> allocations{0}, oversized{0};
+    std::atomic<bool> artworkDown{false}, curlInitFails{false};
     std::atomic<bool> pause{false}, waiting{false}, offline{false};
 
     std::string read(const std::string &path) {
@@ -103,6 +104,10 @@ enum {
     CURLOPT_MAXREDIRS
 };
 enum CURLcode { CURLE_OK,
+                CURLE_COULDNT_CONNECT,
+                CURLE_COULDNT_RESOLVE_HOST,
+                CURLE_OPERATION_TIMEDOUT,
+                CURLE_FAILED_INIT,
                 CURLE_ABORTED_BY_CALLBACK };
 struct CURL {
     std::string url;
@@ -112,7 +117,7 @@ struct CURL {
     int (*progress)(void *, double, double, double, double) = nullptr;
 };
 CURLcode curl_global_init(int) { return CURLE_OK; }
-CURL *curl_easy_init() { return new CURL; }
+CURL *curl_easy_init() { return Fixture::curlInitFails ? nullptr : new CURL; }
 void curl_easy_cleanup(CURL *c) { delete c; }
 void curl_easy_getinfo(CURL *c, int, long *status) { *status = c->status; }
 void curl_easy_setopt(CURL *, int, long) {}
@@ -139,6 +144,7 @@ CURLcode curl_easy_perform(CURL *c) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     Fixture::waiting = false;
+    if (Fixture::artworkDown && c->url.find("art.gametdb.com") != std::string::npos) return CURLE_COULDNT_CONNECT;
     auto data        = Fixture::read(c->url);
     c->status        = data.empty() ? 404 : 200;
     if (!data.empty()) {

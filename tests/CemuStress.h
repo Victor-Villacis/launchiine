@@ -3,6 +3,7 @@
 // This driver runs on the actual render thread, and is absent from men.rpx.
 // All inputs are synthetic. There is deliberately no confirm or launch key.
 #include "game/GameDb.h"
+#include "game/Sounds.h"
 #include "menu/MainWindow.h"
 #include "resources/Resources.h"
 #include "utils/logger.h"
@@ -105,11 +106,11 @@ class CemuStress : private GuiController {
     void measure(MainWindow &window) {
         auto stats      = window.frameMetrics.snapshot();
         auto art        = GameDb::metrics();
-        unsigned images = 0, sounds = 0;
+        unsigned images = 0;
+        const auto sounds = Sounds::activeCount();
         auto *pool = Resources::instance;
         if (pool) {
             for (const auto &entry : pool->imageDataMap) images += entry.second.first;
-            for (const auto &entry : pool->soundDataMap) sounds += entry.second.first;
         }
         DEBUG_FUNCTION_LINE("Stress round=%u frames=%u mean_us=%u peak_us=%u slow=%u images=%u sounds=%u disk=%u p95_us=%u p99_us=%u over=%u",
                             rounds, stats.count, stats.meanUs, stats.peakUs, stats.slow, images, sounds, art.diskHits, stats.p95Us, stats.p99Us, stats.overBudget);

@@ -195,6 +195,24 @@ static void pairedUpdateDialog() {
     review();
     window.choose(window.selected);
     assert(get(menu) == previous && get(plugin) == prevHelper && !app.hasPrevious());
+    // A maintenance request can arrive by FTP after the review dialog opened.
+    // Even an incomplete transfer should block an update.
+    const auto safe = app.root + "/launchiine/safe-mode.txt";
+    const auto restore = app.root + "/launchiine/restore-men.txt";
+    const std::pair<std::string, std::string> markers[] = {
+        {safe, "launchiine safe v1\n"}, {safe, "launch"}, {restore, "pending"}, {menu + ".launchiine-off", "original"}};
+    for (const auto &[marker, contents] : markers) {
+        review();
+        put(marker, contents);
+        window.choose(0);
+        assert(window.menu.detail.find("recovery markers") != std::string::npos);
+        assert(get(menu) == previous && get(plugin) == prevHelper && !app.hasPrevious());
+        assert(get(stage + "men.rpx") == fresh && get(stage + "launchiine_helper.wps") == helper);
+        assert(get(marker) == contents);
+        window.openLauncherUpdates();
+        assert(window.menu.size() == 1 && window.menu.hint.find("recovery") != std::string::npos);
+        assert(!std::remove(marker.c_str()));
+    }
     review();
     // A change beyond the first read block must also fail validation.
     auto damaged = fresh;

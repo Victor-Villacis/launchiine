@@ -108,6 +108,46 @@ protected:
 
 #include "system/MenuAudio.cpp"
 
+// Exercise the real effect owner without accessing any host storage.
+#define LAUNCHIINE_CEMU_STRESS
+#include "game/QuickSettings.h"
+#include "resources/Resources.h"
+#include <sys/stat.h>
+static QuickSettings::State prefs;
+const QuickSettings::State &QuickSettings::get() { return prefs; }
+static const uint8_t sample[] = {1, 2, 3};
+const uint8_t *Resources::GetFile(const char *name) {
+    assert(!strncmp(name, "sfx_", 4));
+    return sample;
+}
+uint32_t Resources::GetFileSize(const char *) { return sizeof(sample); }
+
+static unsigned live, userSounds, plays;
+struct GuiSound {
+    GuiSound(const uint8_t *data, int32_t size) {
+        assert(published && data == sample && size == sizeof(sample));
+        ++live;
+    }
+    explicit GuiSound(const char *path) {
+        assert(published && strstr(path, "/open.ogg"));
+        ++userSounds;
+        ++live;
+    }
+    ~GuiSound() {
+        assert(published && !inFrame.load() && live);
+        --live;
+    }
+    void Play() { ++plays; }
+};
+static int sampleStat(const char *path, struct stat *info) {
+    if (!strstr(path, "/open.ogg")) return -1;
+    info->st_size = 1024;
+    return 0;
+}
+#define stat(path, info) sampleStat(path, info)
+#include "game/Sounds.cpp"
+#undef stat
+
 static std::thread beginHeldFrame() {
     holdFrame.store(true);
     std::thread frame(mixer);
@@ -128,12 +168,22 @@ int main() {
     assert(quits == 1);
 
     fail = true;
-    assert(!MenuAudio::start());
-    MenuAudio::shutdown();
+    Sounds::init();
+    assert(!live && !Sounds::activeCount());
+    MenuAudio::shutdown(Sounds::shutdown);
     assert(failures == 1 && !mixer && !removals && quits == 2);
 
     fail = false;
     assert(MenuAudio::start() && MenuAudio::start());
+    prefs.effects = false;
+    Sounds::play(Sounds::Id::Open);
+    assert(!live && !plays);
+    prefs.effects = true;
+    Sounds::play(Sounds::Id::Open);
+    Sounds::play(Sounds::Id::Count);
+    Sounds::play(static_cast<Sounds::Id>(-1));
+    Sounds::init();
+    assert(live == 8 && userSounds == 1 && plays == 1 && Sounds::activeCount() == live);
     MenuAudio::reportActivity();
     assert(registrations == 2 && !frames && !activeLogs);
     std::thread audio([] {
@@ -149,6 +199,10 @@ int main() {
     auto releaseSounds = [&] {
         // GuiSound::~GuiSound calls the live singleton's RemoveDecoder().
         assert(published && !inFrame.load() && removals == cleanups + 1);
+        assert(live == 8);
+        Sounds::shutdown();
+        Sounds::shutdown();
+        assert(!live && !Sounds::activeCount());
         ++cleanups;
     };
     auto lastFrame = beginHeldFrame();
@@ -161,6 +215,8 @@ int main() {
     // If the mixer stalls, both the handler and its sounds must survive.
     // A second shutdown cannot bypass the guard just because READY is clear.
     assert(MenuAudio::start());
+    Sounds::init();
+    assert(live == 8 && userSounds == 2);
     stall             = true;
     sleeps            = 0;
     auto delayedFrame = beginHeldFrame();
@@ -169,7 +225,7 @@ int main() {
     assert(!MenuAudio::start() && registrations == 3);
     MenuAudio::shutdown(releaseSounds);
     assert(published && inFrame.load() && removals == 2 && cleanups == 1 && sleeps == 200);
-    assert(quits == 3 && voices == 16);
+    assert(quits == 3 && voices == 16 && live == 8);
     holdFrame.store(false);
     delayedFrame.join();
     mixer();

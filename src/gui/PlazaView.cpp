@@ -183,16 +183,13 @@ struct PlazaView::Art {
     bool prepare(Plaza::Mode requested) {
         if (requested != Plaza::Mode::Gallery && QuickSettings::get().residents == Plaza::Residents::Custom) loader.poll();
         if (requested != Plaza::Mode::Background && !caption.image) {
-            failed.caption = !caption.load("caption");
-            return !failed.caption;
+            return failed.prepare(failed.caption, [&] { return caption.load("caption"); });
         }
         if (requested == Plaza::Mode::Gallery) {
-            failed.gallery = !backdrop.image && !backdrop.load("background");
-            return !failed.gallery;
+            return failed.prepare(failed.gallery, [&] { return backdrop.image || backdrop.load("background"); });
         }
         if (loaded < parts()) {
-            failed.crowd = !loadPart();
-            return !failed.crowd;
+            return failed.prepare(failed.crowd, [&] { return loadPart(); });
         }
         if (Plaza::companion(requested)) failed.courtyard = !environment.load(world());
         return !failed.blocks(requested);
@@ -315,11 +312,12 @@ void PlazaView::drawCompanion(CVideo *v, RawImage *cover, const std::string &nam
     float offset = 0;
     if (!gallery()) {
         a.environment.draw(v, a.scene.ticks());
+        const auto lift = a.scene.lift();
         for (unsigned i : {1, 3, 0, 4, 2}) {
             auto *tile = a.icons[i].get();
             if (!tile && (i != 2 || !cover)) continue;
             const auto &pos = Plaza::tiles[i];
-            const float y   = pos.y + a.scene.lift() * (i % 2 ? -.65f : 1.f);
+            const float y   = pos.y + lift * (i % 2 ? -.65f : 1.f);
             a.shadow.draw(v, pos.x, pos.y - .92f * pos.size, pos.size / 76.f, .64f);
             a.frame.draw(v, pos.x, y, pos.size / 128.f);
             picture(v, tile ? static_cast<GuiElement *>(tile) : cover, pos.x, y, pos.size, pos.size, 1);

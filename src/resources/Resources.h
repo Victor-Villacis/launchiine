@@ -7,8 +7,6 @@
 //! forward declaration
 class GuiImageData;
 
-class GuiSound;
-
 class Resources {
 public:
     static void Clear();
@@ -23,10 +21,6 @@ public:
 
     static void RemoveImageData(GuiImageData *image);
 
-    static GuiSound *GetSound(const char *filename);
-
-    static void RemoveSound(GuiSound *sound);
-
 private:
 #ifdef LAUNCHIINE_CEMU_STRESS
     friend class CemuStress;
@@ -38,5 +32,4 @@ private:
     ~Resources() {}
 
     std::map<std::string, std::pair<uint32_t, GuiImageData *>> imageDataMap;
-    std::map<std::string, std::pair<uint32_t, GuiSound *>> soundDataMap;
 };

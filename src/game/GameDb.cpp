@@ -70,6 +70,29 @@ namespace {
     bool connected     = false; // owned and released by the catalog worker
     std::atomic<uint32_t> memoryHits{0}, diskHits{0}, downloads{0}, requests{0}, failures{0};
 
+    // Only the worker touches this circuit breaker. The two cover paths share
+    // a host. The catalog has a separate host and must remain available.
+    struct ArtworkBackoff {
+        using Clock          = CoverQueue::Clock;
+        unsigned consecutive = 0;
+        Clock::time_point retry{};
+
+        void record(CURLcode code, long http, Clock::time_point now = Clock::now()) {
+            // A stalled body can time out after receiving HTTP 200 headers.
+            if (code == CURLE_OPERATION_TIMEDOUT || code == CURLE_FAILED_INIT ||
+                (!http && (code == CURLE_COULDNT_CONNECT || code == CURLE_COULDNT_RESOLVE_HOST))) {
+                ++consecutive;
+                retry = now + std::chrono::seconds(60);
+            } else {
+                *this = {};
+            }
+        }
+
+        bool blocked(Clock::time_point now = Clock::now()) const {
+            return consecutive >= 2 && now < retry;
+        }
+    } artwork;
+
     std::string coverFile(const std::string &id) {
         return std::string(COVER_DIR) + "/" + id + ".lcv";
     }
@@ -364,6 +387,9 @@ namespace {
         }
         CURL *curl = curl_easy_init();
         if (curl == nullptr) {
+            // An expired retry cannot be reused. It would immediately put this
+            // same selection back at the front of the queue.
+            if (status) artwork.record(CURLE_FAILED_INIT, 0);
             ++failures;
             return false;
         }
@@ -389,6 +415,7 @@ namespace {
         DEBUG_FUNCTION_LINE_VERBOSE("GET %s -> curl %d, HTTP %ld, %d bytes", url.c_str(), (int) res, httpCode, (int) out.size());
         if (stopRequested || interruptCover) return false;
         if (status != nullptr) {
+            artwork.record(res, httpCode);
             *status = res == CURLE_OK ? httpCode : 0;
         }
         bool ok = res == CURLE_OK && httpCode == 200 && !out.empty();
@@ -675,6 +702,7 @@ namespace {
         }
         if (force) {
             networkFailed = false;
+            artwork       = {};
             coverNotOnServer.clear();
             saveMissingCovers();
             std::lock_guard<std::mutex> guard(lock);
@@ -712,7 +740,7 @@ namespace {
 
     // Resolve the catalog ID before constructing a file path. Only an
     // unambiguous HTTP miss is persisted across sessions.
-    CoverQueue::Image resolveCover(const std::string &source) {
+    CoverQueue::Image resolveCover(const std::string &source, CoverQueue::Clock::time_point &retry) {
         if (source.empty()) {
             return nullptr;
         }
@@ -725,8 +753,13 @@ namespace {
         if (networkFailed || coverNotOnServer.count(source)) {
             return nullptr;
         }
+        if (artwork.blocked()) {
+            retry = artwork.retry;
+            return nullptr;
+        }
         bool notOnServer = false;
         image            = downloadCover(source, file, notOnServer);
+        if (artwork.consecutive) retry = artwork.retry;
         if (notOnServer) {
             coverNotOnServer[source] = time(nullptr);
             saveMissingCovers();
@@ -776,14 +809,15 @@ namespace {
                 refreshing = false;
                 changeCounter++;
             } else {
-                auto image = resolveCover(coverSource(data, key));
+                auto retry = CoverQueue::Clock::time_point::max();
+                auto image = resolveCover(coverSource(data, key), retry);
                 std::lock_guard<std::mutex> guard(lock);
                 activeCover.clear();
                 const bool cancelled = interruptCover.exchange(false);
                 // A superseded request has no result. Treating it as missing
                 // would hide valid artwork until a restart or manual refresh.
                 if (image || !cancelled) {
-                    covers.publish(key, std::move(image));
+                    covers.publish(key, std::move(image), retry);
                     changeCounter++;
                 }
             }
@@ -889,7 +923,8 @@ void GameDb::stop() {
         misses.clear();
         wantedNames.clear();
         coverNotOnServer.clear();
-        covers = CoverQueue{};
+        artwork = {};
+        covers  = CoverQueue{};
         infos.clear();
         ++changeCounter;
     }

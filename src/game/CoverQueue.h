@@ -2,17 +2,25 @@
 
 #include "GameDb.h"
 
-#include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <deque>
+#include <iterator>
 #include <list>
-#include <set>
+#include <map>
+#include <unordered_map>
 
 // Shared by the renderer and one worker under GameDb's snapshot lock.
 // Only the worker takes requests. It publishes each result before taking another.
 // Keep all file and network access outside the lock.
 class CoverQueue {
 public:
+    // The index holds list iterators. Moving transfers the nodes, copying would alias them.
+    CoverQueue()              = default;
+    CoverQueue(CoverQueue &&) = default;
+    CoverQueue &operator=(CoverQueue &&) = default;
+
+    using Clock = std::chrono::steady_clock;
     using Image = std::shared_ptr<const GameDb::Cover>;
 
     struct Request {
@@ -33,7 +41,8 @@ public:
         if (changed) {
             requested = key;
         }
-        if (key.empty() || missing.count(key)) {
+        if (key.empty()) {
+            out.reset();
             return {GameDb::CoverState::None, false};
         }
         auto hit = find(key);
@@ -42,6 +51,13 @@ public:
             // Touch the entry without copying its key or reallocating a node.
             ready.splice(ready.end(), ready, hit);
             return {GameDb::CoverState::Ready, false};
+        }
+        out.reset();
+        auto miss = missing.find(key);
+        if (miss != missing.end()) {
+            if (!expired(miss->second)) return {GameDb::CoverState::None, false};
+            missing.erase(miss);
+            changed = true; // Wake even when reselecting the same title after a network outage.
         }
         return {GameDb::CoverState::Pending, changed};
     }
@@ -74,13 +90,23 @@ public:
         return {};
     }
 
-    void publish(const std::string &key, Image image) {
+    void publish(const std::string &key, Image image, Clock::time_point retry = Clock::time_point::max()) {
+        if (key.empty()) return;
+        auto hit = find(key);
         if (!image) {
-            missing.insert(key);
+            if (hit == ready.end()) missing[key] = retry;
+            return;
+        }
+        missing.erase(key);
+        if (hit != ready.end()) {
+            hit->second = std::move(image);
+            ready.splice(ready.end(), ready, hit);
             return;
         }
         ready.emplace_back(key, std::move(image));
+        index.emplace(key, std::prev(ready.end()));
         if (ready.size() > CAPACITY) {
+            index.erase(ready.front().first);
             ready.pop_front();
         }
     }
@@ -90,6 +116,7 @@ public:
         missing.erase(key);
         auto it = find(key);
         if (it != ready.end()) {
+            index.erase(key);
             ready.erase(it);
         }
     }
@@ -104,15 +131,23 @@ private:
     using Cache                      = std::list<std::pair<std::string, Image>>;
 
     Cache::iterator find(const std::string &key) {
-        return std::find_if(ready.begin(), ready.end(), [&](const auto &item) { return item.first == key; });
+        auto hit = index.find(key);
+        return hit == index.end() ? ready.end() : hit->second;
+    }
+
+    static bool expired(Clock::time_point deadline) {
+        return deadline != Clock::time_point::max() && Clock::now() >= deadline;
     }
 
     bool needed(const std::string &key) {
-        return !key.empty() && !missing.count(key) && find(key) == ready.end();
+        if (key.empty() || find(key) != ready.end()) return false;
+        auto miss = missing.find(key);
+        return miss == missing.end() || expired(miss->second);
     }
 
     Cache ready;
-    std::set<std::string> missing;
+    std::unordered_map<std::string, Cache::iterator> index;
+    std::map<std::string, Clock::time_point> missing;
     std::string requested;
     std::deque<std::string> upcoming;
 };
