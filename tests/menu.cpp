@@ -121,7 +121,81 @@ static void testThemePicker() {
     }
 }
 
+namespace {
+    struct Widget {
+        virtual ~Widget() = default;
+    };
+    struct TestTexture {
+        int refs  = 0;
+        int users = 0;
+    } shared;
+    struct TestResources {
+        static TestTexture *GetImageData(const char *key) {
+            if (!key) return nullptr;
+            ++shared.refs;
+            return &shared;
+        }
+        static void RemoveImageData(TestTexture *texture) {
+            assert(texture == &shared && !texture->users && texture->refs);
+            --texture->refs;
+        }
+    };
+    struct Badge : Widget {
+        TestTexture *texture;
+        explicit Badge(TestTexture *data) : texture(data) { ++texture->users; }
+        ~Badge() override {
+            assert(texture->refs > 0);
+            --texture->users;
+        }
+    };
+} // namespace
+
+static void testWidgetOwnership() {
+    for (int frame = 0; frame <= 1000; ++frame) {
+        assert(!shared.refs && !shared.users);
+        ScreenElements::Children<Widget, TestTexture, TestResources> children;
+        assert(!children.texture(nullptr));
+        if (!frame) {
+            assert(!shared.refs);
+            const auto &panel = children.dialogImages();
+            for (int i = 0; i < 1000; ++i) {
+                assert(&children.dialogImages() == &panel && panel.top == &shared && panel.selection == &shared);
+                assert(shared.refs == 6);
+            }
+            continue;
+        }
+        auto *data = children.texture("badge");
+        auto *pad  = children.make<Badge>(data);
+        // Reallocation must never invalidate a frame's borrowed pointer.
+        for (int i = 0; i < 16; ++i) children.make<Widget>();
+        auto *tv = children.make<Badge>(data);
+        assert(children.texture("badge") == data);
+        assert(pad != tv && pad->texture == tv->texture && shared.refs == 2 && shared.users == 2);
+    }
+    assert(!shared.refs && !shared.users);
+}
+
 static void testSharedScreens() {
+    // Swap during navigation without rebuilding the page or displacing
+    // overlays. A detached or stale destination must leave both lists intact.
+    {
+        int grid = 301, details = 1, badge = 2, modal = 3;
+        std::vector<int *> pad{&grid, &badge, &modal}, tv{&details, &modal};
+        for (int i = 0; i < 100; ++i) {
+            assert(ScreenElements::swapViews(pad, tv, &grid, &details));
+            assert(!ScreenElements::swapViews(pad, tv, &grid, &details));
+            assert(pad.front() == &details && tv.front() == &grid && pad[1] == &badge);
+            ++*tv.front();
+            int updates = 0, overlays = 0;
+            ScreenElements::forEach(pad, tv, [&](int *view) {
+                updates += view == &grid;
+                overlays += view == &modal;
+            });
+            assert(updates == 1 && overlays == 1);
+            assert(ScreenElements::swapViews(pad, tv, &details, &grid));
+            assert(pad.front() == &grid && *pad.front() == 302 + i && tv.front() == &details);
+        }
+    }
     int padOnly = 1, dialog = 2, tvOnly = 3, queued = 4;
     std::vector<int *> pad{&padOnly, &dialog};
     std::vector<int *> tv{&tvOnly, &dialog};
@@ -187,6 +261,7 @@ static void testLongMenus() {
 int main() {
     testThemePicker();
     testLongMenus();
+    testWidgetOwnership();
     testSharedScreens();
     MenuActions dialog;
     uint64_t moved = 0;

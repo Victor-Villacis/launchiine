@@ -1,5 +1,6 @@
 // Execute the production render helpers with console calls replaced in memory.
 #include "fs/FileIO.h"
+#include "menu/ScreenPreference.h"
 #include "gui/GameIconModel.h"
 #include <fstream>
 #include <thread>
@@ -49,6 +50,29 @@ GuiElement::~GuiElement() {
     AsyncExecutor::pushForDelete(child);
 }
 
+static void testSwaps() {
+    ScreenPreference swap;
+    int writes = 0;
+    bool onTv = true;
+    swap.load(onTv);
+    auto remember = [&](bool choice) { ++writes; onTv = choice; return true; };
+    for (int n = 0; n < 100; ++n) {
+        swap.change(n % 2 != 0);
+        assert(swap.advance(remember));
+    }
+    assert(swap.advance(remember, true) && !writes);
+    swap.change(false);
+    for (unsigned n = 1; n < ScreenPreference::SETTLE_FRAMES; ++n) assert(swap.advance(remember) && !writes);
+    assert(swap.advance(remember) && !onTv && writes == 1);
+    swap.change(true);
+    assert(!swap.advance([](bool) { return false; }, true));
+    for (int n = 0; n < 100; ++n) assert(swap.advance(remember) && writes == 1);
+    swap.change(true);
+    assert(swap.advance(remember, true) && writes == 2 && onTv);
+    assert(swap.advance(remember, true) && writes == 2);
+    puts("Screen swaps PASS (100 rapid swaps with zero writes, settled and exit flush, failure without retry loop)");
+}
+
 static void testLifecycle() {
     for (int failure : {1, 2, 0}) {
         allocation = 0;
@@ -83,7 +107,18 @@ static void testLifecycle() {
 
 static void testWindow() {
     FrameMetrics frames;
-    assert(frames.snapshot().count == 0);
+    assert(frames.snapshot().count == 0 && !frames.snapshot().p99Us);
+    FrameMetrics ranks;
+    for (unsigned i = 300; i; --i) {
+        ranks.record(16665 + i);
+        if (i == 300) assert(ranks.snapshot().p95Us == 16965);
+    }
+    auto tail = ranks.snapshot();
+    assert(tail.p95Us == 16950 && tail.p99Us == 16962 && tail.overBudget == 298);
+    for (int i = 0; i < 30; ++i) ranks.record(1);
+    tail = ranks.snapshot();
+    assert(tail.p95Us == 16920 && tail.p99Us == 16932 && tail.overBudget == 268);
+    assert(tail.peakUs == 16935 && tail.slow == 0);
     assert(!frames.record(20000));
     assert(frames.record(20001));
     auto sample = frames.snapshot();
@@ -92,6 +127,7 @@ static void testWindow() {
     assert(frames.record(UINT32_MAX));
     sample = frames.snapshot();
     assert(sample.slow == FrameMetrics::WINDOW && sample.count == sample.slow);
+    assert(sample.p99Us == UINT32_MAX && sample.p95Us == UINT32_MAX);
     assert(sample.meanUs == UINT32_MAX && sample.peakUs == UINT32_MAX);
     for (unsigned i = 0; i < FrameMetrics::WINDOW; ++i) assert(!frames.record(8000));
     sample = frames.snapshot();
@@ -109,6 +145,16 @@ static void testFiles(const std::string &tmp) {
     assert(!FileIO::ensureDirectory(path));
     assert(FileIO::save(path.c_str(), nullptr, 1) < 0);
     assert(FileIO::save(dir.c_str(), "", 0) < 0);
+    assert(!FileIO::saveChunks(path.c_str(), [](auto writeChunk) {
+        assert(writeChunk("first", 5));
+        return false;
+    }));
+    assert(FileIO::saveChunks(path.c_str(), [](auto writeChunk) {
+        return writeChunk("abc", 3) && writeChunk("123", 3);
+    }));
+    std::string combined;
+    std::ifstream(path) >> combined;
+    assert(combined == "abc123");
     assert(FileIO::save(path.c_str(), "x", 1) == 1);
     std::ifstream file(path);
     std::string text;
@@ -126,6 +172,7 @@ int main(int argc, char **argv) {
     static_assert(sizeof(cfGameIconPosVtxs) % 48 == 0);
     assert(reinterpret_cast<uintptr_t>(cfGameIconPosVtxs) % 64 == 0);
     assert(reinterpret_cast<uintptr_t>(cfGameIconTexCoords) % 64 == 0);
+    testSwaps();
     testLifecycle();
     testWindow();
     std::printf("Runtime PASS (shared %zu-byte icon mesh, frame window, log cooldown, thread startup and deferred deletion)\n",

@@ -3,9 +3,8 @@
 #include "game/Folders.h"
 #include <algorithm>
 #include <cstdint>
-#include <set>
+#include <map>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 namespace GamePicker {
@@ -13,91 +12,101 @@ namespace GamePicker {
     //! A rebuild borrows the normalized names only for sorting. It retains IDs
     //! so a renamed or deleted tile cannot leave a dangling string or GUI pointer.
     class Index {
-    public:
-        struct Entry {
-            uint64_t id;
-            uint64_t folder;
-            bool system;
-            std::string_view name;
-        };
-
-        void rebuild(std::vector<Entry> entries) {
-            std::sort(entries.begin(), entries.end(), [](const Entry &left, const Entry &right) {
-                return std::make_tuple(group(left), left.name, left.id) < std::make_tuple(group(right), right.name, right.id);
-            });
-
-            rows.clear();
-            rows.reserve(entries.size());
-            populated.clear();
-            for (const auto &entry : entries) {
-                rows.push_back({entry.id, entry.folder});
-                if (entry.folder != 0) {
-                    populated.insert(entry.folder);
-                }
-            }
-        }
-
-        bool hasTitles(uint64_t folder) const {
-            return populated.count(folder) != 0;
-        }
-
-        std::vector<uint64_t> browse(uint64_t folder) const {
-            std::vector<uint64_t> result;
-            result.reserve(rows.size());
-            for (const auto &row : rows) {
-                if (row.folder == folder && (!Folders::isFolder(row.id) || hasTitles(row.id))) {
-                    result.push_back(row.id);
-                }
-            }
-            return result;
-        }
-
-        //! Search includes titles in all folders but never the folder icons.
-        //! Resolve search fields lazily so a new product code can change the
-        //! matches without rebuilding the alphabetical index.
-        template<typename Matches>
-        std::vector<uint64_t> search(Matches matches) const {
-            std::vector<uint64_t> result;
-            result.reserve(rows.size());
-            for (const auto &row : rows) {
-                if (!Folders::isFolder(row.id) && matches(row.id)) {
-                    result.push_back(row.id);
-                }
-            }
-            return result;
-        }
-
-    private:
-        enum class Group {
+        enum class Group : uint8_t {
             SystemFolder,
             HomebrewFolder,
             StorageFolder,
             UserFolder,
-            SystemApp,
-            Game
+            Title
         };
 
-        static Group group(const Entry &entry) {
-            if (entry.id == Folders::FOLDER_SYSTEM) {
+        static Group classify(uint64_t id) {
+            if (id == Folders::FOLDER_SYSTEM) {
                 return Group::SystemFolder;
             }
-            if (entry.id == Folders::FOLDER_HOMEBREW) {
+            if (id == Folders::FOLDER_HOMEBREW) {
                 return Group::HomebrewFolder;
             }
-            if (Folders::isStorageFolder(entry.id)) {
+            if (Folders::isStorageFolder(id)) {
                 return Group::StorageFolder;
             }
-            if (Folders::isUserFolder(entry.id)) {
+            if (Folders::isUserFolder(id)) {
                 return Group::UserFolder;
             }
-            return entry.system ? Group::SystemApp : Group::Game;
+            return Group::Title;
         }
 
-        struct Row {
+    public:
+        struct Entry {
+            Entry(uint64_t id, uint64_t folder, bool system, std::string_view name)
+                : id(id), folder(folder), system(system), group(classify(id)), name(name) {}
+
             uint64_t id;
             uint64_t folder;
+            bool system;
+            Group group;
+            std::string_view name;
         };
-        std::vector<Row> rows;
-        std::set<uint64_t> populated;
+
+        struct Title {
+            uint64_t id;
+            bool system;
+            bool sameName;
+        };
+
+        void rebuild(std::vector<Entry> entries) {
+            // A-Z ignores the system/game boundary. Keep equal names in
+            // system-first, ID order, ready for both search modes.
+            std::sort(entries.begin(), entries.end(), [](const Entry &left, const Entry &right) {
+                if (left.group != right.group) return left.group < right.group;
+                const int order = left.name.compare(right.name);
+                if (order) return order < 0;
+                if (left.group == Group::Title && left.system != right.system) return left.system;
+                return left.id < right.id;
+            });
+
+            titles.clear();
+            titles.reserve(entries.size());
+            contents.clear();
+
+            std::string_view previous;
+            for (const auto &entry : entries) {
+                if (entry.group == Group::Title) {
+                    titles.push_back({entry.id, entry.system, !titles.empty() && entry.name == previous});
+                    previous = entry.name;
+                    if (!entry.system) continue;
+                }
+                contents[entry.folder].push_back(entry.id);
+            }
+            // The grid still shows folder icons first, then system apps,
+            // then other titles. Resolve empty folders only after all moves.
+            for (const auto &entry : entries) {
+                if (!entry.system && entry.group == Group::Title) contents[entry.folder].push_back(entry.id);
+            }
+            for (auto &pair : contents) {
+                auto &ids = pair.second;
+                if (!Folders::isFolder(ids.front())) continue;
+                ids.erase(std::remove_if(ids.begin(), ids.end(), [this](uint64_t id) {
+                              return Folders::isFolder(id) && !hasTitles(id);
+                          }),
+                          ids.end());
+            }
+        }
+
+        bool hasTitles(uint64_t folder) const {
+            return folder && contents.count(folder) != 0;
+        }
+
+        std::vector<uint64_t> browse(uint64_t folder) const {
+            const auto it = contents.find(folder);
+            if (it == contents.end()) return {};
+            return it->second;
+        }
+
+        const std::vector<Title> &searchTitles() const { return titles; }
+
+    private:
+        std::vector<Title> titles;
+        std::map<uint64_t, std::vector<uint64_t>> contents;
     };
 } // namespace GamePicker

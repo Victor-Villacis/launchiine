@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <charconv>
 #include <coreinit/cache.h>
 #include <coreinit/mcp.h>
 #include <coreinit/memexpheap.h>
@@ -6,6 +7,7 @@
 #include <coreinit/thread.h>
 #include <coreinit/time.h>
 #include <coreinit/userconfig.h>
+#include <cstdlib>
 #include <iterator>
 #include <malloc.h>
 #include <map>
@@ -133,45 +135,56 @@ namespace {
         return out;
     }
 
-    //! "TITLEID\tshort name\tlong name\n" per line
+    // Bound tiny-record amplification independently of the file byte limit.
+    // This limits rebuildable cache entries only, never the live MCP list.
+    constexpr size_t MAX_CACHE_RECORDS = 8192;
+    constexpr size_t MAX_PRODUCT       = sizeof(ACPMetaXml::product_code) + 1 + sizeof(ACPMetaXml::company_code);
+    // 16 hex digits, three tabs and CRLF, plus the largest fields ACP can return.
+    constexpr size_t MAX_NAME_RECORD  = 21 + sizeof(ACPMetaXml::shortname_en) + sizeof(ACPMetaXml::longname_en) + MAX_PRODUCT;
+    constexpr uint32_t MAX_NAME_BYTES = MAX_NAME_RECORD * MAX_CACHE_RECORDS;
+
     std::map<uint64_t, TitleCache::Name> loadNameCache() {
         std::map<uint64_t, TitleCache::Name> result;
-        uint8_t *buffer = nullptr;
-        uint32_t size   = 0;
-        if (FSUtils::LoadFileToMem(NAME_CACHE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
+        uint8_t *buffer   = nullptr;
+        uint32_t size     = 0;
+        const auto loaded = FSUtils::LoadFileToMem(NAME_CACHE_FILE, &buffer, &size, MAX_NAME_BYTES);
+        std::unique_ptr<uint8_t, decltype(&free)> file(buffer, free);
+        if (loaded <= 0 || !file) {
             return result;
         }
-        std::string text((const char *) buffer, size);
-        free(buffer);
+        std::string_view text(reinterpret_cast<const char *>(file.get()), size);
+        while (!text.empty() && result.size() < MAX_CACHE_RECORDS) {
+            auto line = text.substr(0, text.find('\n'));
+            text.remove_prefix(line.size());
+            if (!text.empty()) text.remove_prefix(1); // newline
+            if (line.size() > MAX_NAME_RECORD || line.size() < 19 || line[16] != '\t') continue;
+            if (line.back() == '\r') line.remove_suffix(1);
+            if (line.find_first_of("\0\r", 0, 2) != line.npos) continue;
+            uint64_t id       = 0;
+            const auto parsed = std::from_chars(line.data(), line.data() + 16, id, 16);
+            if (!id || parsed.ec != std::errc{} || parsed.ptr != line.data() + 16) continue;
 
-        size_t lineStart = 0;
-        while (lineStart < text.size()) {
-            size_t lineEnd = text.find('\n', lineStart);
-            if (lineEnd == std::string::npos) {
-                lineEnd = text.size();
-            }
-            std::string line = text.substr(lineStart, lineEnd - lineStart);
-            lineStart        = lineEnd + 1;
-
-            size_t tab1 = line.find('\t');
-            size_t tab2 = tab1 == std::string::npos ? std::string::npos : line.find('\t', tab1 + 1);
-            if (tab2 == std::string::npos) {
-                continue;
-            }
-            uint64_t titleId = strtoull(line.substr(0, tab1).c_str(), nullptr, 16);
-            if (titleId != 0) {
-                //! 4th field (product code) is optional, older caches don't have it
-                size_t tab3          = line.find('\t', tab2 + 1);
-                std::string longName = line.substr(tab2 + 1, tab3 == std::string::npos ? std::string::npos : tab3 - tab2 - 1);
-                std::string product  = tab3 == std::string::npos ? "" : line.substr(tab3 + 1);
-                result[titleId]      = {line.substr(tab1 + 1, tab2 - tab1 - 1), longName, product};
-            }
+            line.remove_prefix(17);
+            const auto separator = line.find('\t');
+            if (separator == line.npos || !separator || separator > sizeof(ACPMetaXml::shortname_en)) continue;
+            const auto name = line.substr(0, separator);
+            line.remove_prefix(separator + 1);
+            // Older caches have no product code.
+            const auto tab     = line.find('\t');
+            const auto full    = line.substr(0, tab);
+            const auto product = tab == line.npos ? std::string_view{} : line.substr(tab + 1);
+            if (full.size() > sizeof(ACPMetaXml::longname_en) || product.size() > MAX_PRODUCT || product.find('\t') != product.npos) continue;
+            result[id] = {std::string(name), std::string(full), std::string(product)};
         }
         DEBUG_FUNCTION_LINE("Loaded %d cached names", (int) result.size());
         return result;
     }
 
     void saveNameCache(const std::map<uint64_t, TitleCache::Name> &names) {
+        if (names.size() > MAX_CACHE_RECORDS) {
+            DEBUG_FUNCTION_LINE("Too many names to cache, leaving existing file intact");
+            return;
+        }
         std::string text;
         char id[20];
         for (auto &entry : names) {
@@ -198,7 +211,7 @@ namespace {
     constexpr const char *ICON_CACHE_FILE = "fs:/vol/external01/wiiu/launchiine/icons.bin";
     constexpr uint32_t ICON_CACHE_MAGIC   = 0x4C494331; // "LIC1"
 
-    using IconCache = std::map<uint64_t, std::shared_ptr<const std::vector<uint8_t>>>;
+    using IconCache = std::map<uint64_t, IconBytes>;
 
     // Only accept the uncompressed 32-bit layout produced by sanitizeTga.
     // A damaged SD cache must never send arbitrary bytes to libgui's decoder.
@@ -211,11 +224,40 @@ namespace {
         return width && height && width <= 1024 && height <= 1024 && length == 18 + 4 * width * height;
     }
 
+    // Menu tiles use 128px artwork. Oversized custom icons can otherwise
+    // occupy 4 MiB each in both the queue and GPU. Sample pixel centers in
+    // place before sharing a sanitized TGA. Neither axis is ever enlarged,
+    // so each input pixel is at or ahead of its destination.
+    uint32_t fitMenuIcon(uint8_t *data, uint32_t length) {
+        constexpr uint32_t EDGE = 128;
+        const uint32_t w        = data[12] | (data[13] << 8);
+        const uint32_t h        = data[14] | (data[15] << 8);
+        const auto longest      = std::max(w, h);
+        if (longest <= EDGE) return length;
+        const auto width  = std::max<uint32_t>(1, w * EDGE / longest);
+        const auto height = std::max<uint32_t>(1, h * EDGE / longest);
+        auto *dst         = data + 18;
+        for (uint32_t y = 0; y < height; ++y) {
+            const auto row = ((2 * y + 1) * h / (2 * height)) * w;
+            for (uint32_t x = 0; x < width; ++x) {
+                const auto column = (2 * x + 1) * w / (2 * width);
+                std::memmove(dst, data + 18 + (row + column) * 4, 4);
+                dst += 4;
+            }
+        }
+        data[12] = width;
+        data[14] = height;
+        data[13] = data[15] = 0;
+        return static_cast<uint32_t>(dst - data);
+    }
+
     IconCache loadIconCache() {
         IconCache result;
-        uint8_t *buffer = nullptr;
-        uint32_t size   = 0;
-        if (FSUtils::LoadFileToMem(ICON_CACHE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
+        uint8_t *buffer   = nullptr;
+        uint32_t size     = 0;
+        const auto loaded = FSUtils::LoadFileToMem(ICON_CACHE_FILE, &buffer, &size);
+        std::shared_ptr<uint8_t> file(buffer, std::free);
+        if (loaded <= 0 || !buffer) {
             return result;
         }
         auto read32 = [&](uint32_t pos) {
@@ -224,7 +266,7 @@ namespace {
         unsigned rejected = 0;
         if (size >= 4 && read32(0) == ICON_CACHE_MAGIC) {
             uint32_t pos = 4;
-            while (pos + 12 <= size) {
+            while (pos + 12 <= size && result.size() < MAX_CACHE_RECORDS) {
                 uint64_t titleId = ((uint64_t) read32(pos) << 32) | read32(pos + 4);
                 uint32_t length  = read32(pos + 8);
                 pos += 12;
@@ -233,50 +275,73 @@ namespace {
                     break; // truncated file, keep what was complete
                 }
                 if (titleId && validCachedIcon(buffer + pos, length)) {
-                    result[titleId] = std::make_shared<const std::vector<uint8_t>>(buffer + pos, buffer + pos + length);
+                    result[titleId] = IconBytes(file, pos, fitMenuIcon(buffer + pos, length));
                 } else {
                     ++rejected;
                 }
                 pos += length;
             }
         }
-        free(buffer);
-        DEBUG_FUNCTION_LINE("Loaded %d cached icons, rejected %u", (int) result.size(), rejected);
+        DEBUG_FUNCTION_LINE("Loaded %d cached icons, rejected %u (shared %u bytes)", (int) result.size(), rejected, size);
         return result;
     }
 
     void saveIconCache(const IconCache &icons) {
-        std::vector<uint8_t> data;
+        if (icons.size() > MAX_CACHE_RECORDS) {
+            DEBUG_FUNCTION_LINE("Too many icons to cache, leaving existing file intact");
+            return;
+        }
         size_t total = 4;
         for (auto const &x : icons) {
             // FSUtils::LoadFileToMem rejects larger files. Preserve the last
             // usable cache and skip a large allocation that could never load.
             constexpr size_t MAX_CACHE_BYTES = 64 * 1024 * 1024;
-            if (12 + x.second->size() > MAX_CACHE_BYTES - total) {
+            if (!x.second || x.second.size() > MAX_CACHE_BYTES - 12 || 12 + x.second.size() > MAX_CACHE_BYTES - total) {
                 DEBUG_FUNCTION_LINE("Icon cache exceeds the 64 MiB read limit, leaving the existing file intact");
                 return;
             }
-            total += 12 + x.second->size();
+            total += 12 + x.second.size();
         }
-        data.reserve(total);
-        auto put32 = [&](uint32_t v) {
-            data.push_back(v >> 24);
-            data.push_back(v >> 16);
-            data.push_back(v >> 8);
-            data.push_back(v);
-        };
-        put32(ICON_CACHE_MAGIC);
-        for (auto const &x : icons) {
-            put32((uint32_t) (x.first >> 32));
-            put32((uint32_t) x.first);
-            put32(x.second->size());
-            data.insert(data.end(), x.second->begin(), x.second->end());
+        // Avoid duplicating all encoded icons during a cold save. Allocate
+        // before opening the cache. Headers and pixels may cross a boundary.
+        const size_t capacity = std::min<size_t>(total, 256 * 1024);
+        std::unique_ptr<uint8_t, decltype(&free)> data(static_cast<uint8_t *>(memalign(0x40, (capacity + 63) & ~size_t(63))), free);
+        if (!data) {
+            DEBUG_FUNCTION_LINE("Could not allocate icon cache output, leaving existing file intact");
+            return;
         }
         FSUtils::CreateSubfolder(NAME_CACHE_DIR);
-        if (FSUtils::saveBufferToFile(ICON_CACHE_FILE, data.data(), data.size()) != (int32_t) data.size()) {
+        const bool saved = FSUtils::saveChunks(ICON_CACHE_FILE, [&](auto writeChunk) {
+            size_t used = 0;
+            auto append = [&](const uint8_t *bytes, size_t length) {
+                while (length) {
+                    const size_t count = std::min(length, capacity - used);
+                    std::memcpy(data.get() + used, bytes, count);
+                    used += count;
+                    length -= count;
+                    bytes += count;
+                    if (used == capacity) {
+                        if (!writeChunk(data.get(), used)) return false;
+                        used = 0;
+                    }
+                }
+                return true;
+            };
+            auto put32 = [&](uint32_t v) {
+                const uint8_t bytes[] = {uint8_t(v >> 24), uint8_t(v >> 16), uint8_t(v >> 8), uint8_t(v)};
+                return append(bytes, sizeof(bytes));
+            };
+            if (!put32(ICON_CACHE_MAGIC)) return false;
+            for (const auto &entry : icons) {
+                const auto &icon = entry.second;
+                if (!put32(entry.first >> 32) || !put32(entry.first) || !put32(icon.size()) || !append(icon.data(), icon.size())) return false;
+            }
+            return !used || writeChunk(data.get(), used);
+        });
+        if (!saved) {
             DEBUG_FUNCTION_LINE("Failed to save the icon cache");
         } else {
-            DEBUG_FUNCTION_LINE("Saved %d icons to the cache (%d KB)", (int) icons.size(), (int) (data.size() / 1024));
+            DEBUG_FUNCTION_LINE("Saved %d icons to the cache (%d KB)", (int) icons.size(), (int) (total / 1024));
         }
     }
 
@@ -306,6 +371,11 @@ namespace {
             DEBUG_FUNCTION_LINE("%016llX: unsupported or broken icon, skipped", titleId);
             outTga.clear();
             return false;
+        }
+        const auto size = fitMenuIcon(outTga.data(), outTga.size());
+        if (size < outTga.size()) {
+            // resize alone would retain a full-size vector for every title.
+            std::vector<uint8_t>(outTga.begin(), outTga.begin() + size).swap(outTga);
         }
         return true;
     }
@@ -373,6 +443,7 @@ void GameList::pollEvents() {
         switch (event.type) {
             case PendingEvent::DETAILS_READY:
                 readyCount = event.count;
+                DEBUG_FUNCTION_LINE("Details ready: %u titles, %u textures, %llu TGA bytes", (unsigned) readyCount, iconCount, (unsigned long long) iconBytes);
                 break;
             case PendingEvent::LIST_CHANGED:
                 titleListChanged(this);
@@ -391,10 +462,12 @@ void GameList::pollEvents() {
                     texturesCreated++;
                     if (info->imageData == nullptr) {
                         DEBUG_FUNCTION_LINE_VERBOSE("%016llX: creating texture", info->titleId);
-                        auto *imageData = new GuiImageData(event.iconTga->data(), event.iconTga->size(), GX2_TEX_CLAMP_MODE_MIRROR);
+                        auto *imageData = new GuiImageData(event.iconTga.data(), event.iconTga.size(), GX2_TEX_CLAMP_MODE_MIRROR);
                         if (imageData->getTexture() != nullptr) {
                             DEBUG_FUNCTION_LINE_VERBOSE("%016llX: texture ok", info->titleId);
                             info->imageData = imageData;
+                            ++iconCount;
+                            iconBytes += event.iconTga.size();
                         } else {
                             DEBUG_FUNCTION_LINE("%016llX: creating the texture failed", info->titleId);
                             delete imageData;
@@ -705,7 +778,7 @@ private:
         } else {
             std::vector<uint8_t> tga;
             if (readTitleIcon(job.titleId, job.metaDir, tga)) {
-                event.iconTga      = std::make_shared<const std::vector<uint8_t>>(std::move(tga));
+                event.iconTga      = IconBytes(std::move(tga));
                 icons[job.titleId] = event.iconTga;
                 iconsDirty         = true;
             }
@@ -764,10 +837,10 @@ private:
         }
         job.cachedIcon = false;
         std::vector<uint8_t> tga;
-        if (!readTitleIcon(job.titleId, job.metaDir, tga) || (previous != icons.end() && tga == *previous->second)) {
+        if (!readTitleIcon(job.titleId, job.metaDir, tga) || (previous != icons.end() && previous->second.matches(tga))) {
             return;
         }
-        auto icon = std::make_shared<const std::vector<uint8_t>>(std::move(tga));
+        auto icon = IconBytes(std::move(tga));
         if (previous == icons.end()) {
             PendingEvent event{PendingEvent::TITLE_UPDATED};
             event.info    = job.info;

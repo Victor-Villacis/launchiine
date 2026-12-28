@@ -1,6 +1,7 @@
 #ifndef __FS_UTILS_H_
 #define __FS_UTILS_H_
 
+#include "FileIO.h"
 #include <vector>
 #include <wut_types.h>
 
@@ -12,6 +13,11 @@ public:
     static int32_t LoadFileToMem(const char *filepath, uint8_t **inbuffer, uint32_t *size, uint32_t maxBytes = MAX_FILE_BYTES);
 
     static int32_t CreateSubfolder(const char *fullpath);
+
+    template<class Produce>
+    static bool saveChunks(const char *path, Produce produce) {
+        return FileIO::saveChunks(path, produce);
+    }
 
     static int32_t saveBufferToFile(const char *path, const void *buffer, uint32_t size);
 

@@ -47,6 +47,9 @@ namespace GameDb {
     };
     Metrics metrics();
 
+    // Signal cancellation before waiting on any other launch worker.
+    void requestStop();
+
     //! Asks the worker to stop and waits for it.
     void stop();
 

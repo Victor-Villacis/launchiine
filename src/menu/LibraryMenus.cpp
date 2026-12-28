@@ -1,10 +1,12 @@
 #include "MainWindow.h"
+#include "SystemApps.h"
 #include "game/Folders.h"
 #include "game/GameDb.h"
 #include "game/GridOrder.h"
 #include "game/TitleId.h"
 #include "gui/GamePicker.h"
 #include <algorithm>
+#include <coreinit/core.h>
 #include <ctime>
 #include <sysapp/switch.h>
 #include <utility>
@@ -193,6 +195,14 @@ void MainWindow::openDiagnostics() {
     menu.detail = "Mean " + ms(frames.meanUs) + " · peak " + ms(frames.peakUs);
     menu.hint   = std::to_string(frames.slow) + " of " + std::to_string(frames.count) + " above 20 ms · before VSync";
     menu.add("Refresh snapshot", [this] { openDiagnostics(); });
+    menu.add("Frame timing and CPU", [this, frames, ms] {
+        MenuActions detail;
+        detail.back   = [this] { openDiagnostics(); };
+        detail.detail = "P95 " + ms(frames.p95Us) + " · P99 " + ms(frames.p99Us);
+        detail.hint   = std::to_string(frames.overBudget) + "/" + std::to_string(frames.count) + " above 16.67 ms · before VSync";
+        detail.add("Back to diagnostics", detail.back);
+        openListMenu(std::to_string(OSGetCoreCount()) + " CPU cores · rendering on core " + std::to_string(OSGetCoreId()), std::move(detail));
+    });
     menu.add("Cover activity", [this] { openCoverActivity(); });
     menu.add("USB status", [this] { openUsbStatus([this] { openDiagnostics(); }); });
     openListMenu("Diagnostics · recent frames", std::move(menu));
@@ -209,20 +219,15 @@ void MainWindow::openCoverActivity() {
 }
 
 void MainWindow::openApplets() {
-    using TitleLauncher::Applet;
-    const auto titles = gameList.snapshot();
-    MenuActions menu;
+    auto menu = SystemApps::build(
+            gameList.snapshot(), [this](uint64_t id) { OnGameLaunchSplashScreen(nullptr, id); },
+            [this](SystemApps::Guide guide) {
+                auto confirmation = SystemApps::confirm(
+                        guide, [this] { openOriginalMenu(); }, [this] { openApplets(); });
+                openListMenu(guide.label, std::move(confirmation), SystemApps::CANCEL);
+            },
+            [] { SYSSwitchToSyncControllerOnHBM(); });
     menu.back = [this] { openSettings(); };
-    menu.add("System Settings", [this] { openSystemSettings(); });
-    menu.add("Pair controllers", [] { SYSSwitchToSyncControllerOnHBM(); });
-    for (auto applet : {Applet::Downloads, Applet::Friends, Applet::Browser, Applet::Miiverse, Applet::EShop, Applet::TVii}) {
-        const auto found = std::find_if(titles.begin(), titles.end(), [applet](const auto *game) {
-            return TitleLauncher::appletFor(game->titleId) == applet;
-        });
-        if (found != titles.end()) {
-            menu.add(TitleLauncher::appletName(applet), [this, id = (*found)->titleId] { OnGameLaunchSplashScreen(nullptr, id); });
-        }
-    }
     openListMenu("System apps", std::move(menu));
 }
 
@@ -313,7 +318,7 @@ void MainWindow::openUsers() {
     menu.back           = [this] { openSettings(); };
     const auto current  = Accounts::currentSlot();
     const auto primary  = Accounts::defaultSlot();
-    const auto accounts = Accounts::list();
+    const auto accounts = Accounts::list(Accounts::Images::None);
     auto name           = [&](uint8_t slot) {
         for (const auto &user : accounts) {
             if (user.slot == slot && !user.name.empty()) return user.name;

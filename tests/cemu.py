@@ -115,6 +115,12 @@ def cover_indices(count):
     return range(max(0, ((count - 1) // 15 - 1) * 15) + 1, count + 1)
 
 
+def posters_for(args):
+    if getattr(args, "stress", False):
+        return range(1, args.count + 1)
+    return cover_indices(args.count)
+
+
 def prepare(args):
     if not args.rpx.is_file() or args.rpx.suffix.lower() != ".rpx":
         raise ValueError("Expected a built men.rpx")
@@ -143,6 +149,8 @@ def prepare(args):
     prefs = portable / "sdcard/wiiu/launchiine"
     prefs.mkdir(parents=True)
     (prefs / "theme.txt").write_text(args.theme + "\n")
+    if getattr(args, "grid_on_tv", False):
+        (prefs / "screens.txt").write_text("gridOnTv=1\ntvInfo=1\n")
     if getattr(args, "typeface", None):
         (prefs / "typeface.txt").write_text(args.typeface + "\n")
     (prefs / "lastTitle.txt").write_text(f"{FIRST + args.count - 1:016X}\n")
@@ -153,10 +161,84 @@ def prepare(args):
     if args.layout == "covers":
         (prefs / "gamedb8.txt").write_text(metadata(args.count))
         (prefs / "covers").mkdir()
-        for i in cover_indices(args.count):
+        for i in posters_for(args):
             (prefs / "covers" / f"Z{i:03d}.lcv").write_bytes(poster(i))
     print(f"Prepared {args.count} display-only fixtures in {args.root}")
     print("RPX SHA-256", hashlib.sha256(args.rpx.read_bytes()).hexdigest())
+
+
+def check_workload(log, tv):
+    """Require completed render-thread actions, independent of title discovery."""
+    if "Stress FAIL" in log or log.count("Stress begin") != 1 or log.count("Cemu stress build, synthetic input only") != 1:
+        raise ValueError("Missing or failed stress driver")
+    traces = re.findall(r"Stress trace steps=192 sorts=24 mean_us=(\d+) p95_us=(\d+) peak_us=(\d+)", log)
+    if len(traces) != 1:
+        raise ValueError("Missing or repeated boundary and sorting trace")
+    avg, tail, worst = map(int, traces[0])
+    if not (0 < avg <= worst and 0 < tail <= worst):
+        raise ValueError("Invalid sorting measurement")
+    results = re.findall(
+        r"Stress round=(\d+) frames=(\d+) mean_us=(\d+) peak_us=(\d+) slow=(\d+) "
+        r"images=(\d+) sounds=(\d+) disk=(\d+) p95_us=(\d+) p99_us=(\d+) over=(\d+)", log)
+    if len(results) != 10 or log.count("Stress PASS swaps=400 dialogs=40 queries=80 jumps=200") != 1:
+        raise ValueError("Incomplete stress workload")
+    refs = set()
+    previous = 0
+    misses = 0
+    for i, row in enumerate(results, 1):
+        index, frames, mean, peak, slow, images, sounds, disk, p95, p99, over = map(int, row)
+        if (index != i or frames != 300 or not 0 < mean <= peak or not slow <= over <= frames or
+                not 0 < p95 <= p99 <= peak or bool(over) != (peak > 16667) or
+                (p95 > 16667) != (over > 15) or (p99 > 16667) != (over > 3) or
+                bool(slow) != (peak > 20000) or not images or disk < previous):
+            raise ValueError("Invalid frame or resource sample")
+        misses += over
+        previous = disk
+        refs.add((images, sounds))
+    if len(refs) != 1:
+        raise ValueError("Image or sound references grew or changed")
+    # Independently verify output orientation. A printed counter cannot prove
+    # that any screen ever changed, or that the correct view was restored.
+    sequence = re.findall(r"Icon grid on the (TV|GamePad)", log.split("Stress begin")[1])
+    if sequence != (["GamePad", "TV"] if tv else ["TV", "GamePad"]) * 200:
+        raise ValueError("Incorrect or missing screen swaps")
+    if previous <= 48:
+        raise ValueError("Cover workload did not exceed memory cache capacity")
+    opens = re.findall(r"Stress dialog (\d+) open_us=(\d+)", log)
+    if [int(i) for i, _ in opens] != list(range(1, 41)):
+        raise ValueError("Missing dialog opening measurements")
+    times = [int(t) for _, t in opens]
+    print(f"24 alphabetical sorts, mean {avg} us, P95 {tail} us, peak {worst} us.")
+    print(f"{misses} of 3000 frames above 16667 us before VSync.")
+    print(f"First dialog {times[0]} us, median repeat {sorted(times[1:])[19]} us.")
+    print(f"Menu stress PASS over 3000 frames, {previous} disk hits, {images} image and {sounds} sound references.")
+
+
+def check_usb(log, count):
+    """Check the simulated device timeline independently of the final cache."""
+    if count not in (181, 317) or "USB simulation FAIL" in log:
+        raise ValueError("Invalid simulated USB profile")
+    marker = f"USB simulation PASS internal=7 external={count - 7} focus={count}"
+    if log.count(marker) != 1 or log.count("USB simulation PASS") != 1:
+        raise ValueError("Missing USB search and focus evidence")
+    stages = re.findall(r"USB simulation scan=(\d+) available=(\d+) total=(\d+)", log)
+    scans = re.findall(r"Scan (\d+) at \d+ ms: \d+ ms, USB (\d+) listed/(\d+) seen, "
+                       r"(\d+) new menu entries, failed=(\d+)", log)
+    raw = re.findall(r"MCP_TitleList: (\d+) titles total, (\d+) for the menu, (\d+) homebrew", log)
+    if len(stages) < 5 or len(stages) != len(scans) or len(raw) != len(scans):
+        raise ValueError("Incomplete USB scan sequence")
+    retained = 0
+    for i, (stage, scan, snapshot) in enumerate(zip(stages, scans, raw), 1):
+        visible = 7 if i in (1, 2, 4) else 181 if i == 3 else count
+        menu = visible + int(visible > 7)  # one deliberately duplicated USB record
+        if (tuple(map(int, stage)) != (i, visible, count) or
+                tuple(map(int, snapshot)) != (menu + 1, menu, 0)):
+            raise ValueError("Unexpected USB snapshot")
+        added = max(visible - retained, 0)
+        retained += added
+        if tuple(map(int, scan)) != (i, visible - 7, retained - 7, added, 0):
+            raise ValueError("USB deduplication or recovery failed")
+    print(f"Simulated USB PASS after {len(scans)} scans with {retained - 7} external titles.")
 
 
 def verify(args):
@@ -168,12 +250,32 @@ def verify(args):
         "Loaded module 'men'", "CPU-Mode: 1 (gameprofile)", "Starting launchiine",
     )
     prefs = portable / "sdcard/wiiu/launchiine"
+    expected += ("Enabled TV and GamePad on first frame", "Menu first frame at ",
+                 "Menu first successful scan observed at ",
+                 f"Details ready: {args.count} titles, {args.count} textures, {args.count * len(icon(1))} TGA bytes")
+    usb = getattr(args, "usb", False)
+    if usb:
+        check_usb(log, args.count)
+    elif "USB simulation" in log:
+        raise ValueError("USB simulation used outside its test profile")
+    if not re.search(
+            rf"Menu first details batch at \d+ ms, {7 if usb else args.count} titles\b", log):
+        raise ValueError("Missing startup evidence for first ready details")
+    if not re.search(r"Entering main loop, cores=3 render_core=1 budget_us=16667\b", log):
+        raise ValueError("Missing startup evidence for CPU and render affinity")
+    if getattr(args, "stress", False):
+        check_workload(log, getattr(args, "grid_on_tv", False))
+    elif "Cemu stress build" in log or "Stress begin" in log or "Stress FAIL" in log:
+        raise ValueError("Test executable used for a normal run")
+    if getattr(args, "warm", False):
+        size = 4 + args.count * (len(icon(1)) + 12)
+        expected += (f"Loaded {args.count} cached icons, rejected 0 (shared {size} bytes)",)
+        if re.search(r"Saved [0-9]+ (?:names|icons) to the cache", log):
+            raise ValueError("Unexpected warm-cache rewrite")
     if args.recovery:
         expected += ("Recovery mode after two incomplete starts", "Menu layout: classic")
         if (prefs / "theme.txt").read_text() != args.theme + "\n":
             raise ValueError("Recovery changed the selected theme")
-        if any((prefs / f"startup-{n}.pending").exists() for n in (1, 2)):
-            raise ValueError("The successful recovery did not clear its startup markers")
     else:
         expected += (f"Theme: {args.theme}", f"Last title: {FIRST + args.count - 1:016X}")
         if "Recovery mode after two incomplete starts" in log:
@@ -183,6 +285,12 @@ def verify(args):
             raise ValueError("Typeface preference changed")
         font = "atkinson.ttf" if not args.recovery and args.typeface == "atkinson" else "font.ttf"
         expected += ("Bundled typeface: " + font,)
+    if getattr(args, "grid_on_tv", False):
+        expected += ("Icon grid on the TV",)
+        if (prefs / "screens.txt").read_text() != "gridOnTv=1\ntvInfo=1\n":
+            raise ValueError("Saved screen preference changed")
+    if any((prefs / f"startup-{n}.pending").exists() for n in (1, 2)):
+        raise ValueError("Menu has not cleared its startup markers")
     for message in expected:
         if message not in log:
             raise ValueError("Missing startup evidence for " + message)
@@ -195,7 +303,7 @@ def verify(args):
     if args.layout == "covers":
         if (prefs / "gamedb8.txt").read_text() != metadata(args.count):
             raise ValueError("The offline cover catalog changed")
-        for i in cover_indices(args.count):
+        for i in posters_for(args):
             if (prefs / "covers" / f"Z{i:03d}.lcv").read_bytes() != poster(i):
                 raise ValueError(f"Corrupt synthetic cover {i}")
     audio = "off" if args.recovery else args.audio
@@ -207,12 +315,13 @@ def verify(args):
         if (message in log) != enabled:
             raise ValueError(f"Audio mode {audio} disagrees with log evidence for {message}")
     scans = re.findall(r"Scan (\d+) at \d+ ms: .*? (\d+) new menu entries, failed=(\d+)", log)
-    if len(scans) < 3 or any(int(number) != i or int(error) or int(new) != (args.count if i == 1 else 0)
-                            for i, (number, new, error) in enumerate(scans, 1)):
-        raise ValueError("Expected three or more successful scans without duplicate entries")
-    counts = re.findall(r"MCP_TitleList: (\d+) titles total, (\d+) for the menu, (\d+) homebrew", log)
-    if counts != [(str(args.count + 1), str(args.count), "0")] * len(scans):
-        raise ValueError("Menu title count changed or incomplete scan")
+    if not usb:
+        if len(scans) < 3 or any(int(number) != i or int(error) or int(new) != (args.count if i == 1 else 0)
+                                for i, (number, new, error) in enumerate(scans, 1)):
+            raise ValueError("Expected three or more successful scans without duplicate entries")
+        counts = re.findall(r"MCP_TitleList: (\d+) titles total, (\d+) for the menu, (\d+) homebrew", log)
+        if counts != [(str(args.count + 1), str(args.count), "0")] * len(scans):
+            raise ValueError("Menu title count changed or incomplete scan")
     if any(error in log for error in ("unsupported or broken icon", "no icon file", "creating the texture failed")):
         raise ValueError("One or more icons could not load")
     names = (prefs / "names.txt").read_text().splitlines()
@@ -258,10 +367,24 @@ if __name__ == "__main__":
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
     parser.add_argument("--recovery", action="store_true",
                         help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
+    parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")
     parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
     parser.add_argument("--typeface", choices=("automatic", "classic", "atkinson"))
+    parser.add_argument("--stress", action="store_true",
+                        help="Use the isolated 999-title stress build, with every poster present")
+    parser.add_argument("--usb", action="store_true",
+                        help="Test-only delayed USB profile, requires cemu-usb.rpx and 181 or 317 titles")
+    parser.add_argument("--warm", action="store_true",
+                        help="Require an intact icon cache and no metadata rewrites on a repeat run")
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
+    if options.usb and (options.count not in (181, 317) or options.stress or options.recovery or
+                        options.pin or options.layout != "classic"):
+        parser.error("USB simulation needs 181 or 317 classic tiles without recovery, stress or pins")
+    if options.stress and (options.count != 999 or options.layout != "covers" or options.pin or options.recovery):
+        parser.error("Stress needs --layout covers --count 999 without a pinned query or recovery")
+    if options.warm and options.action != "verify":
+        parser.error("Use --warm only for repeat-run verification")
     if not 1 <= options.count <= 999:
         parser.error("Count must be 1–999 for the three-digit icons")
     try:

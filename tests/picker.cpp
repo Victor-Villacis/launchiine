@@ -1,8 +1,11 @@
 #include "gui/GamePicker.h"
+#include "gui/GridViewport.h"
 #include "gui/PickerIndex.h"
 #include <cassert>
 #include <cstdio>
 #include <numeric>
+#include <random>
+#include <tuple>
 
 using namespace GamePicker;
 
@@ -71,8 +74,8 @@ static void relevance() {
 // Check every result and tie, including one title arriving with a new
 // product code. Keep the large library test independent of wall time.
 static void rankedLibrary() {
-    constexpr size_t count = 4096;
-    constexpr uint64_t first = 0x0005000010000000ULL;
+    constexpr size_t count    = 4096;
+    constexpr uint64_t first  = 0x0005000010000000ULL;
     const std::string names[] = {" quick dark hill ", " hill ", " a hill ", " downhill ", " hill race ", " empty ", " high ice lake loop ", " z "};
     Index library;
     std::vector<Index::Entry> entries{{Folders::FOLDER_HOMEBREW, 0, false, " homebrew "}};
@@ -102,7 +105,81 @@ static void rankedLibrary() {
         assert(library.browse(0) == original);
     }
     assert(rankedSearch(library, [](uint64_t) { return Rank::None; }).empty());
-    assert(rankedSearch(library, [](uint64_t) { return Rank::Metadata; }) == library.search([](uint64_t) { return true; }));
+    assert(rankedSearch(library, [](uint64_t) { return Rank::Metadata; }).size() == count);
+}
+
+// Reference the original order without depending on the production sort,
+// bucket implementation or container iteration order. Empty names occur
+// during cold starts and repeated names are common across regions.
+static void differentialIndex() {
+    constexpr uint64_t base  = 0x0005000010000000ULL;
+    constexpr uint64_t user  = Folders::USER_FOLDER_BASE + 7;
+    const uint64_t folders[] = {0, Folders::FOLDER_SYSTEM, Folders::FOLDER_USB, user};
+    const char *names[]      = {"", " a ", " b ", " café ", " 東京 ", " z "};
+    Index index;
+    std::mt19937 random(275);
+    for (size_t n : {0, 1, 15, 16, 180, 299, 300, 301, 4096, 31, 0}) {
+        for (const bool identical : {false, true}) {
+            std::vector<Index::Entry> entries;
+            for (size_t i = 0; i < n; ++i) {
+                entries.push_back({base + i, folders[random() % 4], random() % 5 == 0, identical ? "" : names[random() % 6]});
+            }
+            auto input = entries;
+            for (auto folder : folders) {
+                if (folder) input.push_back({folder, 0, false, " folder "});
+            }
+            std::shuffle(input.begin(), input.end(), random);
+            index.rebuild(std::move(input));
+            assert(!index.hasTitles(0));
+            std::vector<uint64_t> visible;
+            for (auto folder : folders) {
+                if (!folder) continue;
+                const bool present = std::any_of(entries.begin(), entries.end(), [folder](const auto &e) { return e.folder == folder; });
+                assert(index.hasTitles(folder) == present);
+                if (present) visible.push_back(folder);
+            }
+            std::vector<uint64_t> ids(n);
+            std::iota(ids.begin(), ids.end(), base);
+            std::sort(ids.begin(), ids.end(), [&](uint64_t a, uint64_t b) {
+                const auto &x = entries[a - base], &y = entries[b - base];
+                return std::make_tuple(!x.system, x.name, a) < std::make_tuple(!y.system, y.name, b);
+            });
+            for (auto folder : folders) {
+                std::vector<uint64_t> expected;
+                if (!folder) expected = visible;
+                for (auto id : ids) {
+                    if (entries[id - base].folder == folder) expected.push_back(id);
+                }
+                assert(index.browse(folder) == expected);
+            }
+            // Change rank in place as tags, product codes and aliases arrive.
+            // This also tests a single 4096-way name tie spanning both groups.
+            for (int update = 0; update < 5; ++update) {
+                std::vector<Rank> scores(n);
+                for (auto &score : scores) score = static_cast<Rank>(random() % 8);
+                std::vector<uint64_t> expected;
+                for (auto id : ids) {
+                    if (scores[id - base] != Rank::None) expected.push_back(id);
+                }
+                std::stable_sort(expected.begin(), expected.end(), [&](uint64_t a, uint64_t b) { return scores[a - base] < scores[b - base]; });
+                for (bool alphabetical : {false, true}) {
+                    if (alphabetical) {
+                        std::stable_sort(expected.begin(), expected.end(), [&](uint64_t a, uint64_t b) { return entries[a - base].name < entries[b - base].name; });
+                    }
+                    std::vector<int> visits(n);
+                    const auto actual = rankedSearch(
+                            index, [&](uint64_t id) {
+                                assert(id >= base && id < base + n);
+                                ++visits[id - base];
+                                return scores[id - base];
+                            },
+                            alphabetical);
+                    assert(actual == expected);
+                    assert(std::count(visits.begin(), visits.end(), 1) == (int) n);
+                }
+            }
+        }
+    }
 }
 
 static void libraryOrder() {
@@ -137,16 +214,16 @@ static void libraryOrder() {
     Query find("amke");
     std::string productCode;
     const auto searchAll = [&]() {
-        return library.search([&](uint64_t id) {
+        return rankedSearch(library, [&](uint64_t id) {
             assert(!Folders::isFolder(id));
-            return find.matches("", id, id == 5 ? productCode : "");
+            return find.rank("", id, id == 5 ? productCode : "");
         });
     };
     assert(searchAll().empty());
     productCode = "WUP-P-AMKE/0001";
     assert((searchAll() == std::vector<uint64_t>{5}));
     assert(library.browse(0) == root);
-    assert((library.search([](uint64_t) { return true; }) ==
+    assert((rankedSearch(library, [](uint64_t) { return Rank::Metadata; }) ==
             std::vector<uint64_t>{4, 32, 5, 8, 6, 9, 42, 7}));
 
     // Rename a folder and move the last title out of another.
@@ -188,7 +265,7 @@ static void storageGroups() {
     assert((library.browse(0) == std::vector<uint64_t>{console, usb, user, 8}));
     assert((library.browse(usb) == std::vector<uint64_t>{12}));
     assert((library.browse(user) == std::vector<uint64_t>{11}));
-    assert((library.search([](uint64_t) { return true; }) == std::vector<uint64_t>{10, 11, 12, 8}));
+    assert((rankedSearch(library, [](uint64_t) { return Rank::Metadata; }) == std::vector<uint64_t>{10, 11, 12, 8}));
 }
 
 static void focusAfterMove() {
@@ -227,7 +304,13 @@ static void delayedMatch() {
     assert(!view.onPage(16, 0));
     assert(view.onPage(16, 1));
     assert(view.offset(16) == 15);
+    // A cached slot must never select a stale ID after USB or search changes.
+    assert(view.offset(16, 14) == 15 && view.offset(16, 15) == 15);
+    assert(view.onPage(16, 1, 14) && !view.onPage(16, 0, 14));
+    assert(view.moveSlot(-1, Move::Right) == -1 && view.moveSlot(16, Move::Left) == -1);
     assert(view.replace({13, 14, 15}));
+    assert(view.offset(16, 15) == -1 && view.offset(14, 13) == 1);
+    assert(!view.onPage(16, 1, 15));
     assert(view.choose(16) == 13);
     assert(view.choose(16, 15) == 15);
     assert(view.choose(14, 15) == 14);
@@ -269,7 +352,9 @@ static void reachability(int count) {
     seen[1] = true;
     for (size_t i = 0; i < queue.size(); ++i) {
         for (Move direction : {Move::Left, Move::Right, Move::Up, Move::Down, Move::PreviousPage, Move::NextPage}) {
-            auto next = view.move(queue[i], direction);
+            auto next       = view.move(queue[i], direction);
+            const auto slot = view.moveSlot((int32_t) queue[i] - 1, direction);
+            assert(slot == (int32_t) next - 1);
             assert(next != queue[i] && next <= titles.size());
             if (next != 0 && !seen[next]) {
                 seen[next] = true;
@@ -280,17 +365,104 @@ static void reachability(int count) {
     assert(queue.size() == titles.size());
 }
 
+// Exhaustively scan the old full layout and compare it with the small
+// set of buttons that now reaches GuiFrame. Check the outermost pixel of
+// each hover halo, and both pointer hit areas, during real page easing.
+static void viewport() {
+    GridViewport grid;
+    constexpr int pages = (4096 + PER_PAGE - 1) / PER_PAGE;
+    int offset          = 0;
+    auto check          = [&](int count, bool covers = false, bool searching = false) {
+        struct Cell {
+            int index, x, y;
+        };
+        std::vector<Cell> cells;
+        grid.place(count, 1280, covers, searching, [&](uint32_t index, int x, int y) {
+            assert(index < uint32_t(count * PER_PAGE));
+            assert(std::abs(x) <= 768);
+            if (!cells.empty()) assert(cells.back().index < int(index));
+            cells.push_back({int(index), x, y});
+                 });
+        assert(!cells.empty() && cells.size() <= 24);
+        for (int i = 0; i < count * PER_PAGE; ++i) {
+            if (covers && i / PER_PAGE != offset / 990) continue;
+            const int x   = (i / PER_PAGE) * 990 - offset + (i % 5 - 2) * (covers ? 182 : 192);
+            const int row = i % PER_PAGE / 5;
+            const int y   = covers || searching ? 164 - row * 170 : 222 - row * 192;
+            // 128 x 1.45 x 110% / 2 = 102.08. No part of a tile may disappear.
+            if (std::abs(x) > 640 + 103) continue;
+            auto match = std::find_if(cells.begin(), cells.end(), [&](auto c) { return c.index == i; });
+            assert(match != cells.end() && match->x == x && match->y == y);
+        }
+        return cells.size();
+    };
+    for (int page = 0; page < pages; ++page) {
+        grid.select(page, false);
+        offset = page * 990;
+        assert(grid.settled(page));
+        const size_t expected = page == 0 || page == pages - 1 ? 18 : 21;
+        assert(check(pages) == expected && check(pages, false, true) == expected);
+        assert(check(pages, true) == 15);
+    }
+
+    // The adjacent edge columns are selectable on either display.
+    // Moving to that page cannot launch until the final position settles.
+    grid.select(12, false);
+    offset = 12 * 990;
+    for (int x : {-639, -606, -544, 544, 606, 639}) {
+        int hits = 0;
+        grid.place(pages, 1280, false, false, [&](uint32_t index, int cx, int cy) {
+            if (std::abs(x - cx) >= 64 || std::abs(30 - cy) >= 64) return;
+            assert(index == (x < 0 ? 11 * PER_PAGE + 9 : 13 * PER_PAGE + 5));
+            ++hits;
+        });
+        assert(hits == 1);
+    }
+    for (int page : {13, 12, 11, 10, 9, 0, pages - 1, pages / 2}) {
+        grid.select(page, true);
+        for (int ticks = 0; offset != page * 990; ++ticks) {
+            assert(ticks < 64 && !grid.settled(page));
+            int diff = page * 990 - offset;
+            int step = std::min(std::abs(diff), std::max(8, std::abs(diff) / 5));
+            offset += diff < 0 ? -step : step;
+            assert(grid.advance());
+            check(pages);
+        }
+        assert(grid.settled(page) && !grid.advance());
+    }
+
+    // Entering a one-page folder, search or empty result from the last
+    // page used to show an empty, unresponsive grid while it scrolled.
+    for (int i = 0; i < 500; ++i) {
+        grid.select(pages - 1, false);
+        grid.select(pages - 2, true);
+        assert(grid.advance());
+        grid.layoutChanged();
+        assert(!grid.settled(0) && !grid.advance());
+        grid.select(0, true);
+        offset = 0;
+        assert(grid.settled(0) && check(1, false, i % 2) == 15);
+        grid.layoutChanged();
+        grid.select(pages - 1, true);
+        offset = (pages - 1) * 990;
+        assert(grid.settled(pages - 1) && check(pages) == 18);
+    }
+    std::puts("Viewport PASS (274 pages, 500 layout round trips, pointer edges, transition guards, 21 attached vs 45 on interior pages)");
+}
+
 int main() {
     search();
     relevance();
     rankedLibrary();
+    differentialIndex();
     libraryOrder();
     storageGroups();
     focusAfterMove();
     delayedMatch();
     controls();
+    viewport();
     for (int size : {1, 2, 5, 6, 10, 14, 15, 16, 17, 29, 30, 31, 181, 299, 300, 301, 317, 409, 700}) {
         reachability(size);
     }
-    std::puts("Picker PASS (4,096-title ranking, initials, folders, delayed matches, navigation and reachability through 700 titles)");
+    std::puts("Picker PASS (4,096-title ranking, A-Z ties, initials, folders, delayed matches, navigation and reachability through 700 titles)");
 }

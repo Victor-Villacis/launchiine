@@ -26,7 +26,7 @@ namespace SearchUi {
     }
 
     // Keep the first ranked hit as names arrive on a cold start. Once the
-    // player interacts, anchor both grids to the player's choice by title ID.
+    // player interacts, anchor the grid to the player's choice by title ID.
     struct Focus {
         bool followFirst = false;
         uint64_t select(const GamePicker::Layout &layout, uint64_t previous, uint64_t fallback) const {

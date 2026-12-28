@@ -16,8 +16,12 @@ namespace Accounts {
         bool isNetwork = false; // linked to an online account (NNID / PNID)
     };
 
-    //! every account on the console, in slot order
-    std::vector<Account> list();
+    // Always return every occupied slot in order. Only the account picker
+    // needs a portrait for each user.
+    enum class Images { All,
+                        CurrentOnly,
+                        None };
+    std::vector<Account> list(Images images = Images::All);
 
     //! slot of the account that is loaded now (0 if unknown)
     uint8_t currentSlot();

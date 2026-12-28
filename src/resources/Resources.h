@@ -28,6 +28,9 @@ public:
     static void RemoveSound(GuiSound *sound);
 
 private:
+#ifdef LAUNCHIINE_CEMU_STRESS
+    friend class CemuStress;
+#endif
     static Resources *instance;
 
     Resources() {}

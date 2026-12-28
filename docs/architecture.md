@@ -23,6 +23,8 @@ The loader discovers installed titles. The render thread owns visible state. A s
 | Platform filters, startup health and paired updates | [SearchTags](../src/game/SearchTags.h), [StartupHealth](../src/system/StartupHealth.h), [LauncherUpdate](../src/system/LauncherUpdate.h) | `player_tools`, `tests/test_prepare_update.py` |
 | Favorites, recents, quick actions and touch targets | [QuickMenu](../src/menu/QuickMenu.cpp), [QuickSettings](../src/game/QuickSettings.cpp), [HintTargets](../src/gui/HintTargets.h), [PageDots](../src/gui/PageDots.h) | `quick_menu`, `quick_actions`, `quick_settings` |
 | Theme selection, artwork and preference recovery | [Theme](../src/game/Theme.cpp), [ThemeMenu](../src/menu/ThemeMenu.h), [ListMenuFrame](../src/menu/ListMenuFrame.cpp) | `theme`, `menu`, `covers` |
+| System app routing and user portraits | [System apps](../src/menu/SystemApps.h), [Accounts](../src/game/Accounts.cpp) | `system_apps`, `accounts` |
+| Grid ownership, swaps and screen preferences | [Screen elements](../src/menu/ScreenElements.h), [Screen preference](../src/menu/ScreenPreference.h) | `menu`, `runtime`, `tests/cemu.py --grid-on-tv` |
 | Platform handoff and return to the menu | [TitleLauncher](../src/game/TitleLauncher.cpp), [LaunchCheck](../src/game/LaunchCheck.h), [WiiDisplay](../src/game/WiiDisplay.cpp) | `launch`, `boundary` |
 | Patch versions, cache and refresh | [Updates](../src/game/Updates.cpp), [UpdateList](../src/game/UpdateList.h), [UpdateBadges](../src/game/UpdateBadges.h) | `updates`, `updates_worker`, `threaded` |
 
@@ -59,17 +61,28 @@ The guard admits one frame at a time after the singleton is published. The rende
 
 ## Runtime and diagnostics
 
-The GX2 thread owns widget changes. Advance both grids before deriving the current page, details and next cover requests. Invalidate the details on selection, title data, folder or catalog-key changes. A database generation change separately refreshes a displayed description or cover. The title index is protected by the list mutex. The loader and pending events share immutable icon bytes and swap event batches. Texture creation stays capped at three per frame.
+The GX2 thread owns widget changes. Advance the shared grid once before deriving the current page, details and next cover requests. Invalidate the details on selection, title data, folder or catalog-key changes. A database generation change separately refreshes a displayed description or cover. The title index is protected by the list mutex. The loader and pending events share immutable icon bytes and swap event batches. Texture creation stays capped at three per frame.
 
-Both grids and the details view share a 64-byte-aligned, 17,600-byte vertex and UV mesh. The arrays have process lifetime and are read-only after the initial GPU cache invalidation. Never assign them to an owning GUI buffer. The deferred deletion queue retires removed widgets after two frame boundaries. A destructor can queue another widget. Only the renderer drains the queue. The main thread may discard remaining pointers once the renderer joins.
+The grid and the details view share a 64-byte-aligned, 17,600-byte vertex and UV mesh. The arrays have process lifetime and are read-only after the initial GPU cache invalidation. Never assign them to an owning GUI buffer. The deferred deletion queue retires removed widgets after two frame boundaries. A destructor can queue another widget. Only the renderer drains the queue. The main thread may discard remaining pointers once the renderer joins.
 
 A system app can return with a new video object and a different display mode. Release the cached text layer after GX2 has finished its work. Pass the current video pointer into the next frame and recreate the texture and context on demand.
 
-The render loop records the duration of each foreground frame in microseconds before the VSync wait. The 300-entry ring never allocates. Opening Diagnostics computes the mean, maximum and number above 20 ms. Detailed slow-frame logs are limited to one per 300 frames. VSync and deferred resource retirement are outside the timed interval. USB query times use the loader clock and end before icon reads.
+The render loop records the duration of each foreground frame in microseconds before the VSync wait. The 300-entry ring never allocates. Opening Diagnostics copies the ring onto the stack, sorts only the used entries and reports nearest-rank P95 and P99 alongside mean, peak and counts above 16,667 and 20,000 microseconds. Recording stays O(1). See [library scaling](performance.md) for costs and comparison instructions. Detailed slow-frame logs are limited to one per 300 frames. VSync and deferred resource retirement are outside the timed interval. USB query times use the loader clock and end before icon reads.
 
 Both catalogs stream decompressed XML in 128 KiB blocks. Incomplete game records are bounded to 1 MiB. Matches remain provisional until decompression and archive validation finish. Check cancellation between records. A worker that successfully initializes network services must finalize them after failed setup or at shutdown. The cover counters are independent 32-bit atomic values sampled on demand. They count operations and can change between reads. Avoid per-frame logging, network telemetry or metrics writes to SD.
 
+## Screen swaps and startup cost
+
+A single grid owns the page, motion, search results, icon buttons and poster textures. Swapping exchanges the grid and details pointers in the two display lists. The badge and user controls stay on the correct screen. Input routing samples the original orientation to avoid applying a GamePad tap twice. Both widgets stay attached, including during a TV-first startup. The TV corner badge rejoins the display list for destruction when detached. Screen changes settle for 45 frames before writing. Returning to the saved position cancels the pending write.
+
+For a warm library, [IconBytes](../src/game/IconBytes.h) shares the aligned LIC1 allocation across validated TGA ranges. A pending render event holds the file alive even if a refreshed icon replaces that range in the cache. Fresh icons own their sanitized vectors. A 315-entry synthetic cache with 128 × 128 RGBA icons avoids copying 20,649,510 bytes of image data into a second set of vectors. The initial file read, texture uploads and occasional cache rewrites still cost time. Measure total RAM and wall-clock time independently on hardware.
+
+Account headers request just the current portrait. Text-only lists request none. The picker can request every portrait. Boot markers and small preference reads have size limits. Only the current account's chosen privacy settings control recent launches.
+
 ## Launch and storage behavior
+
+The launcher signals the loader and artwork worker before joining the version check. It still joins all workers before a permanent handoff. Returning applets and failed preflight checks keep the workers available. Logging separates the first menu frame, the first observed successful scan, the first completed details batch, launch classification, worker shutdown and total launch preparation. The preparation measurement includes worker shutdown. It excludes the operating system handoff, game loading and player time in a Wii display prompt.
+
 
 Use a new launch plan for each attempt. A fresh MCP record supplies the target ID, type and exact metadata path. A Wii app type is conclusive. For other games, read the two Wii flags from the title directory or use a matching ACP metadata record. A display prompt retains that choice by value. After the prompt, revalidate ID, path and type before changing the screen setting. Never infer Wii mode from cover art or a name. Applets keep the worker threads running. System handoff does not establish playability.
 
@@ -88,6 +101,28 @@ Regenerate the eight search controls from the repository root with `node tools/t
 The [art generator](../tools/themes/build.mjs) emits PNGs into the flat `data/images` directory. The normal build embeds these files and needs no generator. For artwork changes, run `node tools/themes/build.mjs` with Node.js 22 and librsvg's `rsvg-convert` available. The gallery under `docs/themes` uses the same scenes and illustrative sample games as the in-menu previews. Host font selection can change lettering in these samples. The running title labels use the launcher's font.
 
 Keep texture names unique, with C-compatible stems. The build compares the complete resource table with the ignored `src/resources/filelist.h`. It catches case-insensitive filename collisions and updates the header even for a single rename. Use `tests/run.sh covers` with libgd to decode every embedded theme PNG, check background opacity and verify that selection overlays leave the icon centers transparent. Run `tests/run.sh menu` and `tests/run.sh theme` for navigation and interrupted preference saves.
+
+## Stress and regression checks
+
+| Failure or cost | Guard | How to exercise it |
+| --- | --- | --- |
+| Returning to the foreground with recycled video memory | Initialize the frame counter and color and depth buffers at construction. Log display enablement. | [Cemu stress build](cemu.md#stress-the-live-menu) begins with nonzero storage. All profiles require first-frame evidence. |
+| Empty view after leaving a late page | [GridViewport](../src/gui/GridViewport.h) snaps on layout changes and culls offscreen columns while scrolling. | `tests/run.sh picker` checks 274 pages, 500 layout changes, pointer edges and interrupted movement. |
+| Lost widget owners and duplicated dialog work | [ScreenElements](../src/menu/ScreenElements.h) owns the controls and their texture references. Six panel textures are acquired on demand and shared through the current theme session. | `tests/run.sh menu` repeats ownership teardown and texture reuse. The Cemu driver times dialog opens and checks settled references. |
+| Huge custom icons, invalid names and interrupted cache output | Fit custom images inside 128 × 128. Bound records, preserve complete records on truncated input and stream output through an aligned 256 KiB buffer. | `tests/run.sh startup` covers malformed and oversized inputs, partial writes, unchanged warm launches and byte comparisons for 999 icons. |
+| Rapid focus changes during discovery | Select the nearest nonempty page by its distance to focus. Rebuild only on layout updates. | `tests/run.sh startup` compares the entire sequence against a reference after arrivals, layout changes and ties. |
+| Alphabetical sorting of duplicate names | Preserve rank, system priority and ID inside each name group. | `tests/run.sh picker` includes a 4,096-way tie. The Cemu probe switches between Fixture 990 and Fixture 099. |
+| An old page after reordering or an empty search | Resolve page from the current compact slot. Invalidate the page on layout and catalog changes. | `tests/run.sh library` covers first and last pages, reversed IDs, invalid slots and unreadable names. |
+| Bad XML followed by a valid game | Search for nested openings inside each record. Keep the last valid opening and honor cancellation. | `tests/run.sh gamedb` varies the chunk width from one byte through the whole test archive payload. |
+| Selected art delayed by stale prefetch | Cancel the superseded artwork transfer without marking the interrupted item missing. | `tests/run.sh catalog` pauses a transfer, changes selection, checks local artwork and retries. Also run `tests/run.sh threaded`. |
+| Cache expansion and invalid image sizes | Check both node and byte limits. Reject implausible [image dimensions](../src/game/CoverHeader.h) before decoding. | `tests/run.sh catalog` and `tests/run.sh covers` check tiny records, row and file overflow, JPEG and PNG data, and ownership after 3,840 cover replacements. |
+| Title discovery mistaken for rendered UI | Verify startup markers, matching textures and view changes separately. | `python3 -B tests/test_cemu.py` includes incomplete workloads, a stress binary in a normal profile and inconsistent counters. |
+
+The icon writer keeps the LIC1 format and its existing 64 MiB file limit. The limit applies to a reusable cache, independent of the number of installed games. An interrupted write can leave a partial cache. The next load retains valid complete records and fills gaps from the scanned titles. Oversized metadata is ignored before creating unbounded collections. The loader accepts up to 8,192 records per cache. GameTDB shares that count between positive and negative matches and separately caps missing artwork.
+
+The 999-title fixture contains 65,488,446 bytes of TGA data and 65,500,438 bytes of serialized icon cache. The writer uses at most 262,144 bytes of output working space instead of another full cache. This excludes the input icons, textures, file-system buffers and driver allocations. Process footprint includes the emulator, graphics stack and caches. Use Linux LeakSanitizer on the host tests to check reachable object lifetime alongside the menu counters. Only on-console testing can measure console memory traffic and physical device latency.
+
+Run `CXX=clang++ tests/run.sh cache_benchmark` for a host-only timing sample. It builds with optimization, discards two warm-ups and measures 100 copies and parses of an in-memory 999-icon file. The median and nearest-rank p95 exclude cache construction, result validation and destruction. The reported GiB/s divides serialized input size by median elapsed time. Do not use it to infer memory bus speed, SD throughput, console FPS or boot time. Measurements are informational. The regular sanitizer suites check correctness separately.
 
 ## Refactoring practice
 

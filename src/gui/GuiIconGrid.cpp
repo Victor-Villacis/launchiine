@@ -66,8 +66,6 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
     previousPrefs = QuickSettings::get();
     //! GameIndex is the title id to select once the list is loaded
     setSelectedGame(GameIndex);
-    targetLeftPosition  = 0;
-    currentLeftPosition = 0;
 
     leftButton.setTrigger(&leftTrigger);
     leftButton.clicked.connect(this, &GuiIconGrid::OnLeftClick);
@@ -121,8 +119,8 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
     arrowRightButton.clicked.connect(this, &GuiIconGrid::OnRightArrowClick);
     append(&arrowRightButton);
 
-    // while scrolling up to 4 pages are on screen (2 full ones and the 2 peeking in)
-    for (int i = 0; i < MAX_COLS * MAX_ROWS * 4; i++) {
+    // The compact layout only has empty slots on its last page.
+    for (int i = 0; i < GamePicker::PER_PAGE; i++) {
         GameIcon *image = new GameIcon(&emptyIcon);
         emptyIcons.push_back(image);
         GuiButton *button = new GuiButton(emptyIcon.getWidth(), emptyIcon.getHeight());
@@ -208,6 +206,7 @@ GuiIconGrid::~GuiIconGrid() {
         gameInfoContainers.clear();
     }
 
+    for (size_t i = 0; i < attachedEmpty; ++i) remove(emptyButtons[i]);
     for (auto const &x : emptyButtons) {
         delete x;
     }
@@ -228,6 +227,8 @@ GuiIconGrid::~GuiIconGrid() {
     }
     folderImages.clear();
 
+    Resources::RemoveImageData(arrowLeftImageData);
+    Resources::RemoveImageData(arrowRightImageData);
     Resources::RemoveImageData(updateBadgeData);
     delete backgroundImage;
     Resources::RemoveImageData(backgroundData);
@@ -385,7 +386,6 @@ void GuiIconGrid::OnBackClick(GuiButton *button, const GuiController *controller
         if (button == folderBackButton) return;
         Sounds::play(Sounds::Id::Back);
         setFilter("");
-        searchCleared(this);
         gameSelectionChanged(this, selectedGame);
         return;
     }
@@ -394,7 +394,6 @@ void GuiIconGrid::OnBackClick(GuiButton *button, const GuiController *controller
     }
     Sounds::play(Sounds::Id::Back);
     openFolder(0);
-    folderOpened(this, 0);
 }
 
 void GuiIconGrid::OnFolderMenuClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
@@ -489,19 +488,16 @@ bool GuiIconGrid::rebuildLayout() {
     }
     std::vector<uint64_t> result;
     if (isSearching()) {
-        result            = GamePicker::rankedSearch(library, [this](uint64_t id) {
+        const auto score = [this](uint64_t id) {
             auto it = gameInfoContainers.find(id);
             if (it == gameInfoContainers.end()) return GamePicker::Rank::None;
             auto &entry = *it->second;
             entry.rank  = entry.score(query);
             return entry.rank;
-                   });
+        };
+        result            = GamePicker::rankedSearch(library, score, order == SearchUi::Order::Alphabetical);
         const auto &prefs = QuickSettings::get();
-        if (order == SearchUi::Order::Alphabetical) {
-            std::stable_sort(result.begin(), result.end(), [this](uint64_t a, uint64_t b) {
-                return gameInfoContainers.at(a)->sortName < gameInfoContainers.at(b)->sortName;
-            });
-        } else if (order == SearchUi::Order::Favorites)
+        if (order == SearchUi::Order::Favorites)
             SearchUi::promote(result, prefs.favorites);
         else if (order == SearchUi::Order::Recent)
             SearchUi::promote(result, prefs.recent);
@@ -516,6 +512,7 @@ bool GuiIconGrid::rebuildLayout() {
     if (!layout.replace(std::move(result))) {
         return false;
     }
+    viewport.layoutChanged();
     displayOrderVersion++;
     bUpdatePositions = true;
     return true;
@@ -551,13 +548,14 @@ void GuiIconGrid::setFilter(const std::string &filter) {
 }
 
 void GuiIconGrid::jumpTo(uint64_t id) {
-    if (layout.offset(id) < 0) return;
-    setSelectedGame(id);
-    currentLeftPosition = targetLeftPosition = -curPage * PAGE_STRIDE;
-    bUpdatePositions                         = true;
+    const int32_t slot = layout.offset(id);
+    if (slot < 0) return;
+    setSelectedGame(id, slot);
+    viewport.select(curPage, false);
+    bUpdatePositions = true;
 }
 
-void GuiIconGrid::setSelectedGame(uint64_t idx) {
+void GuiIconGrid::setSelectedGame(uint64_t idx, int32_t slot) {
     //! Only update the two affected icons, even with hundreds of games.
     std::lock_guard<std::recursive_mutex> guard(containerMutex);
     auto previous = gameInfoContainers.find(selectedGame);
@@ -565,7 +563,7 @@ void GuiIconGrid::setSelectedGame(uint64_t idx) {
         previous->second->image->setSelected(false);
     }
     selectedGame = idx;
-    selectedSlot = layout.offset(idx);
+    selectedSlot = layout.offset(idx, slot);
     if (inRows()) {
         rows.focus(selectedSlot);
         bUpdatePositions = true;
@@ -626,23 +624,14 @@ void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
     afterFolderChange(selectedGame);
 
     //! show the page of the selected title right away, without scrolling there
-    targetLeftPosition  = -curPage * PAGE_STRIDE;
-    currentLeftPosition = targetLeftPosition;
+    viewport.select(curPage, false);
 }
 
 void GuiIconGrid::navigate(GamePicker::Move direction) {
-    uint64_t next = 0;
-    if (inRows()) {
-        int slot = rows.move(selectedSlot, direction);
-        if (slot >= 0 && (size_t) slot < layout.ids().size()) next = layout.ids()[slot];
-    } else {
-        next = layout.move(selectedGame, direction);
-    }
-    if (next == 0) {
-        return;
-    }
+    const int32_t slot = inRows() ? rows.move(selectedSlot, direction) : layout.moveSlot(selectedSlot, direction);
+    if (slot < 0 || (size_t) slot >= layout.ids().size() || !layout.ids()[slot]) return;
     int32_t pageBefore = curPage;
-    setSelectedGame(next);
+    setSelectedGame(layout.ids()[slot], slot);
     gameSelectionChanged(this, selectedGame);
     Sounds::play(curPage != pageBefore ? Sounds::Id::Page : Sounds::Id::Select);
 }
@@ -682,13 +671,12 @@ void GuiIconGrid::OnLaunchClick(GuiButton *button, const GuiController *controll
 void GuiIconGrid::activateSelection() {
     uint64_t titleId = getSelectedGame();
     //! Ignore events from the previous page, folder or filter while the view changes.
-    if (bUpdatePositions || currentLeftPosition != -curPage * PAGE_STRIDE || !layout.onPage(titleId, curPage)) {
+    if (bUpdatePositions || !viewport.settled(curPage) || !layout.onPage(titleId, curPage, selectedSlot)) {
         return;
     }
     if (Folders::isFolder(titleId)) {
         Sounds::play(Sounds::Id::Folder);
         openFolder(titleId);
-        folderOpened(this, titleId);
         return;
     }
     {
@@ -704,7 +692,7 @@ void GuiIconGrid::activateSelection() {
 }
 
 void GuiIconGrid::OnGameButtonClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    if (bUpdatePositions || currentLeftPosition != -curPage * PAGE_STRIDE) {
+    if (bUpdatePositions || !viewport.settled(curPage)) {
         return;
     }
     for (auto id : visibleTitles) {
@@ -716,8 +704,8 @@ void GuiIconGrid::OnGameButtonClick(GuiButton *button, const GuiController *cont
         //! page and a second click on the same selected icon.
         if (id == selectedGame) {
             OnLaunchClick(button, controller, trigger);
-        } else if (layout.offset(id) >= 0) {
-            setSelectedGame(id);
+        } else if (const int32_t slot = layout.offset(id); slot >= 0) {
+            setSelectedGame(id, slot);
             gameSelectionChanged(this, selectedGame);
             Sounds::play(Sounds::Id::Select);
         }
@@ -816,16 +804,7 @@ void GuiIconGrid::process() {
     }
 
     //! ease out: fast at first, slowing down near the page
-    if (currentLeftPosition != targetLeftPosition) {
-        int32_t diff = targetLeftPosition - currentLeftPosition;
-        int32_t step = std::max<int32_t>(8, std::abs(diff) / 5);
-        if (std::abs(diff) <= step) {
-            currentLeftPosition = targetLeftPosition;
-        } else {
-            currentLeftPosition += diff > 0 ? step : -step;
-        }
-        bUpdatePositions = true;
-    }
+    if (viewport.advance()) bUpdatePositions = true;
 
     if (bUpdatePositions) {
         bUpdatePositions = false;
@@ -962,16 +941,14 @@ void GuiIconGrid::updateButtonPositions() {
     }
     visibleTitles.clear();
 
-    for (auto const &x : emptyButtons) {
-        remove(x);
-    }
+    for (size_t i = 0; i < attachedEmpty; ++i) remove(emptyButtons[i]);
+    attachedEmpty = 0;
 
     //! always the same list the navigation uses: search results, folder content or the
     //! main grid (which hides what is inside folders)
     const auto &ids = layout.ids();
 
-    const auto pages      = layout.pageCount();
-    uint32_t emptyIconUse = 0;
+    const auto pages = layout.pageCount();
 
     if (curPage < 0) {
         curPage = 0;
@@ -980,8 +957,7 @@ void GuiIconGrid::updateButtonPositions() {
         curPage = pages - 1;
     }
 
-    targetLeftPosition = -curPage * PAGE_STRIDE;
-    if (!QuickSettings::get().motion || inRows() || inCovers()) currentLeftPosition = targetLeftPosition;
+    viewport.select(curPage, QuickSettings::get().motion && !inRows() && !inCovers());
 
     if (inRows()) {
         placeRows();
@@ -990,64 +966,28 @@ void GuiIconGrid::updateButtonPositions() {
         return;
     }
 
-    if ((uint32_t) curPage < (pages - 1)) {
-        arrowRightButton.setVisible(true);
-        bringToFront(&arrowRightButton);
-    }
-    if (curPage > 0) {
-        arrowLeftButton.setVisible(true);
-        bringToFront(&arrowLeftButton);
-    }
+    arrowRightButton.setVisible((uint32_t) curPage < pages - 1);
+    arrowLeftButton.setVisible(curPage > 0);
 
-    constexpr int32_t PER_PAGE = MAX_COLS * MAX_ROWS;
-    const float colStride      = noIcon.getWidth() * 1.5f;
-    const float rowStride      = noIcon.getHeight() * 1.5f;
-    //! a page is drawn when any of its tiles (half width ~93) reaches into the screen
-    const float reach = getWidth() * 0.5f + (MAX_COLS * 0.5f - 0.5f) * colStride + 100.0f;
-
-    //! empty slots mark free space on the main grid like in the Wii U Menu; in search
-    //! results and folders they only bury the few real entries, leave the slot blank
-    bool showEmptySlot = !inCovers() && !isSearching() && currentFolder == 0;
-
-    for (uint32_t page = 0; page < pages; page++) {
-        if (inCovers() && page != (uint32_t) curPage) continue;
-        float pageX = currentLeftPosition + (float) page * PAGE_STRIDE;
-        if (pageX < -reach || pageX > reach) {
-            continue;
+    const bool compact       = inCovers() || isSearching();
+    const bool showEmptySlot = !compact && currentFolder == 0;
+    viewport.place(pages, getWidth(), inCovers(), isSearching(), [&](uint32_t i, int x, int y) {
+        GuiButton *element = nullptr;
+        if (i < ids.size()) {
+            auto it = gameInfoContainers.find(ids[i]);
+            if (it != gameInfoContainers.end()) {
+                element = it->second->button;
+                if (compact) it->second->image->setScale(0.86f);
+                visibleTitles.push_back(ids[i]);
+            }
+        } else if (showEmptySlot && attachedEmpty < emptyButtons.size()) {
+            element = emptyButtons[attachedEmpty++];
         }
-        for (int32_t slot = 0; slot < PER_PAGE; slot++) {
-            uint32_t i         = page * PER_PAGE + slot;
-            int32_t col        = slot % MAX_COLS;
-            int32_t row        = slot / MAX_COLS;
-            GuiButton *element = nullptr;
-            if (i < ids.size()) {
-                auto it = gameInfoContainers.find(ids[i]);
-                if (it != gameInfoContainers.end()) {
-                    element = it->second->button;
-                    if (inCovers() || isSearching()) it->second->image->setScale(0.86f);
-                    visibleTitles.push_back(ids[i]);
-                }
-            }
-            if (element == nullptr && showEmptySlot && emptyIconUse < emptyButtons.size()) {
-                element = emptyButtons.at(emptyIconUse++);
-            }
-            if (element == nullptr) {
-                continue;
-            }
-            float posX = pageX + (col - (MAX_COLS * 0.5f - 0.5f)) * colStride;
-            float posY = -row * rowStride + (MAX_ROWS * 0.5f - 0.5f) * rowStride + 30.0f;
-            if (isSearching()) posY = 164.0f - 170.0f * row;
-            if (inCovers()) {
-                posX = (col - 2) * 182.0f;
-                posY = 164.0f - 170.0f * row;
-            }
-            element->setPosition(posX, posY);
-            //! GuiFrame::setVisible(false) hid the icons that were on the grid back then; one
-            //! that comes back (another page, a folder) has to be shown again
-            element->setVisible(true);
-            append(element);
-        }
-    }
+        if (!element) return;
+        element->setPosition(x, y);
+        element->setVisible(true);
+        append(element);
+    });
 
     //! The arrows have to be drawn after the icons: they write depth for their whole
     //! (partly transparent) rectangle, so icons drawn later and scrolling under them were

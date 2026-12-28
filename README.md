@@ -13,7 +13,7 @@ Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is
 
 These design previews use sample icons and a fictional game. Launchiine displays your installed icons and available covers. [Light](docs/screenshots/grid-light.png) and [Dark](docs/screenshots/grid-dark.png) are also included.
 
-[Player dashboard](#player-dashboard) · [Search](#find-a-game) · [Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
+[Player dashboard](#player-dashboard) · [Search](#find-a-game) · [Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Wii U features](#wii-u-features-and-game-switching) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
 
 ## Player dashboard
 
@@ -93,6 +93,7 @@ Press **ZR** from the grid or a folder. During search, choose **ZR → Quick men
 
 - **Favorites** holds up to 60 games, demos or homebrew apps. Highlight an icon and choose **Add to favorites**. To start a favorite, select it, check the title ID and storage location, then choose **Start**. A favorite is also a shortcut in Rows. It uses no extra grid slot and leaves the original icon in its folder.
 - **Recent launches** lists the last 12 distinct launch requests made through Launchiine, newest first. A request can still fail after the system takes over. System apps are excluded.
+- **Previous game** offers the most recent game or demo in the current library that is available and different from the highlighted title. Verify the title and storage, then choose **Start**. This row disappears when history is off or there is no other eligible game.
 - **Missing** means a saved ID is absent from the current scan. Wait for the USB drive and choose **Check again**. A favorite can also be removed here. Removing it leaves installed files and saves alone.
 - **Jump to page** shows the current page and the first icon on each destination page. Longer grids are grouped into ranges of six pages. For an instant jump, tap a dot at the top of the grid or point at it on the TV and press **A**. Both methods select the first icon on the page without starting it.
 - **Search library** opens the software keyboard for the controller in use. For a Wii Remote this leaves **− / +** available for turning pages.
@@ -105,7 +106,7 @@ Open **Quick menu → Menu preferences**. Changes apply immediately to the selec
 | --- | --- |
 | Button hints | **Auto** shows shortcuts for about four seconds after input at 60 fps. Press again in preferences to cycle through **Always**, **Off** and **Auto**. The row follows the active grid and the last controller. Tap a visible action on the GamePad or point and press A on the TV. Tapping **Pages** opens the page chooser. |
 | Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on and affect only Launchiine. Starting with both off skips audio initialization. Turning either back on loads it on demand. |
-| Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles. Theme previews and system animations are unchanged. |
+| Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles. This also skips the optional homebrew splash and its two image reads. Installed games already go straight to their launch checks. Theme previews and system animations are unchanged. |
 | Recent launches | **Clear recent launches** empties the list. Turning it off clears the list and stops recording new entries. Both ask for confirmation. Last selection for startup, system activity and favorites remain separate. |
 
 The hint row yields to folders, searches, dialogs, update notices and messages. If it has faded, move the selection or tap unused space to bring it back. Physical shortcuts work with hints off. Settings and favorites stay in `quick-settings.txt`. If a save fails, check free space and card access. A malformed or newer settings file is left untouched. Move it aside with the console powered off to try the defaults.
@@ -143,9 +144,36 @@ These GamePad captures come from Cemu with numbered test titles. The search stri
 | ZL menu | What it does |
 | --- | --- |
 | Library and layout → Game updates | Compares separate installed patch versions with Nintendo's regional version list. Look for the source and age of the list. **Check now** bypasses the six-hour cache. **Review games** compares versions. An offline or incomplete list can miss updates. Use the original menu for installation. |
-| System apps | Opens System Settings, controller pairing and detected applets such as Download Management. Availability varies by region and service. |
+| System apps | Shows shortcuts for detected system software, controller pairing and applets such as Download Management. Some entries guide you through the original menu. See [Wii U features](#wii-u-features-and-game-switching). |
 | Users | Shows the current and default users and switches between existing users. With no default, the picker normally appears once per boot. Account creation and default changes use the original menu. |
 | Original Wii U Menu | Requests a one-time return using the matching helper. See [recovery](#return-to-the-original-menu). |
+
+## Wii U features and game switching
+
+**ZL → System apps** shows shortcuts for your console region. Select **Next** to see the rest. If a system title is missing, wait for the library scan and reopen the list. An app appearing here does not guarantee its online service is available.
+
+| What you want | Where to go |
+| --- | --- |
+| Edit or create a regular Mii | Choose **Mii Maker** when detected. Launchiine’s top-left Mii opens the user picker. |
+| Change a user’s own Mii | Choose **Edit user Mii** and open the original menu once. Select the user at top left, then **Change Mii → OK → Edit User Mii**. [Nintendo's Mii guide](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1092) |
+| See the moving Miis | Choose **WaraWara Plaza**. The plaza is part of Nintendo’s original menu. **X** swaps the plaza and grid there. Launchiine shows game details in the corresponding view. [Nintendo's screen guide](https://en-americas-support.nintendo.com/app/answers/detail/a_id/15800/) |
+| Open Wii channels | Choose **Wii Menu and channels**, then **Wii Menu** in the original menu. Have a synced Wii Remote ready. In regular Wii mode the GamePad can show the picture. Use Wii controllers for input. [Nintendo's Wii Menu guide](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1271) |
+| Use a physical disc | Choose **Game discs**, then use the original menu’s disc icon. Wii discs require Wii mode. |
+| Manage the console | Use **System Settings**, **Daily Log**, **Parental Controls** or **Notifications** when detected. Check parental restrictions separately on the console. |
+
+The guides for Wii channels, the profile Mii, the plaza and discs default to **Cancel**. Choose **Open original Wii U Menu once** to use the [matched helper](#return-to-the-original-menu). Launchiine returns on a subsequent normal menu start. These commands leave the installed titles and saves in place. The original menu still has its own icon limit.
+
+These two Cemu captures show the same selection on both screens in a 315-title test library.
+
+| TV · library | GamePad · details |
+| --- | --- |
+| ![Fixture 300 selected in the TV grid](docs/screenshots/tv-covers.png) | ![Fixture 300 artwork and details on the GamePad](docs/screenshots/pad-details.png) |
+
+**Switching screens.** Press **X**, **1** on a Wii Remote or the GamePad corner button. The same grid moves between displays, preserving focus, folders, filters and loaded posters. Rapid swaps are combined into a single preference change after 45 menu frames or when leaving. During a game use its own [Off-TV Play support](https://www.nintendo.com/en-gb/News/2013/February/Spotlight-on-Wii-U-Off-TV-Play-728535.html). For optional mirroring, [SwipSwapMe](https://github.com/wiiu-env/SwipSwapMe#usage) is a separate Aroma plugin that forces stereo when enabled. Check its configured shortcuts before use.
+
+**Switching games.** For the same game, use [HOME and Resume](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1539) where available. For a different game, save first, close the current software through HOME, then choose **ZR → Previous game → Start** or **ZR → Recent launches** in Launchiine. If a pinned search is active choose **ZR → Quick menu** first. A launch starts a fresh session. The launcher cannot preserve the running state of multiple games or shorten the console's own close sequence.
+
+**Starting from power off.** If [GamePad Quick Start](https://www.nintendo.com/en-gb/Support/Legacy-system/Quick-Start-screen-890388.html) is already enabled, GamePad power can start a recent game directly. Use the console power button when you want the launcher. [Aroma AutobootModule](https://github.com/wiiu-env/AutobootModule#usage) supports the GamePad Quick Start screen.
 
 ## Covers and offline use
 
@@ -164,8 +192,11 @@ Open **ZL → Library and layout → Diagnostics**. Each view is a snapshot. Cho
 | View | How to read it |
 | --- | --- |
 | Recent frames | Mean, peak and count above 20 ms for the last 300 rendered frames or fewer during startup. Measures work before the VSync wait. Compare scrolling with an idle grid. This measurement excludes the VSync wait and cannot establish display FPS. |
+| Frame timing and CPU | Shows the core count, active render core and the number of frames above 16.67 ms. P95 and P99 are the times within which 95% and 99% of the sample finished. A high P99 with a low mean can indicate short stalls. |
 | Cover activity | RAM hits count ready cover requests. SD hits and downloads count successful cover loads, including prefetch. The same image can contribute to several counters. Requests include catalog and artwork transfers. Errors can include connection, parsing, decoding and write failures. Expected missing-cover HTTP 404s are excluded. Counters restart with the menu. |
 | USB status | Shows the device or mount reported by the system, successful queries, the most recent query duration and time to the first USB game. A failed query shows the stage that failed. The latest count can fall below the distinct titles seen so far. A listed device alone does not confirm readable games. |
+
+The log records the first frame, first successful scan and first applied details batch separately, in milliseconds since menu startup. Later USB batches can still add games. **Details ready** reports the number of textures created and their input bytes. A successful scan alone can precede the artwork by many frames.
 
 If titles are missing, compare the final scan with the original menu. The first record for each title ID stays on the grid for the session. Cached files cannot create installed titles. The loader reads the system’s list of titles from already connected drives. It cannot mount a drive or handle hot removal. Power off before checking cables. **Never format a drive containing your library.**
 
@@ -217,7 +248,11 @@ python3 -B tests/test_prepare_update.py
 python3 -B tests/test_cemu.py
 ```
 
-The [optional Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Add [`--audio both`](docs/cemu.md#exercise-the-audio-callback) to check the mixer with host output muted. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
+Use `CXX=clang++ tests/run.sh scaling` for [library benchmarks and tradeoffs](docs/performance.md). Compare the ordering checksums before interpreting timings.
+
+Run the [999-title menu stress test](docs/cemu.md#stress-the-live-menu) to exercise screen swaps, dialogs, search and cover churn with synthetic input. Its separate executable is for Cemu only. The [regression checklist](docs/architecture.md#stress-and-regression-checks) maps each failure to a repeatable check.
+
+The [Cemu USB simulation](docs/cemu.md#simulate-usb-discovery) replays a late external library, duplicate titles, a missing scan and recovery in the actual menu. Both simulator builds stay separate from the installable menu. The [ordinary Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Add [`--audio both`](docs/cemu.md#exercise-the-audio-callback) to check the mixer with host output muted. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
 
 ## Report a problem
 

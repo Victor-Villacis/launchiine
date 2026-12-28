@@ -2,6 +2,7 @@
 #include "fs/FSUtils.h"
 #include "utils/TgaUtils.h"
 #include "utils/logger.h"
+#include <charconv>
 #include <coreinit/cache.h>
 #include <coreinit/time.h>
 #include <cstdio>
@@ -60,14 +61,16 @@ namespace {
     };
 } // namespace
 
-std::vector<Accounts::Account> Accounts::list() {
+std::vector<Accounts::Account> Accounts::list(Images images) {
     ActSession act;
     std::vector<Account> result;
-    uint8_t defaultSlot = nn::act::GetDefaultAccount();
+    const auto defaultSlot = nn::act::GetDefaultAccount();
+    const auto current     = images == Images::CurrentOnly ? nn::act::GetSlotNo() : 0;
+    const bool wantImages  = images == Images::All || (current > 0 && current <= MAX_SLOTS);
 
     //! GetMiiImageEx writes by DMA: 0x40 aligned buffer with a 0x40 multiple size
     constexpr uint32_t IMAGE_BUFFER_SIZE = 0x10040;
-    auto *imageBuffer                    = (uint8_t *) memalign(0x40, IMAGE_BUFFER_SIZE);
+    auto *imageBuffer                    = wantImages ? (uint8_t *) memalign(0x40, IMAGE_BUFFER_SIZE) : nullptr;
 
     for (uint8_t slot = 1; slot <= MAX_SLOTS; slot++) {
         if (!nn::act::IsSlotOccupied(slot)) {
@@ -86,7 +89,7 @@ std::vector<Accounts::Account> Accounts::list() {
             account.name = "User " + std::to_string(slot);
         }
 
-        if (imageBuffer) {
+        if (imageBuffer && (images == Images::All || slot == current)) {
             //! the image is written by IOS behind the CPU cache: no dirty lines may be written
             //! back over it later and no stale lines may be read afterwards
             memset(imageBuffer, 0, IMAGE_BUFFER_SIZE);
@@ -139,16 +142,19 @@ bool Accounts::shouldAskAtStart() {
     //! the menu restarts after every game; only ask once per boot
     uint8_t *buffer = nullptr;
     uint32_t size   = 0;
-    if (FSUtils::LoadFileToMem(BOOT_FILE, &buffer, &size) > 0 && buffer) {
-        std::string text((const char *) buffer, size);
-        free(buffer);
-        OSTime saved = (OSTime) strtoull(text.c_str(), nullptr, 16);
-        OSTime diff  = saved > bootTime() ? saved - bootTime() : bootTime() - saved;
-        if (diff < (OSTime) OSSecondsToTicks(5)) {
-            return false;
-        }
-    }
-    return true;
+    // A boot marker is a 16-digit hexadecimal timestamp. Bound the SD
+    // read before allocation and ask again on truncated or invalid input.
+    if (FSUtils::LoadFileToMem(BOOT_FILE, &buffer, &size, 18) <= 0 || !buffer) return true;
+    const auto *begin    = reinterpret_cast<const char *>(buffer);
+    const bool validSize = size == 16 || (size == 17 && begin[16] == '\n') ||
+                           (size == 18 && begin[16] == '\r' && begin[17] == '\n');
+    uint64_t saved   = 0;
+    const bool valid = validSize && std::from_chars(begin, begin + 16, saved, 16).ptr == begin + 16;
+    free(buffer);
+    if (!valid) return true;
+    const auto now  = static_cast<uint64_t>(bootTime());
+    const auto diff = saved > now ? saved - now : now - saved;
+    return diff >= static_cast<uint64_t>(OSSecondsToTicks(5));
 }
 
 void Accounts::rememberChosenThisBoot() {

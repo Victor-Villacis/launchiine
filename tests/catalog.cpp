@@ -178,16 +178,64 @@ namespace {
         queue = CoverQueue{};
         assert(queue.takeNext().empty());
         assert(image.use_count() == 2); // only the test and renderer retain it
+
+        // Repeated page replacement must release images, including the final
+        // selected one on shutdown. Track each image through its weak owner.
+        std::vector<std::weak_ptr<const GameDb::Cover>> previous;
+        for (int page = 0; page < 256; ++page) {
+            std::vector<std::string> keys;
+            for (int i = 0; i < 15; ++i) keys.push_back(std::to_string(page * 15 + i));
+            queue.prefetch(keys);
+            assert(queue.request(keys.front(), out).state == State::Pending);
+            for (const auto &key : keys) {
+                assert(queue.takeNext() == key);
+                auto pixels = std::make_shared<GameDb::Cover>();
+                pixels->pixels.resize(1024);
+                previous.emplace_back(pixels);
+                queue.publish(key, std::move(pixels));
+            }
+            assert(queue.takeNext().empty());
+            if (previous.size() > 48) assert(previous[previous.size() - 49].expired());
+        }
+        auto live = [&] {
+            return std::count_if(previous.begin(), previous.end(), [](const auto &p) { return !p.expired(); });
+        };
+        assert(live() == 48);
+        queue = CoverQueue{};
+        assert(live() == 0);
     }
 
     void exerciseCoverFiles() {
 #ifndef USE_SYSTEM_GD
         // The fixture rejects crop and resize allocations. Both paths and an
         // invalid dimension must release the decoded source before returning.
-        assert(!jpegToCover("wide", true) && FakeImage::live == 0);
-        assert(!jpegToCover("wide") && FakeImage::live == 0);
-        assert(!jpegToCover("tall") && FakeImage::live == 0);
+        assert(!jpegToCover(Fixture::jpeg(800, 400), true) && FakeImage::live == 0);
+        assert(!jpegToCover(Fixture::jpeg(800, 400)) && FakeImage::live == 0);
+        assert(!jpegToCover(Fixture::jpeg(400, 1025)) && FakeImage::live == 0);
 #endif
+        // A tiny file can claim a huge decoded image. Reject before invoking
+        // either codec, even for truncated JPEG segments and a 32-bit PNG size.
+        auto previous = Fixture::decodes.load();
+        auto huge = Fixture::png;
+        huge[16] = 1;
+        for (const auto &bad : {huge, Fixture::jpeg(4096, 4096), Fixture::jpeg(0, 1), Fixture::jpeg(1, 8193),
+                                Fixture::jpeg().substr(0, 11), std::string("\xff\xd8\xff\xff", 4),
+                                std::string("\xff\xd8\xff\xe1\0\0", 6)}) {
+            assert(!jpegToCover(bad));
+        }
+        assert(Fixture::decodes == previous);
+        // A damaged local cache must not allocate a file larger than a legal
+        // RGB565 cover, nor expand one corrupt row into thousands of strings.
+        auto before = Fixture::allocations.load();
+        Fixture::write("oversized", std::string(9 + 480 * 1024 * 2, 'x'));
+        assert(!loadCover("oversized"));
+        assert(Fixture::oversized == 1 && Fixture::allocations == before);
+        Fixture::write(CACHE_FILE, std::string(65537, 'x') + "\nBADX" + std::string(65000, '\t') +
+                                   "\nGOOD\tTitle\tDescription\tDev\tPub\tYear\tGenre\t1\tGOOD\n");
+        Metadata parsed;
+        loadCache(parsed);
+        assert(parsed.size() == 1 && parsed.count("GOOD"));
+        Fixture::write(CACHE_FILE, "");
         // Malformed headers and pixel counts must not yield partial textures.
         const std::string raw("LCV1\0\1\0\1xy", 10);
         for (auto bad : {std::string(""), raw.substr(0, 8), raw.substr(0, 9), raw + "x",
@@ -200,6 +248,57 @@ namespace {
         assert(valid && valid->width == 1 && valid->height == 1);
         saveCover("roundtrip", *valid);
         assert(Fixture::read("roundtrip") == raw);
+    }
+
+    void exerciseCacheLimits() {
+        // Count map nodes, not only input bytes. A valid mixture of metadata
+        // and misses can be far smaller than the catalog byte limit.
+        std::string text, absent;
+        for (unsigned i = 0; i < 9000; ++i) {
+            auto key = std::to_string(100000 + i);
+            text += i % 2 ? "missing\t" + key + "\t1\n" : key + "\tA\t\t\t\t\t\t\n";
+            absent += key + " 1\n";
+        }
+        Fixture::write(CACHE_FILE, text);
+        Fixture::write(MISSING_COVERS_FILE, absent);
+        Metadata data;
+        loadCache(data);
+        loadMissingCovers(1);
+        assert(data.size() == 4096 && misses.size() == 4096);
+        assert(coverNotOnServer.size() == 8192);
+
+        // Overflowing either count must never truncate the old file.
+        misses["extra"] = 1;
+        coverNotOnServer["extra"] = 1;
+        saveCache(data);
+        saveMissingCovers();
+        assert(Fixture::read(CACHE_FILE) == text);
+        assert(Fixture::read(MISSING_COVERS_FILE) == absent);
+        misses.clear();
+        coverNotOnServer.clear();
+        data.clear();
+
+        // Each row uses a six-byte key, eight tabs and a synopsis. A 64 KiB
+        // row is valid. Its newline still counts towards the 16 MiB file.
+        auto &synopsis = data["100000"].synopsis;
+        synopsis.assign(65536 - 14, 'x');
+        saveCache(data);
+        auto saved = Fixture::read(CACHE_FILE);
+        assert(saved.size() == 65537);
+        synopsis += 'x';
+        saveCache(data);
+        assert(Fixture::read(CACHE_FILE) == saved);
+        synopsis.pop_back();
+        for (unsigned i = 1; i < 256; ++i) data[std::to_string(100000 + i)].synopsis = synopsis;
+        saveCache(data);
+        assert(Fixture::read(CACHE_FILE) == saved);
+        coverNotOnServer[std::string(63, 'x')] = 1;
+        saveMissingCovers();
+        assert(Fixture::read(MISSING_COVERS_FILE) == absent);
+        coverNotOnServer.clear();
+        Fixture::write(CACHE_FILE, "");
+        Fixture::write(MISSING_COVERS_FILE, "");
+        std::cout << "PASS catalog and artwork miss cache node, row and file bounds\n";
     }
 
     void exerciseWorker() {
@@ -243,12 +342,12 @@ namespace {
         // cache naming against the resolved short eShop ID.
         Fixture::write(coverFile("SKYE"), std::string("LCV1\xff\xff\xff\xffxx", 10));
         auto art = std::string(COVER_URL) + "coverHQ/US/";
-        Fixture::write(art + "SKYE.jpg", "red");
+        Fixture::write(art + "SKYE.jpg", Fixture::jpeg());
         auto cover = requestCover("SKYEAA");
         assert(cover && cover->width == 1 && cover->height == 1 && cover->pixels.at(0) == 0xf800);
         assert(Fixture::read(coverFile("SKYE")).size() == 10);
         assert(Fixture::read(coverFile("SKYEAA")).empty());
-        Fixture::write(std::string(WII_COVER_URL) + "coverHQ/US/GABE01.png", "\x89PNGfixture");
+        Fixture::write(std::string(WII_COVER_URL) + "coverHQ/US/GABE01.png", Fixture::png);
         assert(requestCover("T0005000012340000"));
         assert(Fixture::read(coverFile("wii-GABE01")).size() == 10);
         assert(!requestCover("FOXE01"));
@@ -295,7 +394,7 @@ namespace {
         assert(GameDb::metrics().failures == 3);
         Fixture::write(MANUAL_ZIP, archive(base + extra));
         Fixture::write(MANUAL_WII_ZIP, archive(wii, true));
-        Fixture::write(art + "FOXE01.jpg", "red");
+        Fixture::write(art + "FOXE01.jpg", Fixture::jpeg());
         refreshGames(all, true);
         assert(details("LOST01").title == "Lost Crown");
         assert(requestCover("FOXE01"));
@@ -328,6 +427,26 @@ namespace {
         assert(details("T0005000012340000").tdbId == "wii/GABE01");
         GameDb::stop();
 
+        // Force the indexed path through the real worker, with duplicate
+        // inject names, regional ties, extra subtitles and a wrong sequel.
+        Games injects;
+        for (size_t i = 0; i < 32; ++i) {
+            injects.emplace_back("inject" + std::to_string(i), "Night Sail IV");
+        }
+        injects.emplace_back("sequel", "Night Sail V");
+        injects.emplace_back("subtitle", "Bright Red Sky");
+        injects.emplace_back("threshold", "Snow Field Hill Valley");
+        Fixture::write(MANUAL_WII_ZIP, archive(wii + game("RACE01", "Winter Holiday Bright Red Sky") + game("SNWE01", "Snow Field Hill"), true));
+        refreshGames(injects, true);
+        for (size_t i = 0; i < 32; ++i) {
+            assert(details(injects[i].first).tdbId == "wii/GABE01");
+        }
+        assert(!GameDb::hasInfo("sequel"));
+        assert(details("subtitle").tdbId == "wii/RACE01");
+        assert(details("threshold").tdbId == "wii/SNWE01");
+        GameDb::stop();
+        Fixture::write(MANUAL_WII_ZIP, archive(wii, true));
+
         // A launch can interrupt an active download. No queued snapshot or
         // stale status should remain when the next menu starts.
         Fixture::write(MANUAL_ZIP, "");
@@ -335,6 +454,11 @@ namespace {
         GameDb::submit(all, true);
         waitUntil([] { return Fixture::waiting.load(); });
         GameDb::submit(first);
+        // A pending update task can still be joining while the catalog
+        // transfer is asked to exit. Cancellation alone must wake it.
+        GameDb::requestStop();
+        GameDb::requestStop();
+        waitUntil([] { return !Fixture::waiting.load(); });
         GameDb::stop();
         assert(!Fixture::waiting && !GameDb::busy());
         Fixture::pause = false;
@@ -361,6 +485,44 @@ namespace {
         GameDb::stop();
         assert(Fixture::sessions == 0);
         std::cout << "GameTDB worker PASS\n";
+    }
+
+    void exerciseChurn() {
+        const Games games{{"SLOW01", "Slow"}, {"FAST01", "Fast"}, {"MISS01", "Miss"}};
+        Fixture::write(CACHE_FILE, "SLOW01\tSlow\t\t\t\t\t\t\tSLOW01\nFAST01\tFast\t\t\t\t\t\t\tFAST01\nMISS01\tMiss\t\t\t\t\t\t\tMISS01\n");
+        Fixture::write(coverFile("FAST01"), std::string("LCV1\0\1\0\1xy", 10));
+        const auto url = std::string(COVER_URL) + "coverHQ/US/";
+        Fixture::write(url + "SLOW01.jpg", Fixture::jpeg());
+        refreshGames(games);
+        auto previous = Fixture::cancellations.load();
+        Fixture::pause = true;
+        GameDb::prefetchCovers({"SLOW01", "FAST01"});
+        waitUntil([] { return Fixture::waiting.load(); });
+        // The selected disk hit must resolve even while all transfers are
+        // blocked. The cancelled prefetch must retry without a negative hit.
+        auto selected = requestCover("FAST01");
+        assert(selected && Fixture::cancellations == previous + 1);
+        waitUntil([] { return Fixture::waiting.load(); });
+        assert(GameDb::metrics().failures == 0 && GameDb::metrics().diskHits == 1);
+        Fixture::pause = false;
+        waitUntil([] { return GameDb::peekCover("SLOW01") != nullptr; });
+        assert(GameDb::metrics().downloads == 1 && GameDb::metrics().requests == 2);
+        assert(Fixture::read(MISSING_COVERS_FILE).find("SLOW01") == std::string::npos);
+        // Oversized HTTP artwork is a transient failure, never a 404 or a
+        // reason to enter the decoder. A later session can recover.
+        const auto decodes = Fixture::decodes.load();
+        Fixture::write(url + "MISS01.jpg", std::string(8 * 1024 * 1024 + 1, 'x'));
+        assert(!requestCover("MISS01") && Fixture::decodes == decodes);
+        assert(GameDb::metrics().failures == 1 && GameDb::metrics().requests == 3);
+        assert(Fixture::read(MISSING_COVERS_FILE).find("MISS01") == std::string::npos);
+        GameDb::stop();
+        assert(selected.use_count() == 1 && Fixture::sessions == 0);
+        Fixture::write(url + "MISS01.jpg", Fixture::jpeg());
+        refreshGames(games);
+        assert(requestCover("MISS01"));
+        GameDb::stop();
+        assert(Fixture::sessions == 0 && FakeImage::live == 0);
+        std::cout << "PASS interrupted prefetch, disk priority, HTTP limits and retry\n";
     }
 
     // Optional offline comparison. Only aggregate counts leave this process.
@@ -418,5 +580,7 @@ int main(int argc, char **argv) {
     exerciseStreaming();
     exerciseCoverQueue();
     exerciseCoverFiles();
+    exerciseCacheLimits();
     exerciseWorker();
+    exerciseChurn();
 }

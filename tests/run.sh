@@ -6,9 +6,9 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
 for header in gui/sounds/SoundHandler.hpp sndcore2/core.h coreinit/{cache,dynload,mcp,memexpheap,memheap,thread,time,userconfig}.h \
-    nn/pdm.h nn/acp/{nn_acp_types,title}.h malloc.h glm/glm.hpp gui/{GuiController,GuiElement,GuiImageData,sigslot}.h \
+    nn/{pdm,act}.h nn/acp/{nn_acp_types,title}.h malloc.h glm/glm.hpp gui/{GuiController,GuiElement,GuiImageData,sigslot}.h \
     common/common.h utils/{AsyncExecutor,TgaUtils,logger}.h fs/FSUtils.h \
-    coreinit/title.h sysapp/{launch,switch}.h nn/ac.h nsysnet/nssl.h curl/curl.h; do
+    coreinit/title.h sysapp/{launch,switch,title}.h nn/ac.h nsysnet/nssl.h curl/curl.h; do
     mkdir -p "$tmp/$(dirname "$header")"
     touch "$tmp/$header"
 done
@@ -22,11 +22,25 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(audio controllers dashboard player_tools player_actions search_input quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
+    all) cases=(audio accounts system_apps controllers dashboard player_tools player_actions search_input quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
     threaded) cases=(audio threaded updates updates_worker catalog); check=thread ;;
     covers) cases=(covers theme_assets) ;;
-    audio|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|audio|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
+    scaling)
+        # Informational host timings, never a wall-clock gate for CI.
+        for name in load_order picker matching stream; do
+            "${CXX:-c++}" "${flags[@]}" -O2 "${name}_benchmark.cpp" -o "$tmp/bench"
+            "$tmp/bench"
+        done
+        exit 0
+        ;;
+    cache_benchmark)
+        # Opt in to optimized timing. Keep instrumentation on in every correctness suite.
+        "${CXX:-c++}" "${flags[@]}" -O2 -include platform.h cache_benchmark.cpp -o "$tmp/bench"
+        "$tmp/bench"
+        exit 0
+        ;;
+    audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers|scaling|cache_benchmark]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"

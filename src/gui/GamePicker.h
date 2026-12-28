@@ -7,7 +7,7 @@
 #include <string_view>
 #include <vector>
 
-// Pure picker logic used by both grids. No controller, graphics or filesystem calls.
+// Pure picker logic shared by all layouts. No controller, graphics or filesystem calls.
 namespace GamePicker {
     constexpr int32_t COLS     = 5;
     constexpr int32_t ROWS     = 3;
@@ -210,40 +210,50 @@ namespace GamePicker {
         }
     };
 
-    // Score each non-folder exactly once, then use a stable counting pass
-    // instead of rescoring strings in a sort comparator. A single filter
-    // with all matches in the same group needs no second result vector.
+    // The index is in name order. Best match groups all hits by rank
+    // then system/game. A-Z only groups hits with identical names. Both
+    // score each title once, preserving the original order for ties.
     template<class Library, class Score>
-    std::vector<uint64_t> rankedSearch(const Library &library, Score score) {
-        std::array<size_t, static_cast<size_t>(Rank::None)> offsets{};
-        // Compact the existing ID buffer in place. Its size lets us
-        // reserve exactly one byte per candidate without vector growth.
-        auto ids = library.search([](uint64_t) { return true; });
-        std::vector<Rank> ranks;
-        ranks.reserve(ids.size());
+    std::vector<uint64_t> rankedSearch(const Library &library, Score score, bool alphabetical = false) {
+        const auto &titles = library.searchTitles();
+        std::vector<uint64_t> ids, sorted;
+        std::vector<uint8_t> ranks;
+        ids.reserve(titles.size());
+        ranks.reserve(titles.size());
+        size_t first = 0;
         bool ordered = true;
-        for (auto id : ids) {
-            const auto rank = score(id);
+        auto finish  = [&]() {
+            if (!ordered) {
+                std::array<size_t, 2 * static_cast<size_t>(Rank::None)> offsets{};
+                for (size_t i = first; i < ids.size(); ++i) ++offsets[ranks[i]];
+                size_t next = 0;
+                for (auto &offset : offsets) {
+                    const auto count = offset;
+                    offset           = next;
+                    next += count;
+                }
+                sorted.resize(ids.size() - first);
+                for (size_t i = first; i < ids.size(); ++i) sorted[offsets[ranks[i]]++] = ids[i];
+                if (!first && !alphabetical) {
+                    ids.swap(sorted);
+                } else {
+                    std::copy(sorted.begin(), sorted.end(), ids.begin() + first);
+                }
+                ordered = true;
+            }
+            first = ids.size();
+        };
+        for (const auto &title : titles) {
+            if (alphabetical && !title.sameName) finish();
+            const auto rank = score(title.id);
             if (rank == Rank::None) continue;
-            if (!ranks.empty() && rank < ranks.back()) ordered = false;
-            ++offsets[static_cast<size_t>(rank)];
-            ids[ranks.size()] = id;
-            ranks.push_back(rank);
+            const uint8_t bucket = 2 * static_cast<uint8_t>(rank) + !title.system;
+            if (ids.size() > first && bucket < ranks.back()) ordered = false;
+            ids.push_back(title.id);
+            ranks.push_back(bucket);
         }
-        ids.resize(ranks.size());
-        if (ordered) return ids;
-
-        size_t next = 0;
-        for (auto &offset : offsets) {
-            const auto count = offset;
-            offset           = next;
-            next += count;
-        }
-        std::vector<uint64_t> sorted(ids.size());
-        for (size_t i = 0; i < ids.size(); ++i) {
-            sorted[offsets[static_cast<size_t>(ranks[i])]++] = ids[i];
-        }
-        return sorted;
+        finish();
+        return ids;
     }
 
     enum class Move { Left,
@@ -268,7 +278,8 @@ namespace GamePicker {
             return true;
         }
 
-        int32_t offset(uint64_t titleId) const {
+        int32_t offset(uint64_t titleId, int32_t hint = -1) const {
+            if (hint >= 0 && (size_t) hint < titles.size() && titles[hint] == titleId) return hint;
             auto it = std::find(titles.begin(), titles.end(), titleId);
             return it == titles.end() ? -1 : (int32_t) (it - titles.begin());
         }
@@ -307,18 +318,20 @@ namespace GamePicker {
             return titles.empty() ? 1 : 1 + (titles.size() - 1) / PER_PAGE;
         }
 
-        bool onPage(uint64_t id, int32_t page) const {
-            int32_t slot = offset(id);
+        bool onPage(uint64_t id, int32_t page, int32_t hint = -1) const {
+            int32_t slot = offset(id, hint);
             return slot >= 0 && slot / PER_PAGE == page;
         }
 
         //! All views are compact. Clamp to the closest occupied slot when the last
         //! row or page is short, without wrapping around the library.
         uint64_t move(uint64_t selected, Move direction) const {
-            int32_t index = offset(selected);
-            if (index < 0) {
-                return 0;
-            }
+            const int32_t target = moveSlot(offset(selected), direction);
+            return target < 0 ? 0 : titles[target];
+        }
+
+        int32_t moveSlot(int32_t index, Move direction) const {
+            if (index < 0 || (size_t) index >= titles.size()) return -1;
             int32_t target = index;
             int32_t column = index % COLS;
             int32_t row    = (index % PER_PAGE) / COLS;
@@ -331,13 +344,13 @@ namespace GamePicker {
                     break;
                 case Move::Down:
                     if (row == ROWS - 1 || index - column + COLS >= (int32_t) titles.size()) {
-                        return 0;
+                        return -1;
                     }
                     target += COLS;
                     break;
                 case Move::Up:
                     if (row == 0) {
-                        return 0;
+                        return -1;
                     }
                     target -= COLS;
                     break;
@@ -349,10 +362,10 @@ namespace GamePicker {
                     break;
             }
             if (target < 0 || target / PER_PAGE * PER_PAGE >= (int32_t) titles.size()) {
-                return 0;
+                return -1;
             }
             target = std::min(target, (int32_t) titles.size() - 1);
-            return index == target ? 0 : titles[target];
+            return index == target ? -1 : target;
         }
 
     private:

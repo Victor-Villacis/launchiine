@@ -35,6 +35,7 @@ bool TitleCatalog::sync(GameList &list, bool force) {
         std::string key;
     };
     std::vector<Candidate> candidates;
+    candidates.reserve(readyCount);
     std::map<std::string, size_t> uses;
     for (size_t i = 0; i < readyCount; ++i) {
         const auto *info = titles[i];
@@ -80,20 +81,17 @@ void TitleCatalog::setDisplayOrder(std::vector<uint64_t> titles) {
     prefetchedPage = -1;
 }
 
-void TitleCatalog::prefetch(uint64_t selection) {
-    if (keys.empty() || (prefetchedPage >= 0 && selection == lastSelection)) {
-        return;
-    }
-    lastSelection              = selection;
+void TitleCatalog::prefetch(int32_t slot) {
+    if (keys.empty()) return;
     constexpr int32_t PER_PAGE = GamePicker::PER_PAGE;
-    auto it                    = std::find(order.begin(), order.end(), selection);
-    const int32_t page         = it == order.end() ? 0 : (int32_t) (it - order.begin()) / PER_PAGE;
+    const int32_t page         = slot >= 0 && static_cast<size_t>(slot) < order.size() ? slot / PER_PAGE : 0;
     if (page == prefetchedPage) {
         return;
     }
     prefetchedPage = page;
 
     std::vector<std::string> ids;
+    ids.reserve(std::min(order.size(), static_cast<size_t>(3 * PER_PAGE)));
     for (int32_t p : {page, page + 1, page - 1}) {
         if (p < 0) {
             continue;

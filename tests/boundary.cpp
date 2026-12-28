@@ -71,6 +71,9 @@ namespace {
                 assert(calls == "patch controller screen check prepare wii");
                 Option saved;
                 assert(WiiDisplay::lastChoice(id, saved) && saved == *option);
+                const auto writes = sim::writes.size();
+                WiiDisplay::saveChoice(id, saved);
+                assert(sim::writes.size() == writes);
             } else {
                 assert(calls == "patch prepare native" && sim::writes.empty());
             }

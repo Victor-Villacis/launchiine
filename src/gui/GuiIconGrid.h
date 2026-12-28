@@ -19,6 +19,7 @@
 #include "gui/DashboardView.h"
 #include "gui/GameIcon.h"
 #include "gui/GamePicker.h"
+#include "gui/GridViewport.h"
 #include "gui/GuiDragListener.h"
 #include "gui/GuiTitleBrowser.h"
 #include "gui/PickerIndex.h"
@@ -26,6 +27,7 @@
 #include "utils/logger.h"
 #include <gui/GuiParticleImage.h>
 #include <map>
+#include <unordered_map>
 
 class GuiIconGrid : public GuiTitleBrowser, public sigslot::has_slots<> {
 public:
@@ -40,7 +42,7 @@ public:
     }
     void activateSelection() override;
     void jumpTo(uint64_t id) override;
-    void setSelectedGame(uint64_t idx);
+    void setSelectedGame(uint64_t idx) override { setSelectedGame(idx, -1); }
 
     uint64_t getSelectedGame(void);
 
@@ -141,12 +143,6 @@ private:
     std::string filterLabel;
     uint64_t beforeSearch = 0;
 
-    static const int32_t MAX_ROWS = GamePicker::ROWS;
-    static const int32_t MAX_COLS = GamePicker::COLS;
-    //! distance between two pages: a bit more than 5 columns, so the neighbouring pages
-    //! peek in at the screen edges like in the Wii U Menu
-    static const int32_t PAGE_STRIDE = MAX_COLS * 192 + 30;
-
     GuiImageData *backgroundData = nullptr;
     GuiImage *backgroundImage    = nullptr;
     GuiParticleImage particleBgImage;
@@ -213,10 +209,10 @@ private:
     GuiImage *pageDot               = nullptr;
     GuiImage *pageDotActive         = nullptr;
     void drawPageDots(CVideo *pVideo);
+    void setSelectedGame(uint64_t idx, int32_t slot);
     uint64_t selectedGame = 0;
     int32_t selectedSlot  = -1;
-    int32_t currentLeftPosition;
-    int32_t targetLeftPosition;
+    GamePicker::GridViewport viewport;
     bool bUpdatePositions = false;
 
     class GameInfoContainer {
@@ -300,9 +296,10 @@ private:
     bool messageShown             = false;
 
     std::recursive_mutex containerMutex;
-    std::map<uint64_t, GameInfoContainer *> gameInfoContainers;
+    std::unordered_map<uint64_t, GameInfoContainer *> gameInfoContainers;
     std::vector<uint64_t> visibleTitles;
 
     std::vector<GuiImage *> emptyIcons;
     std::vector<GuiButton *> emptyButtons;
+    size_t attachedEmpty = 0;
 };

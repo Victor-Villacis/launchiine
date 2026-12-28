@@ -22,6 +22,8 @@
 #include "ListMenuFrame.h"
 #include "MenuActions.h"
 #include "QuickMenu.h"
+#include "ScreenElements.h"
+#include "ScreenPreference.h"
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
@@ -30,6 +32,7 @@
 #include "gui/GuiTitleBrowser.h"
 #include "gui/HintBar.h"
 #include "gui/SearchBar.h"
+#include "resources/Resources.h"
 #include "utils/FrameMetrics.h"
 #include <future>
 #include <gui/Gui.h>
@@ -63,14 +66,6 @@ public:
     void append(GuiElement *e) {
         appendTv(e);
         appendDrc(e);
-    }
-
-    void insertDrc(uint32_t pos, GuiElement *e) {
-        if (!e)
-            return;
-
-        removeDrc(e);
-        drcElements.insert(drcElements.begin() + pos, e);
     }
 
     void removeTv(GuiElement *e) {
@@ -111,6 +106,7 @@ public:
     }
 
     bool isKeyboardOpen() const;
+    size_t readyTitles() const { return gameList.readyTitleCount(); }
     bool hasScannedLibrary() const { return gameList.usbStatus().successfulScans != 0; }
 
     bool isInputBlocked() const {
@@ -118,6 +114,9 @@ public:
     }
 
 private:
+#ifdef LAUNCHIINE_CEMU_STRESS
+    friend class CemuStress;
+#endif
     void SetupMainView(void);
 
     void OnOpenEffectFinish(GuiElement *element);
@@ -151,7 +150,7 @@ private:
 
     void connectGridSignals();
     GuiTitleBrowser *activeGrid() const {
-        return gridOnTv ? currentTvFrame : currentDrcFrame;
+        return libraryGrid;
     }
 
     //! current user (top right) and the user picker
@@ -166,12 +165,6 @@ private:
     void OnAccountChosen(AccountSelectFrame *frame, uint8_t slot);
 
     void OnAccountSelectCancelled(AccountSelectFrame *frame);
-
-    void OnFolderOpened(GuiTitleBrowser *element, uint64_t folder);
-
-    void OnFolderMembershipChanged(GuiTitleBrowser *element);
-
-    void OnSearchCleared(GuiTitleBrowser *element);
 
     //! Y: move a title / rename or delete a user folder
     void OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleId);
@@ -250,7 +243,6 @@ private:
     bool handleGridTap(const GuiController &controller);
     void openThemes();
 
-    void openSystemSettings();
     //! starts the original Wii U Menu once (needs the launchiine helper plugin to come back)
     void openOriginalMenu();
 
@@ -270,15 +262,14 @@ private:
     QuickMenu::VisibleHints visibleHints;
     bool quickFromSettings = false;
 
-    GuiTitleBrowser *currentTvFrame;
-    GuiTitleBrowser *currentDrcFrame;
+    GuiTitleBrowser *libraryGrid = nullptr;
 
-    GuiImageData *pointerImgData[4];
     GuiImage *pointerImg[4];
     bool pointerValid[4];
 
     GameList gameList;
     std::future<void> titleLoader;
+    uint64_t sharedLaunchId          = 0;
     uint64_t startTitle              = 0;
     uint32_t displayOrderVersionSent = 0xFFFFFFFF;
 
@@ -298,14 +289,6 @@ private:
     TitleCatalog catalog;
     void updateTvInfo(uint64_t titleId);
     int32_t pendingKeyboardFrames = 0; // open the keyboard after the A press is released
-    GuiFrame *userFrame           = nullptr;
-    GuiButton *userButton         = nullptr;
-    GuiImageData *userMiiData     = nullptr;
-    GuiImage *userMiiImage        = nullptr;
-    GuiImageData *userFrameData   = nullptr;
-    GuiImage *userFrameImage      = nullptr;
-    GuiImageData *onlineBadgeData = nullptr;
-    GuiImage *onlineBadgeImage    = nullptr;
     GuiTrigger userTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
     GuiTrigger userWpadTrigger{GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A};
 
@@ -314,29 +297,23 @@ private:
     bool gridOnTv = false;
     void setGridOnTv(bool onTv, bool remember = true);
     void loadScreenSettings();
-    void saveScreenSettings();
+    void flushScreenSettings(bool leaving = false);
+    ScreenPreference screenPreference;
     void setupSwapButton();
     void OnSwapButtonClicked(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-    GuiFrame *swapFrame      = nullptr; // GamePad: round button top right
-    GuiButton *swapButton    = nullptr;
-    GuiImageData *swapData   = nullptr;
-    GuiImage *swapImage      = nullptr;
-    GuiFrame *swapTvFrame    = nullptr; // TV, while the grid is there: corner bottom right
-    GuiImageData *swapTvData = nullptr;
-    GuiImage *swapTvImage    = nullptr;
+    GuiFrame *swapTvFrame = nullptr; // TV, while the grid is there: corner bottom right
     //! the button that switches the screens, for the controller used last (X or 1), like the
     //! Wii U Menu shows next to its switch button
-    GuiImageData *badgeData = nullptr;
-    GuiImage *badgeImage    = nullptr;
-    GuiImage *badgeTvImage  = nullptr;
-    GuiText *badgeText      = nullptr;
-    GuiText *badgeTvText    = nullptr;
-    bool badgeWiiRemote     = false;
+    GuiText *badgeText   = nullptr;
+    GuiText *badgeTvText = nullptr;
+    bool badgeWiiRemote  = false;
     //! controller used last: -1 GamePad, 0-3 wireless (the keyboard follows it)
     int32_t lastWpadChannel = -1;
     void setBadgeController(bool wiiRemote);
-    GuiFrame *makeBadge(GuiImage *&image, GuiText *&text, int32_t alignment, float x, float y);
+    GuiFrame *makeBadge(GuiImageData *badgeData, GuiText *&text, int32_t alignment, float x, float y);
     GuiTrigger swapTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
+    std::unique_ptr<GuiImageData> userMiiData;
+    ScreenElements::Children<GuiElement, GuiImageData, Resources> children;
     bool launchInProgress  = false;
     uint32_t inputCooldown = 0;
 };

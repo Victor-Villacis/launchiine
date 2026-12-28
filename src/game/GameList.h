@@ -1,6 +1,7 @@
 #ifndef GAME_LIST_H_
 #define GAME_LIST_H_
 
+#include "IconBytes.h"
 #include "TitleId.h"
 #include "UsbStatus.h"
 #include <atomic>
@@ -164,7 +165,7 @@ private:
         //! never run concurrently with rendering (that hung the GPU at random icons).
         //! Share the immutable bytes with the worker's cache until this event
         //! renders. The worker may replace a cache entry in the meantime.
-        std::shared_ptr<const std::vector<uint8_t>> iconTga{};
+        IconBytes iconTga{};
         size_t count = 0;
     };
 
@@ -182,6 +183,9 @@ private:
     std::deque<PendingEvent> renderQueue;
 
     std::atomic<bool> stopAsyncLoading{false};
+    // Render thread only. Count successfully decoded TGA inputs, not GPU memory.
+    uint32_t iconCount    = 0;
+    uint64_t iconBytes    = 0;
     size_t readyCount     = 0;
     uint32_t namesChanged = 0;
     std::atomic<bool> pausedLoading{false};

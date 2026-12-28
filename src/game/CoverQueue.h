@@ -66,11 +66,10 @@ public:
             return requested;
         }
         while (!upcoming.empty()) {
-            auto key = std::move(upcoming.front());
+            // Keep the job pending until publish. A newly selected cover can
+            // interrupt its transfer, or a page change can replace the queue.
+            if (needed(upcoming.front())) return upcoming.front();
             upcoming.pop_front();
-            if (needed(key)) {
-                return key;
-            }
         }
         return {};
     }

@@ -118,6 +118,7 @@ struct Scenario {
 };
 namespace sim {
     inline Cache files;
+    inline Bytes customIcon;
     inline int64_t ms = 0;
     inline std::function<Scenario()> active;
     inline std::function<void()> step;
@@ -223,9 +224,9 @@ inline bool sanitizeTga(const uint8_t *p, uint32_t n, Bytes &out) {
     return true;
 }
 namespace FSUtils {
-    inline int LoadFileToMem(const char *path, uint8_t **out, uint32_t *n) {
+    inline int LoadFileToMem(const char *path, uint8_t **out, uint32_t *n, uint32_t maxBytes = 64 * 1024 * 1024) {
         auto it = sim::files.find(path);
-        if (it == sim::files.end()) return -1;
+        if (it == sim::files.end() || it->second.empty() || it->second.size() > maxBytes) return -1;
         auto &v = it->second;
         *n      = uint32_t(v.size());
         *out    = (uint8_t *) std::malloc(*n);
@@ -233,6 +234,22 @@ namespace FSUtils {
         return *n;
     }
     inline bool CreateSubfolder(const char *) { return true; }
+    inline int failChunk = 0;
+    inline size_t largestChunk = 0, chunks = 0;
+    template<class Produce>
+    bool saveChunks(const char *path, Produce produce) {
+        auto &v = sim::files[path];
+        v.clear();
+        largestChunk = chunks = 0;
+        bool ok = produce([&](const uint8_t *bytes, size_t count) {
+            largestChunk = std::max(largestChunk, count);
+            if (++chunks == size_t(failChunk)) return false;
+            v.insert(v.end(), bytes, bytes + count);
+            return true;
+        });
+        if (ok) sim::writes.emplace_back(path, v.size());
+        return ok;
+    }
     inline int saveBufferToFile(const char *path, const void *data, size_t n) {
         const auto *p = (const uint8_t *) data;
         auto &v       = sim::files[path];
@@ -245,6 +262,10 @@ namespace FSUtils {
         ++sim::icons;
         sim::advance(32);
         if (sim::ms < sim::filesAvailableAt) return false;
+        if (!sim::customIcon.empty()) {
+            out = sim::customIcon;
+            return true;
+        }
         out.assign(22, 0);
         out[2]  = 2;
         out[12] = out[14] = 1;

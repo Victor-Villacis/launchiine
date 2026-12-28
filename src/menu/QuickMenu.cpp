@@ -94,6 +94,15 @@ void MainWindow::openQuickMenu(bool fromSettings) {
     menu.detail = id ? gridLabel(id) : "Choose a game to add a favorite";
     menu.add("Favorites   (" + std::to_string(prefs.favorites.size()) + ")", [this] { openSavedTitles(false); });
     if (prefs.history) menu.add("Recent launches   (" + std::to_string(prefs.recent.size()) + ")", [this] { openSavedTitles(true); });
+    // Pick the last available game other than the highlighted title. Keep
+    // one explicit Start confirmation and bind the ID even if USB arrives.
+    if (prefs.history) {
+        for (auto previous : prefs.recent) {
+            if (id == previous || !isCatalogTitleId(previous) || !gameList.getGameInfo(previous)) continue;
+            menu.add("Previous game   ·   " + gridLabel(previous), [this, previous] { openSavedTitle(true, previous); });
+            break;
+        }
+    }
     if (QuickMenu::eligible(id)) {
         menu.add(favoriteLabel(id), [this, id] { changeFavorite(id, [this] { openQuickMenu(quickFromSettings); }); });
     }
@@ -147,8 +156,7 @@ void MainWindow::jumpToPage(const std::vector<uint64_t> &order, size_t page) {
 }
 
 void MainWindow::jumpToId(uint64_t id) {
-    currentDrcFrame->jumpTo(id);
-    currentTvFrame->jumpTo(id);
+    activeGrid()->jumpTo(id);
     gameList.setFocusTitle(id);
     Sounds::play(Sounds::Id::Page);
 }
