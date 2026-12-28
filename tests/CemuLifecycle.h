@@ -152,12 +152,21 @@ public:
             press(window, GuiTrigger::STICK_R_UP);
             check(window.listMenu, "view chooser");
         } else if (slot == 495) {
+            check(window.listMenu && window.menuActions.size() == 6 && window.menuActions.label(5).find("Plaza residents") == 0, "residents location");
+            if (done) return;
+            window.OnListMenuChosen(window.listMenu, 5);
+            const auto cast = QuickSettings::get().residents;
+            check(window.listMenu && window.menuActions.size() == 4 && window.menuActions.label(int(cast)).find("Saved") == 0, "current residents");
+        } else if (slot == 515) {
+            press(window, GuiTrigger::BUTTON_B);
+            check(window.listMenu && window.menuActions.size() == 6, "back from residents");
+        } else if (slot == 535) {
             press(window, GuiTrigger::BUTTON_B);
             check(!window.dialogActive(), "close view chooser");
-        } else if (slot == 515) {
+        } else if (slot == 555) {
             check(window.gridInteractive() && grid.getSelectedGame() == selected, "selection after views");
             if (done) return;
-            DEBUG_FUNCTION_LINE("Lifecycle edges=3 views=3 chooser=1");
+            DEBUG_FUNCTION_LINE("Lifecycle edges=3 views=3 chooser=1 residents=1");
             DEBUG_FUNCTION_LINE("Lifecycle PASS restores=%u moves=%u dialogs=5 refusals=1", returns, changes);
             done = true;
         } else

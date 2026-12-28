@@ -351,6 +351,9 @@ void MainWindow::process(CVideo *video) {
             static_cast<GuiIconGrid *>(libraryGrid)->plaza = tvInfo->plaza = plaza.get();
         } else if (plaza) {
             plaza->advance(mode, prefs.motion, dialogActive(), selected, grid->resultPosition(), catalog, *static_cast<GuiIconGrid *>(libraryGrid), gameList.uploadedIcons());
+            if (gridInteractive()) {
+                if (const char *notice = plaza->residentNotice(prefs.residents)) showNotice(notice);
+            }
         }
         firstGridDrawn |= gridInteractive();
         // The details framebuffer is unnecessary while the companion warms up.

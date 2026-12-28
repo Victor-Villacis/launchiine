@@ -5,6 +5,7 @@
 #include "game/GridOrder.h"
 #include "game/TitleId.h"
 #include "gui/GamePicker.h"
+#include "gui/PlazaView.h"
 #include "system/StartupHealth.h"
 #include <algorithm>
 #include <coreinit/core.h>
@@ -53,11 +54,37 @@ std::string MainWindow::gridLabel(uint64_t id) {
     return titleIdText(id);
 }
 
+void MainWindow::openPlazaResidents(MenuActions::Action back) {
+    if (StartupHealth::session().recovering()) return showNotice("Views are off in recovery");
+    using Kind = Plaza::Residents;
+    MenuActions menu;
+    const auto saved   = QuickSettings::get().residents;
+    const auto view    = views.current(QuickSettings::get().plaza, QuickSettings::personal());
+    const bool visible = Plaza::background(view) || Plaza::companion(view);
+    menu.back          = back;
+    menu.detail        = visible ? "Choose who walks around the plaza" : "Choose a cast, then a plaza view";
+    menu.hint          = "Custom art in wiiu/launchiine/residents.lpr";
+    if (plaza && plaza->residentsUnavailable(saved)) {
+        menu.detail = "Using visitors instead";
+        menu.hint   = saved == Kind::Custom ? "Check residents.lpr and restart the menu" : "Restart the menu to retry";
+    }
+    int focus = 0;
+    for (auto kind : {Kind::Visitors, Kind::Heroes, Kind::Mixed, Kind::Custom}) {
+        if (kind == saved) focus = menu.size();
+        menu.add(std::string(kind == saved ? "Saved   ·   " : "") + Plaza::castName(kind), [this, kind, visible, back] {
+            if (kind != QuickSettings::get().residents && !QuickSettings::setResidents(kind))
+                return showNotice("Could not save residents");
+            if (!visible && back) back();
+        });
+    }
+    openListMenu("Plaza residents", std::move(menu), focus);
+}
+
 void MainWindow::openViewSwitcher(MenuActions::Action back) {
     if (StartupHealth::session().recovering()) return showNotice("Views are off in recovery");
     using Mode = Plaza::Mode;
     MenuActions menu;
-    menu.back          = std::move(back);
+    menu.back          = back;
     const auto saved   = QuickSettings::get().plaza;
     const auto current = views.current(saved, QuickSettings::personal());
     menu.detail        = "Right stick left or right to preview views";
@@ -75,6 +102,9 @@ void MainWindow::openViewSwitcher(MenuActions::Action back) {
     add(Mode::Gallery, "Cover gallery on second screen");
     add(Mode::Background, "Plaza behind grid + details");
     add(Mode::Both, "Plaza on both screens");
+    menu.add(std::string("Plaza residents   ·   ") + Plaza::castName(QuickSettings::get().residents), [this, back] {
+        openPlazaResidents([this, back] { openViewSwitcher(back); });
+    });
     openListMenu("Change view", std::move(menu), focus);
 }
 

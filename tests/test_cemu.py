@@ -134,7 +134,7 @@ class EmulatorTest(unittest.TestCase):
             log += ("SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
                     f"Lifecycle restored={index} dialog={index - 1}\nEnabled TV and GamePad on first frame\n"
                     "Menu first restored frame in 12 ms\n")
-        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
+        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
                 "Menu workers stopped in 20 ms\nStop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
         with redirect_stdout(io.StringIO()):
             cemu.check_lifecycle(log, 30)
@@ -228,6 +228,32 @@ class EmulatorTest(unittest.TestCase):
             self.log.write_text(original + "Optional plaza artwork unavailable\n")
             with self.assertRaisesRegex(ValueError, "assets failed"):
                 cemu.verify(self.args)
+
+    def test_residents_require_positive_evidence_and_explicit_fallback(self):
+        original = self.log.read_text()
+        self.args.plaza = "companion"
+        base = original + "View ready mode=2 motion=0 portrait=0\n"
+        for cast, code in (("heroes", 1), ("mixed", 2), ("custom", 3)):
+            self.args.residents = cast
+            data = cemu.preferences(self.args)
+            self.assertIn(f"plaza=companion\nresidents={cast}\n".encode(), data)
+            self.assertTrue(data.startswith(b"quick-v6\n"))
+            (self.prefs / "quick-settings.txt").write_bytes(data)
+            self.log.write_text(base)
+            with self.assertRaisesRegex(ValueError, "residents ready"):
+                cemu.verify(self.args)
+            self.log.write_text(base + f"Plaza residents ready={code}\n")
+            with redirect_stdout(io.StringIO()):
+                cemu.verify(self.args)
+        self.log.write_text(base + "Plaza residents unavailable=3, using visitors\n")
+        with self.assertRaisesRegex(ValueError, "fallback state"):
+            cemu.verify(self.args)
+        self.args.expect_pack_fallback = True
+        with redirect_stdout(io.StringIO()):
+            cemu.verify(self.args)
+        self.log.write_text(self.log.read_text() + "Plaza residents ready=3\n")
+        with self.assertRaisesRegex(ValueError, "Invalid pack"):
+            cemu.verify(self.args)
 
     def test_fast_start_requires_interactive_grid_and_all_titles(self):
         original = self.log.read_text()

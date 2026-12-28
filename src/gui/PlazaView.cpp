@@ -3,6 +3,7 @@
 #include "Gallery.h"
 #include "GuiIconGrid.h"
 #include "RawImage.h"
+#include "ResidentLoader.h"
 #include "game/Theme.h"
 #include "menu/TitleCatalog.h"
 #include "resources/Resources.h"
@@ -15,9 +16,20 @@ namespace {
     struct Sprite {
         GuiImageData *data = nullptr;
         std::unique_ptr<GuiImage> image;
+        bool imported = false;
         ~Sprite() {
             image.reset();
-            Resources::RemoveImageData(data);
+            if (imported) AsyncExecutor::pushForDelete(data);
+            else
+                Resources::RemoveImageData(data);
+        }
+        bool loadCustom(const uint8_t *bytes) {
+            if (!bytes) return false;
+            imported = true;
+            data     = new GuiImageData(bytes, Plaza::ResidentPack::IMAGE_BYTES, GX2_TEX_CLAMP_MODE_MIRROR);
+            if (!data->getTexture()) return false;
+            image = std::make_unique<GuiImage>(data);
+            return true;
         }
         bool load(const std::string &file) {
             data = Resources::GetImageData((file == "background" ? "background.png" : "plaza_" + file + ".png").c_str());
@@ -57,7 +69,26 @@ struct PlazaView::Art {
     Plaza::Scene scene;
     Sprite courtyard, caption, shadow, limb, frame, backdrop, outfit;
     std::unique_ptr<GuiImage> portrait;
-    std::array<Sprite, 8> residents;
+    std::array<Sprite, Plaza::ResidentCast::SIZE> residents, heroes, custom;
+    Plaza::ResidentCast cast;
+    Plaza::ResidentLoader loader;
+    Plaza::Residents reported = Plaza::Residents::Visitors;
+    bool unavailable(Plaza::Residents choice) const {
+        return cast.unavailable(choice) || (choice == Plaza::Residents::Custom && loader.status() == Plaza::PackStatus::Unavailable);
+    }
+
+    void updateCast(Plaza::Residents choice) {
+        using Kind = Plaza::Residents;
+        if (choice == Kind::Custom) loader.poll();
+        const auto &pack    = loader.get();
+        const bool switched = cast.advance(choice, loader.status(), pack.count, [&](Kind kind, unsigned i) {
+            if (kind == Kind::Custom) return custom[i].loadCustom(pack.image(i));
+            return heroes[i].load("hero" + std::to_string(i));
+        });
+        if (switched) DEBUG_FUNCTION_LINE("Plaza residents ready=%d", int(cast.current()));
+        if (pack.bytes && (cast.current() == Kind::Custom || cast.unavailable(Kind::Custom))) loader.releaseBytes();
+    }
+
     std::array<Sprite, 5> bubbles;
     GuiText heading{"", 36, glm::vec4(1.f)};
     // The plaza's back row reaches y=283 at the crest of its bob.
@@ -110,10 +141,13 @@ struct PlazaView::Art {
     void crowd(CVideo *v, bool grid, float opacity) {
         const auto count = grid ? Plaza::promenade.size() : Plaza::square.size();
         for (unsigned i = 0; i < count; ++i) {
-            const auto &path = grid ? Plaza::promenade[i] : Plaza::square[i];
-            const auto p     = scene.sample(path, i);
-            const float h    = p.y + p.scale * (41 + p.bounce);
-            residents[p.color].draw(v, p.x, h, p.scale, opacity, p.step * 4);
+            const auto &path  = grid ? Plaza::promenade[i] : Plaza::square[i];
+            const auto p      = scene.sample(path, i);
+            const float h     = p.y + p.scale * (41 + p.bounce);
+            const auto walker = cast.at(i, p.color);
+            auto &sprites     = walker.kind == Plaza::Residents::Custom ? custom : walker.kind == Plaza::Residents::Heroes ? heroes
+                                                                                                                           : residents;
+            sprites[walker.index].draw(v, p.x, h, p.scale, opacity, p.step * 4);
             if (i % 4 == 1 && p.speech > 0)
                 bubbles[p.icon].draw(v, p.x + 9 * p.scale, h + 77 * p.scale, .85f * p.scale * p.speech, opacity * p.speech);
         }
@@ -135,6 +169,18 @@ struct PlazaView::Art {
 PlazaView::PlazaView(GuiImageData *currentPortrait) : art(std::make_unique<Art>(currentPortrait)) {}
 PlazaView::~PlazaView() = default;
 bool PlazaView::unavailable(Plaza::Mode mode) const { return art->failed.blocks(mode); }
+bool PlazaView::residentsUnavailable(Plaza::Residents choice) const { return art->unavailable(choice); }
+const char *PlazaView::residentNotice(Plaza::Residents choice) {
+    if (gallery() || (!behindGrid() && !onCompanion())) return nullptr;
+    if (!art->unavailable(choice)) {
+        art->reported = Plaza::Residents::Visitors;
+        return nullptr;
+    }
+    if (art->reported == choice) return nullptr;
+    art->reported = choice;
+    DEBUG_FUNCTION_LINE("Plaza residents unavailable=%d, using visitors", int(choice));
+    return choice == Plaza::Residents::Custom ? "Pack unavailable. Using visitors." : "Heroes unavailable. Using visitors.";
+}
 bool PlazaView::gallery() const { return art->mode == Plaza::Mode::Gallery; }
 bool PlazaView::behindGrid() const { return Plaza::background(art->mode); }
 bool PlazaView::onCompanion() const { return Plaza::companion(art->mode) || gallery(); }
@@ -154,6 +200,8 @@ void PlazaView::advance(Plaza::Mode mode, bool motion, bool paused, uint64_t id,
         a.mode = mode;
         a.heading.setPosition(0, gallery() ? Art::GALLERY_LABEL_Y : Art::PLAZA_LABEL_Y);
         DEBUG_FUNCTION_LINE("View ready mode=%d motion=%u portrait=%u", int(mode), unsigned(motion), unsigned(bool(a.portrait)));
+    } else if (mode != Plaza::Mode::Off && !gallery()) {
+        a.updateCast(QuickSettings::get().residents);
     }
     if (mode == Plaza::Mode::Off) return;
     a.scene.advance(id, motion, paused);
