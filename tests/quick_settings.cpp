@@ -650,10 +650,16 @@ namespace {
         assert(setPersonal(false) && !personal() && !files.count(profile + "prev"));
         // An interrupted cleanup and a truncated opted-out record must
         // never publish the dormant account's recent launches.
-        files[profile + "txt"] = "personal=0\nquick-v1\n";
         files[profile + "prev"] = original;
-        selectUser(0x80000001);
-        assert(!usingPrevious() && !canPersonalize() && get().recent.empty());
+        for (const auto &damaged : {std::string("personal=0\nquick-v1\n"), std::string("personal=0"),
+                                    std::string("personal=0\r\n"), std::string(), std::string("personal=0\n") + std::string(settingsLimit, '?')}) {
+            files[profile + "txt"] = damaged;
+            const auto snapshot = files;
+            const auto before = reads;
+            selectUser(0x80000001);
+            assert(!usingPrevious() && !canPersonalize() && !usesSharedStore() && get().recent.empty());
+            assert(!remember(GAME) && reads == before + 1 && files == snapshot);
+        }
         selectUser(0);
     }
 

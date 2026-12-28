@@ -13,6 +13,8 @@ void MainWindow::openLauncherUpdates() {
     Package next;
     if (StartupHealth::session().recovering()) {
         menu.hint = "Updates disabled during recovery";
+    } else if (app.hasRecoveryMarker()) {
+        menu.hint = "Check recovery markers before updating";
     } else if (app.hasPrevious()) {
         menu.hint = "Check previous files in launchiine/update";
     } else if (app.read(next)) {

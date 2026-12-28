@@ -258,10 +258,11 @@ namespace QuickSettings {
                 writable = file == File::Missing || (file == File::Present && load(original));
                 if (!writable) {
                     std::string backup;
-                    // A damaged file can still explicitly opt out. Never undo
-                    // that choice by loading an older, active personal profile.
-                    const bool optedOut = profile && original.rfind("personal=0\n", 0) == 0;
-                    if (!missing && !optedOut && read(previous.c_str(), backup) == File::Present && load(backup)) {
+                    // load() only sets active for a complete opt-in header.
+                    // If a personal file is unreadable or its header was torn,
+                    // an older profile must not bring private history back.
+                    const bool canRecover = !profile || active;
+                    if (!missing && canRecover && read(previous.c_str(), backup) == File::Present && load(backup)) {
                         // Do not expose an inactive personal library.
                         if (!profile || active) fallback = true;
                         else
