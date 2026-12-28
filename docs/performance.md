@@ -18,7 +18,7 @@ Here N counts titles, M counts matches, F counts folders and P counts nonempty p
 | Read the catalog | Bound the reverse search for a nested opening tag to the current record. Earlier XML in a 128 KiB chunk is irrelevant. Keep the existing split-tag and damaged-record recovery. |
 | Sample a frame | Record in O(1) without allocation. Only a requested snapshot sorts a private copy of at most 300 values. P95 and P99 use nearest rank. A 16,667 µs budget is a comparison point for a 60 Hz display. The measurement excludes VSync and deferred deletion. |
 
-No new scheduling or algorithm changes apply to the OS handoff, account and controller services, sound, version checks or the game itself. Those paths need separate evidence. The 48-cover cache, icon upload budget and 256 KiB cache writer remain bounded as described in [architecture](architecture.md#stress-and-regression-checks).
+These library benchmarks exclude the OS handoff, accounts, controller services, audio and version checks. Those paths need separate evidence. The 48-cover cache, icon upload budget and 256 KiB cache writer remain bounded as described in [architecture](architecture.md#stress-and-regression-checks).
 
 ## Reproduce the comparison
 
@@ -49,3 +49,39 @@ One Apple Silicon Mac run with optimized Clang, synthetic data and background lo
 Tradeoffs matter. In that run the no-layout fallback for 181 jobs took 2.13 µs versus 1.86 µs before. The 1,024-title rebuild measured 146.4 µs versus 144.6 µs. Fixed-focus results varied across runs. Compare at more than one size, and use the [Cemu workload](cemu.md#stress-the-live-menu) for integrated behavior. In two isolated Cemu 2.6 profiles with the same synthetic 999-title workload, the mean of 24 dense A–Z switches fell from 3.591 to 0.745 ms. The instrumented baseline and updated builds each rendered 3,000 measured frames. Frames exceeding 16,667 µs fell from 24 to 18. The worst updated frame still took 107.4 ms. First dialog opening took 79.2 ms and the median of the other 39 openings was 2.0 ms. Different background load and cache state limit the comparison. The emulator's single-core recompiler cannot measure retail multicore scheduling.
 
 Repeat the [hardware checklist](usb-startup.md) before drawing conclusions about the retail console, external storage latency or memory bandwidth.
+
+## Cover, search and plaza checks after PR 22
+
+These measurements compare the same inputs with commit `878a8f9` on one Apple Silicon Mac. They isolate CPU work in optimized Clang builds. They do not measure Wii U memory bandwidth or frame rate.
+
+| Median host work | Before | After |
+| --- | ---: | ---: |
+| Rebuild and drain a 45-cover window, all hits | 8.17 µs | 2.09 µs |
+| Select within a 15-cover page | 188 ns | 30 ns |
+| Select the oldest of 48 covers every time | 17 ns | 27 ns |
+| Open All Games with no filters, 14,039 records | 102.5 µs | 2.0 µs |
+| Unmatched six-digit query | 978 µs | 586 µs |
+| Sample 31 animated visitors, after initialization | 960 ns | 290 ns |
+
+* Run `CXX=clang++ tests/run.sh scaling` for the cover timings. For comparison compile the same `tests/cover_queue_benchmark.cpp` against the earlier `src` headers with C++17 and `-O2`. The ready cache uses the [LRU cache](https://leetcode.com/problems/lru-cache/) combination of a hash index and list. Indexing adds up to 48 short keys and iterators. It trades a slower best case for faster page traversal. Ready lookups take expected O(1) time. Negative lookups still use an ordered map. No lock covers network transfers or texture uploads.
+* The artwork worker uses a [circuit breaker](https://learn.microsoft.com/en-us/azure/architecture/patterns/circuit-breaker) for the shared artwork host. After two transport failures it uses local covers and defers new transfers for 60 seconds. A later selection, prefetch or manual refresh can retry. No retry timer wakes an idle worker. `tests/run.sh catalog` checks cancellation, a stalled response after headers, failed curl setup, a 45-title outage, disk priority and recovery.
+* The offline comparison used 13,039 catalog entries including 139 installer records, plus 1,000 synthetic live entries. Across 854 queries in each of three scopes, all 2,562 result sets and spelling flags matched. Ranking changed in 181 lists. A blank, unfiltered scope still copies or generates result IDs in O(N) time. A six-digit miss skips spelling correction. Ordinary text and filtered queries still scan eligible rows.
+* Plaza motion stores 10,080 bytes shared between displays, allocated statically and initialized on first use. First sampling rose from about 2 to 25 µs on the host. The comparison checked all 38 paths at 3,600 ticks with identical poses on that compiler. The table does not change the number of sprites drawn.
+* The [dead-code review](https://refactoring.guru/smells/dead-code) removed the uncalled folder-pruning path and the redundant second owner of sound effects. Test the effect lifecycle with `tests/run.sh audio`. A mixer that cannot drain keeps its objects until process exit.
+
+### Integrated checks in Cemu 2.6
+
+On an M1 Pro, the two-window Market Day smoke test reached the Classic grid at 637 ms with 300 synthetic titles. We visually checked Fixture 300 on both displays. For repeatable timing we used one emulator window, a 300-title Classic library, Lantern Lane, fast startup, motion and both audio channels muted at the host. Both builds completed the two simulated foreground returns, menu cancellation, deliberate launch refusal and normal test exit.
+
+| Build and cache | Interactive grid | Idle FPS | Navigation FPS | Dialog FPS | Offline cover connection failures |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| PR 22 cold | 1,073 ms | 59.1 | 55.5 | 55.9 | 75 |
+| Candidate cold | 645 ms | 60.3 | 60.1 | 56.6 | 2 |
+| PR 22 warm | 609 ms | 60.1 | 60.1 | 57.3 | 75 |
+| Candidate warm | 665 ms | 55.5 | 60.1 | 56.6 | 2 |
+
+Each row is one run. The idle and navigation windows span 60 intervals each and dialogs span 80. Host load and first-use costs can dominate these short windows. Warm startup and idle cadence varied, and the candidate's first dialog still took about 100 ms. There is no consistent overall startup win. The offline counts exclude one failed metadata request per run.
+
+In the separate 999-title Covers workload, ten 300-interval windows averaged 59.9–60.1 FPS. It verified 400 display swaps, 40 dialog cycles, 80 query changes and 200 jumps. All 3,000 measured pre-VSync workloads fit within 16,667 µs. Elapsed time exceeded 20 ms in 33 intervals. Setup and the initial probe were outside those windows and included a 227 ms frame. The ten samples each held 38 image references and eight occupied effect slots. This checks for growth in those resources only.
+
+With both emulator windows open, an initial baseline run under compile load timed out. The candidate completed two foreground returns in a separate run but measured only 3.5 FPS in navigation. During a stall the host graphics thread waited in `CAMetalLayer nextDrawable` through MoltenVK. Requesting [triple buffering](https://github.com/cemu-project/Cemu/blob/v2.6/src/gui/GeneralSettings2.cpp#L1381-L1387) still produced long waits. Use [one-window timing](cemu.md#prepare-a-separate-profile) to isolate this host issue and keep a two-window smoke test. Retail USB timing, audible output, and real game exits need hardware validation.
