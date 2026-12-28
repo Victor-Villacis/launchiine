@@ -25,9 +25,12 @@
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
+#include "game/TitleLauncher.h"
+#include "game/Updates.h"
 #include "gui/GuiTitleBrowser.h"
 #include <future>
 #include <gui/Gui.h>
+#include <memory>
 #include <vector>
 
 class CVideo;
@@ -140,7 +143,8 @@ private:
     void OnCloseEffectFinish(GuiElement *element);
 
     void showNotice(const std::string &message);
-    bool OnGameLaunch(const gameInfo &info);
+    void dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display = {});
+    void launchFailure(uint64_t id, TitleLauncher::Result result);
 
     //! stop the background title loader and wait for it, must happen before we leave the foreground for good
     void stopTitleLoader();
@@ -153,8 +157,8 @@ private:
 
     void OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t titleId);
     //! Wii games: ask for the display option first, like the Wii U Menu
-    bool askWiiDisplay(uint64_t titleId);
-    void startLaunch(uint64_t titleId);
+    void askWiiDisplay(const TitleLauncher::Plan &plan);
+    void startHomebrew(gameInfo *info);
 
 
 public:
@@ -197,6 +201,21 @@ private:
     void openFolderColors(uint64_t folder);
     void confirmDeleteFolder(uint64_t folder, uint64_t neighbor);
     void requestCatalogRefresh();
+    void openLibraryTools();
+    void openArrange();
+    using GridSnapshot = std::shared_ptr<const std::vector<uint64_t>>;
+    void chooseGridPage(uint64_t folder, uint64_t id, GridSnapshot order, int32_t page = -1);
+    void chooseGridSlot(uint64_t folder, uint64_t id, GridSnapshot order, size_t first);
+    void openUsbStatus(MenuActions::Action back);
+    void openApplets();
+    void openUsers();
+    void openUserGuide(bool add);
+    void openUpdates();
+    void reviewUpdates(uint64_t selected = 0);
+    void openUpdateDetail(uint64_t id);
+    void addDownloads(MenuActions &menu);
+    std::string gridLabel(uint64_t id);
+    void returnToSettings();
 
     void closeListMenu();
 

@@ -6,14 +6,15 @@ The loader discovers installed titles. The render thread owns visible state. A s
 
 | Concern | Production code | Host check |
 | --- | --- | --- |
-| Late USB scans, title lifetime, events | [GameList](../src/game/GameList.cpp), [StartupScan](../src/game/StartupScan.h) | `startup`, `threaded` |
+| Late USB scans, title lifetime, events | [GameList](../src/game/GameList.cpp), [StartupScan](../src/game/StartupScan.h), [UsbStatus](../src/game/UsbStatus.h) | `startup`, `threaded` |
 | Which title gets its name and icon next | [TitleLoadOrder](../src/game/TitleLoadOrder.h) | `startup` |
-| Folder membership, sort order and search | [PickerIndex](../src/gui/PickerIndex.h), [GamePicker](../src/gui/GamePicker.h) | `picker` |
+| Folder membership, sort order and search | [PickerIndex](../src/gui/PickerIndex.h), [GamePicker](../src/gui/GamePicker.h), [GridOrder](../src/game/GridOrder.cpp) | `picker`, `order` |
 | Installed title IDs, catalog keys and adjacent pages | [TitleId](../src/game/TitleId.h), [TitleCatalog](../src/menu/TitleCatalog.cpp) | `library` |
 | GameTDB matches, disk cache and worker | [GameDbMatch](../src/game/GameDbMatch.h), [GameDb](../src/game/GameDb.cpp) | `gamedb`, `catalog`, `threaded` |
 | Cover priority, eviction, decoding | [CoverQueue](../src/game/CoverQueue.h), [GameDb](../src/game/GameDb.cpp) | `catalog`, `covers` |
-| Dialog actions, GamePad and TV updates | [MenuActions](../src/menu/MenuActions.h), [ScreenElements](../src/menu/ScreenElements.h), [MainWindow](../src/menu/MainWindow.cpp) | `menu` |
-| Platform handoff and return to the menu | [TitleLauncher](../src/game/TitleLauncher.cpp), [LaunchCheck](../src/game/LaunchCheck.h) | `launch` |
+| Dialog actions, GamePad and TV updates | [MenuActions](../src/menu/MenuActions.h), [ScreenElements](../src/menu/ScreenElements.h), [MainWindow](../src/menu/MainWindow.cpp), [LibraryMenus](../src/menu/LibraryMenus.cpp) | `menu` |
+| Platform handoff and return to the menu | [TitleLauncher](../src/game/TitleLauncher.cpp), [LaunchCheck](../src/game/LaunchCheck.h), [WiiDisplay](../src/game/WiiDisplay.cpp) | `launch`, `boundary` |
+| Patch versions, cache and refresh | [Updates](../src/game/Updates.cpp), [UpdateList](../src/game/UpdateList.h), [UpdateBadges](../src/game/UpdateBadges.h) | `updates`, `updates_worker`, `threaded` |
 
 Run a single check with `CXX=clang++ tests/run.sh picker`, substituting the desired name. The [test plan](usb-startup.md) covers dependencies, full suites and hardware checks.
 
@@ -25,6 +26,16 @@ Run a single check with `CXX=clang++ tests/run.sh picker`, substituting the desi
 4. **Keep rendering independent of I/O.** A change to selection, order or catalog keys can invalidate the cover window. The selected title takes priority over adjacent pages. The queue and its 48-image cache share the GameDb mutex. File reads, decoding and network operations run outside that lock. Shared image ownership keeps a displayed cover valid after eviction.
 5. **Bind each label to its action.** Capture the target ID or option by value. Consume the selected action, detach the old dialog and then invoke it. This allows nested prompts, prevents duplicate activation and keeps optional rows independent of hard-coded indices. Avoid capturing stack references in stored callbacks.
 6. **Prepare a full launch only after preflight.** The platform adapter returns a distinct outcome for a handoff request, an applet or an unavailable title. Only a full handoff runs the menu shutdown callback. A request still needs console validation. Keep original-menu restoration in the paired helper.
+
+## Launch and storage behavior
+
+Use a new launch plan for each attempt. A fresh MCP record supplies the target ID, type and exact metadata path. A Wii app type is conclusive. For other games, read the two Wii flags from the title directory or use a matching ACP metadata record. A display prompt retains that choice by value. After the prompt, revalidate ID, path and type before changing the screen setting. Never infer Wii mode from cover art or a name. Applets keep the worker threads running. System handoff does not establish playability.
+
+The startup worker publishes USB counts under the list lock. Device enumeration and the title list can succeed independently. A short list can reduce the latest count without removing earlier icons. Read the current snapshot again when a user inspects an update. An update record arriving during a dialog may have resolved the badge already.
+
+Keep manual folder decisions separate from generated storage groups. Apply saved order to browse results only. Store IDs, including slots temporarily absent from the library. Verify the destination against the displayed order before writing. The new layout file is independent of the older folder file.
+
+The pinned build exposes profile selection and system overlays. The menu uses them for navigation. Neither a version list nor a Download Management shortcut provides a verified transaction for installing software. This branch leaves installation and account changes to the system UI.
 
 ## Refactoring practice
 

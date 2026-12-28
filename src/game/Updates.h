@@ -3,6 +3,7 @@
 #include <coreinit/mcp.h>
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 /**
  * Game update notice.
@@ -17,8 +18,35 @@
  * Nothing is installed here, it only tells which titles have an update.
  */
 namespace Updates {
-    //! Starts the worker thread, call once. Any thread.
+    // Cached met the six-hour limit at startup. OfflineCached means that the
+    // latest attempt failed but a previous list is still available.
+    enum class Status { Idle,
+                        Checking,
+                        Cached,
+                        Online,
+                        OfflineCached,
+                        Failed };
+
+    struct Entry {
+        uint64_t titleId;   // 00050000 game ID, not its 0005000E update ID
+        uint16_t installed; // highest separate patch version seen, zero if absent
+        uint16_t latest;
+    };
+
+    struct Snapshot {
+        Status status     = Status::Idle;
+        int64_t checkedAt = 0; // last successful check, zero if unknown
+        std::vector<Entry> available;
+    };
+
+    //! Starts a session. Repeated calls do nothing until stop().
     void start();
+
+    //! Bypass the cache age limit. False if already checking or stopped.
+    bool refresh();
+
+    //! Consistent copy of status and available game patches, ordered by game ID.
+    Snapshot snapshot();
 
     //! Feed each successful MCP snapshot before filtering out update titles.
     //! Accepts observations before start(), including update records seen first.
@@ -30,6 +58,6 @@ namespace Updates {
     //! true if a newer update than the installed one exists for this game. Any thread.
     bool hasUpdate(uint64_t titleId);
 
-    //! Changes whenever the result of hasUpdate may have changed. Any thread.
+    //! Changes when status, versions or available titles change. Any thread.
     uint32_t generation();
 } // namespace Updates

@@ -18,7 +18,7 @@ namespace Fixture {
     std::map<std::string, std::string> files;
     std::mutex fileLock;
     std::atomic<unsigned> requests{0};
-    std::atomic<bool> pause{false}, waiting{false};
+    std::atomic<bool> pause{false}, waiting{false}, offline{false};
 
     std::string read(const std::string &path) {
         std::lock_guard<std::mutex> guard(fileLock);
@@ -66,23 +66,35 @@ void UCClose(int) {}
 struct NNResult {
     unsigned value;
 };
-void ACInitialize() {}
-NNResult ACConnect() { return {0}; }
+NNResult ACInitialize() { return {0}; }
+NNResult ACConnect() { return {Fixture::offline ? 1u : 0u}; }
 bool NNResult_IsFailure(NNResult r) { return r.value != 0; }
 
 // Exercise curl's write and cancellation callbacks without making requests.
 enum {
-    CURL_GLOBAL_DEFAULT, CURLINFO_RESPONSE_CODE, CURLOPT_URL, CURLOPT_WRITEFUNCTION,
-    CURLOPT_WRITEDATA, CURLOPT_NOPROGRESS, CURLOPT_PROGRESSFUNCTION, CURLOPT_CONNECTTIMEOUT,
-    CURLOPT_TIMEOUT, CURLOPT_LOW_SPEED_LIMIT, CURLOPT_LOW_SPEED_TIME, CURLOPT_FOLLOWLOCATION,
-    CURLOPT_USERAGENT
+    CURL_GLOBAL_DEFAULT,
+    CURLINFO_RESPONSE_CODE,
+    CURLOPT_URL,
+    CURLOPT_WRITEFUNCTION,
+    CURLOPT_WRITEDATA,
+    CURLOPT_NOPROGRESS,
+    CURLOPT_PROGRESSFUNCTION,
+    CURLOPT_CONNECTTIMEOUT,
+    CURLOPT_TIMEOUT,
+    CURLOPT_LOW_SPEED_LIMIT,
+    CURLOPT_LOW_SPEED_TIME,
+    CURLOPT_FOLLOWLOCATION,
+    CURLOPT_USERAGENT,
+    CURLOPT_NSSL_CONTEXT,
+    CURLOPT_MAXREDIRS
 };
-enum CURLcode { CURLE_OK, CURLE_ABORTED_BY_CALLBACK };
+enum CURLcode { CURLE_OK,
+                CURLE_ABORTED_BY_CALLBACK };
 struct CURL {
     std::string url;
-    long status = 0;
-    void *out = nullptr;
-    size_t (*write)(char *, size_t, size_t, void *) = nullptr;
+    long status                                             = 0;
+    void *out                                               = nullptr;
+    size_t (*write)(char *, size_t, size_t, void *)         = nullptr;
     int (*progress)(void *, double, double, double, double) = nullptr;
 };
 CURLcode curl_global_init(int) { return CURLE_OK; }
@@ -112,8 +124,8 @@ CURLcode curl_easy_perform(CURL *c) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     Fixture::waiting = false;
-    auto data = Fixture::read(c->url);
-    c->status = data.empty() ? 404 : 200;
+    auto data        = Fixture::read(c->url);
+    c->status        = data.empty() ? 404 : 200;
     if (!data.empty()) {
         auto written = c->write(data.data(), 1, data.size(), c->out);
         assert(written == data.size());

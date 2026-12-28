@@ -12,6 +12,7 @@ namespace {
     constexpr int32_t ROW_H    = 62;
     constexpr int32_t ROW_GAP  = 14;
     constexpr int32_t MAX_ROWS = 6; // more than that does not fit, the list scrolls with the selection
+    constexpr int32_t NOTE_H   = 30;
     constexpr int32_t HEADER_H = 64;
     constexpr int32_t BOTTOM_H = 40;
     constexpr int32_t BACK_H   = 56;
@@ -33,7 +34,7 @@ namespace {
     }
 } // namespace
 
-ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const std::vector<std::string> &labels, int32_t initialSelection)
+ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const std::vector<std::string> &labels, int32_t initialSelection, const std::string &detail, const std::string &hint)
     : GuiFrame(w, h),
       topData(Resources::GetImageData("dialogTop.png")), midData(Resources::GetImageData("dialogMid.png")),
       bottomData(Resources::GetImageData("dialogBottom.png")), rowData(Resources::GetImageData("dialogRow.png")),
@@ -41,6 +42,8 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
       dim(w, h, rgba(40, 46, 52, 120)),
       panelTop(topData), panelMid(midData), panelBottom(bottomData), selectImage(selectData),
       titleText(title.c_str(), 30, glm::vec4(1.0f)),
+      detailText(detail.c_str(), 23, Theme::textStrong()), hintText(hint.c_str(), 22, Theme::textMuted()),
+      noteHeight((!detail.empty() + !hint.empty()) * NOTE_H),
       backImage(backData), backText("Back", 30, glm::vec4(1.0f)), backButton(ROW_W, BACK_H),
       touchTrigger(GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH),
       wpadTouchTrigger(GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A),
@@ -53,7 +56,7 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
     append(&dim);
 
     //! panel: header, a white middle stretched to the height, rounded bottom
-    float height = (float) panelHeight(labels.size());
+    float height = (float) panelHeight(labels.size()) + noteHeight;
     float top    = height * 0.5f;
     panelTop.setScale(TEX_SCALE);
     panelTop.setPosition(0, top - HEADER_H * 0.5f);
@@ -70,6 +73,16 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
     titleText.setPosition(0, top - HEADER_H * 0.5f);
     titleText.setMaxWidth(ROW_W + 20, GuiText::DOTTED);
     append(&titleText);
+
+    float noteY  = top - HEADER_H - PADDING * 0.5f - NOTE_H * 0.5f;
+    auto addLine = [&](GuiText &line) {
+        line.setMaxWidth(ROW_W, GuiText::DOTTED);
+        line.setPosition(0, noteY);
+        append(&line);
+        noteY -= NOTE_H;
+    };
+    if (!detail.empty()) addLine(detailText);
+    if (!hint.empty()) addLine(hintText);
 
     for (size_t i = 0; i < labels.size(); i++) {
         Option option;
@@ -141,7 +154,7 @@ void ListMenuFrame::select(int32_t index) {
         first = std::min(std::max(0, focus - MAX_ROWS / 2), count - MAX_ROWS);
     }
     int32_t rows = std::min(count, MAX_ROWS);
-    float top    = panelHeight(options.size()) * 0.5f - HEADER_H - PADDING;
+    float top    = (panelHeight(options.size()) + noteHeight) * 0.5f - noteHeight - HEADER_H - PADDING;
 
     for (int32_t i = 0; i < count; i++) {
         bool visible = i >= first && i < first + rows;

@@ -106,7 +106,7 @@ std::vector<Accounts::Account> Accounts::list() {
             }
         }
 
-        DEBUG_FUNCTION_LINE("Account slot %u \"%s\"%s, Mii image %u bytes", slot, account.name.c_str(), account.isDefault ? " (default)" : "",
+        DEBUG_FUNCTION_LINE("Account slot %u%s, Mii image %u bytes", slot, account.isDefault ? " (default)" : "",
                             (uint32_t) account.miiTga.size());
         result.push_back(std::move(account));
     }

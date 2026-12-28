@@ -4,19 +4,24 @@
 #include <string>
 #include <vector>
 
+struct _gameInfo;
+
 /**
  * Folders on the grid:
  *  - fixed ones: "System" (System Settings, eShop, ...) and "Homebrew" (sd:/wiiu/apps),
  *    which titles belong to by their type ("natural" folder)
+ *  - optional USB and console groups, derived from currently discovered titles
  *  - folders the user creates
  * Every title can be moved: to the main grid, back to its natural folder or into a user
- * folder. Everything is stored in sd:/wiiu/launchiine/folders.txt.
+ * folder. Manual assignments are stored in sd:/wiiu/launchiine/folders.txt.
  * Render thread only.
  */
 namespace Folders {
     //! pseudo title ids for the folder icons, never used by real titles
     constexpr uint64_t FOLDER_SYSTEM    = 0xFFFF000000000001ULL;
     constexpr uint64_t FOLDER_HOMEBREW  = 0xFFFF000000000002ULL;
+    constexpr uint64_t FOLDER_USB       = 0xFFFF000000000003ULL;
+    constexpr uint64_t FOLDER_CONSOLE   = 0xFFFF000000000004ULL;
     constexpr uint64_t USER_FOLDER_BASE = 0xFFFF000100000000ULL;
 
     struct UserFolder {
@@ -28,9 +33,16 @@ namespace Folders {
         return (titleId & 0xFFFFFFFF00000000ULL) == USER_FOLDER_BASE;
     }
 
-    inline bool isFolder(uint64_t titleId) {
-        return titleId == FOLDER_SYSTEM || titleId == FOLDER_HOMEBREW || isUserFolder(titleId);
+    inline bool isStorageFolder(uint64_t titleId) {
+        return titleId == FOLDER_USB || titleId == FOLDER_CONSOLE;
     }
+
+    inline bool isFolder(uint64_t titleId) {
+        return titleId == FOLDER_SYSTEM || titleId == FOLDER_HOMEBREW || isStorageFolder(titleId) || isUserFolder(titleId);
+    }
+
+    //! Remember the location in memory only. Never guess USB for an unknown device.
+    void observeStorage(const _gameInfo &info);
 
     //! the fixed folder a title belongs to by its type, 0 for none
     uint64_t naturalFolder(uint64_t titleId);

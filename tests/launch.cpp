@@ -9,15 +9,16 @@ struct MCPTitleListType {
     uint32_t appType = 0;
 };
 static bool wii;
-static int handle = 6, lookups, closed, checks, launches, status;
+static const char *device = "/vol/storage_usb01/title/";
+static int handle         = 6, lookups, closed, checks, launches, status;
 static uint64_t returned;
 int MCP_Open() { return handle; }
 int MCP_GetTitleInfo(int h, uint64_t, MCPTitleListType *out) {
     assert(h >= 0 && h == handle);
     ++lookups;
     out->titleId = returned;
-    out->appType = wii ? 123 : 0;
-    memset(out->path, 'x', sizeof(out->path));
+    out->appType = wii ? 0x8000002E : 0;
+    std::strncpy(out->path, device, sizeof(out->path));
     return status;
 }
 void MCP_Close(int h) {
@@ -42,9 +43,8 @@ extern "C" int32_t SYSSwitchToBrowser(void *) {
     calls += "browser";
     return 0;
 }
-extern "C" int32_t SYSSwitchToEShop(void *) {
+extern "C" void SYSSwitchToEShop() {
     calls += "eshop";
-    return 0;
 }
 extern "C" int32_t _SYSSwitchTo(uint32_t id) {
     applet = id;
@@ -56,9 +56,14 @@ extern "C" int32_t _SYSLaunchTitleByPathFromLauncher(const char *path, uint32_t 
     calls += "path";
     return 0;
 }
-void ACPAssignTitlePatch(MCPTitleListType *title) {
+constexpr int ACP_RESULT_BUSY                  = -1300;
+constexpr int ACP_RESULT_USB_STORAGE_NOT_READY = -1301;
+constexpr int ACP_RESULT_USB_MEDIA_NOT_READY   = -2105;
+static int patchStatus;
+int ACPAssignTitlePatch(MCPTitleListType *title) {
     assert(title->titleId == returned);
     calls += "assign ";
+    return patchStatus;
 }
 void SYSLaunchTitle(uint64_t id) {
     assert(id == returned);
@@ -69,11 +74,61 @@ void _SYSLaunchTitleWithStdArgsInNoSplash(uint64_t id, void *) {
     calls += "wii";
 }
 
-#include "game/TitleLauncher.cpp"
-bool WiiDisplay::isWiiTitle(uint64_t id, uint32_t type, const char *path) {
-    assert(id == returned && std::strlen(path) == sizeof(MCPTitleListType::path));
-    return type == 123;
+#include <cstdlib>
+#include <string_view>
+using OSDynLoad_Module      = void *;
+constexpr int OS_DYNLOAD_OK = 0;
+static int drcStatus, screenStatus, screen, state, saved, reads;
+static bool cmptReady, drcMissing;
+static std::string xml;
+static int useDrc(int) { return drcStatus; }
+static int setScreen(int s) {
+    screen = s;
+    return screenStatus;
 }
+static int screenState() { return screen == 2 ? 0 : state; }
+int OSDynLoad_Acquire(const char *, void **out) {
+    *out = &screen;
+    return 0;
+}
+int OSDynLoad_FindExport(void *, int, std::string_view name, void **out) {
+    if (!cmptReady) return -1;
+    if (name == "CMPTAcctSetScreenType") *out = (void *) setScreen;
+    else if (name == "CMPTAcctSetDrcCtrlEnabled" && !drcMissing)
+        *out = (void *) useDrc;
+    else if (name == "CMPTCheckScreenState")
+        *out = (void *) screenState;
+    else
+        return -1;
+    return 0;
+}
+struct ACPMetaXml {
+    uint64_t title_id;
+    uint32_t drc_use, reserved_flag2, reserved_flag6;
+};
+static ACPMetaXml metadata{};
+int ACPGetTitleMetaXml(uint64_t, ACPMetaXml *out) {
+    *out = metadata;
+    return metadata.title_id ? 0 : -1;
+}
+static void *memalign(size_t, size_t bytes) { return std::malloc(bytes); }
+namespace FSUtils {
+    int LoadFileToMem(std::string_view path, uint8_t **out, uint32_t *size) {
+        if (path.find("wiidisplay.txt") != path.npos) return -1;
+        assert(path == "fs:" + std::string(device, strnlen(device, sizeof(MCPTitleListType::path))) + "/meta/meta.xml");
+        ++reads;
+        if (xml.empty()) return -1;
+        *out  = (uint8_t *) std::malloc(xml.size());
+        *size = xml.size();
+        std::memcpy(*out, xml.data(), *size);
+        return *size;
+    }
+    void CreateSubfolder(const char *) {}
+    void saveBufferToFile(const char *, void *, size_t) { ++saved; }
+} // namespace FSUtils
+
+#include "game/TitleLauncher.cpp"
+#include "game/WiiDisplay.cpp"
 
 static void testRoutes() {
     using TitleLauncher::Result;
@@ -85,7 +140,8 @@ static void testRoutes() {
     auto expectApplet = [&](uint64_t id, const char *expected, unsigned pfid = 0) {
         calls.clear();
         applet = 0;
-        assert(TitleLauncher::launch(id, {}, prepare) == Result::ResumeMenu);
+        assert(*TitleLauncher::appletName(TitleLauncher::appletFor(id)));
+        assert(TitleLauncher::launch(TitleLauncher::inspect(id, {}), prepare) == Result::ResumeMenu);
         assert(calls == expected && applet == pfid && lookups == before);
     };
     for (auto region : {0, 0x100, 0x200}) {
@@ -101,23 +157,92 @@ static void testRoutes() {
     calls.clear();
     constexpr auto id = 0x0005000010007000ULL;
     returned          = id + 1;
-    assert(TitleLauncher::launch(id, {}, prepare) == Result::Unavailable && calls.empty());
+    assert(TitleLauncher::launch(TitleLauncher::inspect(id, {}), prepare) == Result::Unavailable && calls.empty());
     returned = id;
-    assert(TitleLauncher::launch(id, {}, prepare) == Result::HandoffRequested && calls == "prepare assign game");
+    using TitleLauncher::inspect;
+    using TitleLauncher::launch;
+    using TitleLauncher::Route;
+    using WiiDisplay::Option;
+    const auto tv              = Option::TvOnly;
+    const std::string injected = "<menu type=\"complex\"><reserved_flag2 type=\"hexBinary\"> 53583445 </reserved_flag2>"
+                                 "<reserved_flag6>0x01</reserved_flag6></menu>";
+    xml                        = "<menu><reserved_flag6>0</reserved_flag6></menu>";
+    const auto normal          = inspect(id, {});
+    xml                        = injected;
+    assert(normal.route == Route::Installed && reads == 1);
+    assert(launch(normal, prepare) == Result::HandoffRequested && calls == "assign prepare game" && reads == 1);
     calls.clear();
-    wii = true;
-    assert(TitleLauncher::launch(id, {}, prepare) == Result::HandoffRequested && calls == "prepare assign wii");
+    const auto prompt = inspect(id, {});
+    assert(prompt.route == Route::Wii && reads == 2);
+    xml.clear();
+    assert(launch(prompt, prepare) == Result::DisplayUnavailable && calls.empty());
+    status = -1;
+    assert(launch(prompt, prepare, tv) == Result::Unavailable && calls.empty());
+    status = 0;
+    device = "/vol/storage_mlc01/title/";
+    assert(launch(prompt, prepare, tv) == Result::TitleChanged && calls.empty());
+    device = "/vol/storage_usb01/title/";
+    wii    = true;
+    assert(launch(prompt, prepare, tv) == Result::TitleChanged && calls.empty());
+    wii         = false;
+    patchStatus = ACP_RESULT_USB_STORAGE_NOT_READY;
+    assert(launch(prompt, prepare, tv) == Result::StorageNotReady && calls == "assign ");
+    patchStatus = ACP_RESULT_USB_MEDIA_NOT_READY;
+    assert(launch(prompt, prepare, tv) == Result::StorageNotReady);
+    patchStatus = ACP_RESULT_BUSY;
+    assert(launch(prompt, prepare, tv) == Result::Busy && saved == 0 && calls == "assign assign assign ");
+    patchStatus = 0;
     calls.clear();
-    wii      = false;
+    assert(launch(prompt, prepare, tv) == Result::DisplayUnavailable && calls == "assign ");
+    cmptReady  = true;
+    drcMissing = true;
+    assert(WiiDisplay::apply(tv) && !WiiDisplay::apply(Option::GamePadAsController));
+    drcMissing = false;
+    drcStatus  = -1;
+    assert(launch(prompt, prepare, tv) == Result::DisplayUnavailable);
+    drcStatus    = 0;
+    screenStatus = -1;
+    assert(launch(prompt, prepare, tv) == Result::DisplayUnavailable && saved == 0);
+    screenStatus = 0;
+    state        = -1;
+    calls.clear();
+    assert(launch(prompt, prepare, tv) == Result::HandoffRequested && calls == "assign prepare wii");
+    assert(screen == 2 && reads == 2 && saved == 1);
+    state = 0;
+    calls.clear();
+    assert(launch(inspect(id, {}), prepare) == Result::MetadataUnavailable && calls.empty());
+    for (const auto *bad : {"<menu>", "<menuExtra></menu>", "<menu><reserved_flag2>xx</reserved_flag2></menu>", "<menu><reserved_flag2>1</menu>"}) {
+        xml = bad;
+        assert(inspect(id, {}).route == Route::UnknownMetadata);
+    }
+    xml = "<menu></menu>" + injected;
+    assert(inspect(id, {}).route == Route::Installed);
+    xml.clear();
+    metadata = {id + 1, 1, 1, 1};
+    assert(inspect(id, {}).route == Route::UnknownMetadata && !WiiDisplay::supportsGamePad(id));
+    metadata.title_id = id;
+    assert(inspect(id, {}).route == Route::Wii && WiiDisplay::supportsGamePad(id));
+    assert(WiiDisplay::optionsFor(true).size() == 4 && WiiDisplay::optionsFor(false).size() == 3);
+    metadata                = {};
+    wii                     = true;
+    const auto beforeNative = reads;
+    assert(launch(inspect(id, {}), prepare, tv) == Result::HandoffRequested && calls == "assign prepare wii");
+    assert(reads == beforeNative);
+    calls.clear();
+    wii    = false;
+    device = "012345678901234567890123456789012345678901234567890123456789";
+    xml    = "<menu></menu>";
+    assert(inspect(id, {}).route == Route::Installed);
+    xml.clear();
     returned = 0x000500301001230AULL; // outside the known browser regions
-    assert(TitleLauncher::launch(returned, {}, prepare) == Result::HandoffRequested && calls == "prepare assign game");
+    assert(TitleLauncher::launch(TitleLauncher::inspect(returned, {}), prepare) == Result::HandoffRequested && calls == "assign prepare game");
 
     calls.clear();
     MCPTitleListType app{0x0005000F10007000ULL, "original"};
     status = -1;
-    assert(TitleLauncher::launch(app.titleId, app, prepare) == Result::Unavailable && calls.empty());
+    assert(TitleLauncher::launch(TitleLauncher::inspect(app.titleId, app), prepare) == Result::HomebrewUnavailable && calls.empty());
     status = 0;
-    assert(TitleLauncher::launch(app.titleId, app, prepare) == Result::HandoffRequested && calls == "prepare path");
+    assert(TitleLauncher::launch(TitleLauncher::inspect(app.titleId, app), prepare) == Result::HandoffRequested && calls == "prepare path");
     assert(std::strcmp(app.path, "original") == 0);
 }
 

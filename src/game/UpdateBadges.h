@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Updates.h"
 #include <atomic>
 #include <coreinit/mcp.h>
 #include <cstddef>
@@ -7,6 +8,7 @@
 #include <map>
 #include <mutex>
 #include <set>
+#include <utility>
 
 // The title loader and the online version check run independently. Keep the
 // newest installed version seen on either device across partial MCP snapshots.
@@ -41,10 +43,52 @@ public:
         }
     }
 
-    void publish(Versions versions) {
+    bool begin() {
+        std::lock_guard<std::mutex> guard(lock);
+        if (status == Updates::Status::Checking) {
+            return false;
+        }
+        status = Updates::Status::Checking;
+        ++revision;
+        return true;
+    }
+
+    void publish(Versions versions, int64_t timestamp, Updates::Status source) {
         std::lock_guard<std::mutex> guard(lock);
         latest.swap(versions);
-        refresh();
+        bool changed = checkedAt != timestamp || status != source;
+        checkedAt    = timestamp;
+        status       = source;
+        refresh(changed);
+    }
+
+    void fail() {
+        std::lock_guard<std::mutex> guard(lock);
+        status = latest.empty() ? Updates::Status::Failed : Updates::Status::OfflineCached;
+        ++revision;
+    }
+
+    Updates::Snapshot snapshot() const {
+        std::lock_guard<std::mutex> guard(lock);
+        Updates::Snapshot result{status, checkedAt, {}};
+        result.available.reserve(visible.size());
+        for (const auto &[game, versions] : visible) {
+            const auto &[current, available] = versions;
+            auto titleId                     = (uint64_t(GAME_UPPER) << 32) | game;
+            result.available.push_back({titleId, current, available});
+        }
+        return result;
+    }
+
+    void reset() {
+        std::lock_guard<std::mutex> guard(lock);
+        games.clear();
+        installed.clear();
+        latest.clear();
+        visible.clear();
+        checkedAt = 0;
+        status    = Updates::Status::Idle;
+        ++revision;
     }
 
     bool hasUpdate(uint64_t id) const {
@@ -62,16 +106,19 @@ public:
 private:
     // Compute the whole batch before notifying either grid. A game and its
     // current update can appear in the same snapshot in either order.
-    void refresh() {
-        std::set<uint32_t> found;
+    using Rows = std::map<uint32_t, std::pair<uint16_t, uint16_t>>;
+
+    void refresh(bool statusChanged = false) {
+        Rows found;
         for (uint32_t game : games) {
-            auto available = latest.find(game);
-            auto have      = installed.find(game);
-            if (available != latest.end() && available->second > (have == installed.end() ? 0 : have->second)) {
-                found.insert(game);
+            auto available   = latest.find(game);
+            auto have        = installed.find(game);
+            uint16_t version = have == installed.end() ? 0 : have->second;
+            if (available != latest.end() && available->second > version) {
+                found.emplace(game, std::make_pair(version, available->second));
             }
         }
-        if (visible != found) {
+        if (statusChanged || visible != found) {
             visible.swap(found);
             ++revision;
         }
@@ -79,7 +126,10 @@ private:
 
     static constexpr uint32_t GAME_UPPER = 0x00050000;
     mutable std::mutex lock;
-    std::set<uint32_t> games, visible;
+    Updates::Status status = Updates::Status::Idle;
+    int64_t checkedAt      = 0;
+    std::set<uint32_t> games;
+    Rows visible;
     Versions installed, latest;
     std::atomic<uint32_t> revision{0};
 };

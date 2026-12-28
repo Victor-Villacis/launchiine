@@ -1,6 +1,7 @@
 #include "WiiDisplay.h"
 #include "fs/FSUtils.h"
 #include "utils/logger.h"
+#include <charconv>
 #include <cinttypes>
 #include <coreinit/dynload.h>
 #include <cstdio>
@@ -8,7 +9,9 @@
 #include <cstring>
 #include <malloc.h>
 #include <map>
+#include <memory>
 #include <nn/acp/title.h>
+#include <string_view>
 #include <sys/stat.h>
 
 namespace {
@@ -36,8 +39,11 @@ namespace {
             return false;
         }
         bool ok = OSDynLoad_FindExport(module, {} /* function export */, "CMPTAcctSetScreenType", (void **) &cmpt.setScreenType) == OS_DYNLOAD_OK &&
-                  OSDynLoad_FindExport(module, {} /* function export */, "CMPTAcctSetDrcCtrlEnabled", (void **) &cmpt.setDrcCtrlEnabled) == OS_DYNLOAD_OK &&
                   OSDynLoad_FindExport(module, {} /* function export */, "CMPTCheckScreenState", (void **) &cmpt.checkScreenState) == OS_DYNLOAD_OK;
+        // Older libraries may expose only the standard screen functions.
+        if (OSDynLoad_FindExport(module, {}, "CMPTAcctSetDrcCtrlEnabled", (void **) &cmpt.setDrcCtrlEnabled) != OS_DYNLOAD_OK) {
+            cmpt.setDrcCtrlEnabled = nullptr;
+        }
         if (!ok) {
             DEBUG_FUNCTION_LINE("nn_cmpt.rpl: missing exports");
         }
@@ -72,62 +78,89 @@ namespace {
 } // namespace
 
 namespace WiiDisplay {
-    bool isWiiTitle(uint64_t titleId, uint32_t appType, const char *titlePath) {
-        constexpr uint32_t APP_TYPE_GAME_WII = 0x8000002E;
-        if (appType == APP_TYPE_GAME_WII) {
-            return true;
-        }
-        if (titlePath == nullptr || titlePath[0] == '\0') {
-            return false;
-        }
-        //! Wii VC titles and injects keep the Wii game id in reserved_flag2 ("SX4E" as hex) and
-        //! set reserved_flag6/7; Wii U games leave them 0. Only meta/ is readable for us.
-        std::string path = std::string("fs:") + titlePath + "/meta/meta.xml";
-        uint8_t *buffer  = nullptr;
-        uint32_t size    = 0;
-        if (FSUtils::LoadFileToMem(path.c_str(), &buffer, &size) <= 0 || buffer == nullptr) {
-            DEBUG_FUNCTION_LINE("%016" PRIX64 ": meta.xml not readable", titleId);
-            return false;
-        }
-        std::string text((const char *) buffer, size);
-        free(buffer);
-        auto value = [&text](const char *tag) -> uint32_t {
-            std::string open = std::string("<") + tag;
-            size_t a         = text.find(open + ">");
-            if (a == std::string::npos) {
-                a = text.find(open + " ");
+    namespace {
+        // Only the two hex fields used by Wii-mode injects are needed. Missing
+        // optional fields in a complete menu are zero. Reject partial values.
+        bool readFlag(std::string_view xml, const std::string &tag, uint32_t &value) {
+            const auto open = "<" + tag;
+            auto start      = xml.find(open);
+            if (start == xml.npos) {
+                return true;
             }
-            if (a == std::string::npos) {
-                return 0;
+            start += open.size();
+            if (start >= xml.size() || std::string_view(" \t\r\n>").find(xml[start]) == xml.npos) {
+                return false;
             }
-            size_t b = text.find('>', a);
-            if (b == std::string::npos) {
-                return 0;
+            auto content = xml.find('>', start);
+            if (content == xml.npos) {
+                return false;
             }
-            return (uint32_t) strtoul(text.c_str() + b + 1, nullptr, 16);
-        };
-        uint32_t flag2 = value("reserved_flag2");
-        uint32_t flag6 = value("reserved_flag6");
-        uint32_t flag7 = value("reserved_flag7");
-        bool isWii     = flag2 != 0 && flag6 != 0;
-        DEBUG_FUNCTION_LINE("%016" PRIX64 ": reserved_flag2 %08X, flag6 %X, flag7 %X -> Wii %d", titleId, flag2, flag6, flag7, isWii);
-        return isWii;
+            auto end = xml.find("</" + tag + ">", ++content);
+            if (end == xml.npos) {
+                return false;
+            }
+            auto field = xml.substr(content, end - content);
+            auto first = field.find_first_not_of(" \r\t\n");
+            if (first == field.npos) {
+                return false;
+            }
+            field = field.substr(first, field.find_last_not_of(" \r\t\n") - first + 1);
+            if (field.substr(0, 2) == "0x" || field.substr(0, 2) == "0X") {
+                field.remove_prefix(2);
+            }
+            auto parsed = std::from_chars(field.data(), field.data() + field.size(), value, 16);
+            return parsed.ec == std::errc{} && parsed.ptr == field.data() + field.size();
+        }
+
+        using Metadata = std::unique_ptr<ACPMetaXml, decltype(&free)>;
+        Metadata readMetadata(uint64_t id) {
+            Metadata meta((ACPMetaXml *) memalign(0x40, META_XML_BUFFER_SIZE), free);
+            if (meta) {
+                memset(meta.get(), 0, META_XML_BUFFER_SIZE);
+                if (ACPGetTitleMetaXml(id, meta.get()) < 0 || meta->title_id != id) {
+                    meta.reset();
+                }
+            }
+            return meta;
+        }
+    } // namespace
+
+    Kind classify(uint64_t titleId, uint32_t appType, const char *titlePath) {
+        if (appType == 0x8000002E) {
+            return Kind::Wii;
+        }
+        // Prefer the exact MCP location. If that path is temporarily unreadable,
+        // accept metadata from ACP only when it names the requested title.
+        if (titlePath && titlePath[0]) {
+            const auto path = std::string("fs:") + titlePath + "/meta/meta.xml";
+            uint8_t *buffer = nullptr;
+            uint32_t size   = 0;
+            if (FSUtils::LoadFileToMem(path.c_str(), &buffer, &size) > 0 && buffer) {
+                std::unique_ptr<uint8_t, decltype(&free)> owner(buffer, free);
+                std::string_view xml((const char *) buffer, size);
+                uint32_t flag2 = 0, flag6 = 0;
+                const auto start = xml.find("<menu");
+                const auto body  = xml.find('>', start);
+                const auto end   = xml.find("</menu>");
+                if (body < end && end != xml.npos && std::string_view(" \t\r\n>").find(xml[start + 5]) != xml.npos) {
+                    auto fields = xml.substr(body + 1, end - body - 1);
+                    if (readFlag(fields, "reserved_flag2", flag2) && readFlag(fields, "reserved_flag6", flag6)) {
+                        return flag2 && flag6 ? Kind::Wii : Kind::Native;
+                    }
+                }
+            }
+        }
+        auto meta = readMetadata(titleId);
+        if (!meta) {
+            DEBUG_FUNCTION_LINE("No reliable metadata for %016" PRIX64, titleId);
+            return Kind::Unknown;
+        }
+        return meta->reserved_flag2 && meta->reserved_flag6 ? Kind::Wii : Kind::Native;
     }
 
     bool supportsGamePad(uint64_t titleId) {
-        auto *meta = (ACPMetaXml *) memalign(0x40, META_XML_BUFFER_SIZE);
-        if (!meta) {
-            return false;
-        }
-        memset(meta, 0, META_XML_BUFFER_SIZE);
-        bool result = false;
-        if (ACPGetTitleMetaXml(titleId, meta) >= 0) {
-            //! the field holds 0x00010001 for titles that use the GamePad
-            result = (meta->drc_use & 0xFFFF) != 0;
-            DEBUG_FUNCTION_LINE("%016" PRIX64 ": drc_use %08X", titleId, meta->drc_use);
-        }
-        free(meta);
-        return result;
+        auto meta = readMetadata(titleId);
+        return meta && (meta->drc_use & 0xFFFF) != 0;
     }
 
     std::vector<Option> optionsFor(bool gamePadSupported) {
@@ -171,16 +204,24 @@ namespace WiiDisplay {
                 screen = SCREEN_DRC;
                 break;
         }
-        int32_t drcResult    = cmpt.setDrcCtrlEnabled(option == Option::GamePadAsController ? 1 : 0);
+        bool controller = option == Option::GamePadAsController;
+        if (controller && !cmpt.setDrcCtrlEnabled) {
+            return false;
+        }
+        int32_t drcResult = cmpt.setDrcCtrlEnabled ? cmpt.setDrcCtrlEnabled(controller ? 1 : 0) : 0;
+        if (drcResult < 0) {
+            return false;
+        }
         int32_t screenResult = cmpt.setScreenType(screen);
         //! no TV connected (or not usable): fall back to the GamePad screen like the Wii U Menu
         int32_t state = cmpt.checkScreenState();
-        if (state < 0) {
+        if (state != 0) {
             DEBUG_FUNCTION_LINE("Screen state %d, falling back to the GamePad screen", state);
-            cmpt.setScreenType(SCREEN_DRC);
+            screenResult = cmpt.setScreenType(SCREEN_DRC);
+            state        = cmpt.checkScreenState();
         }
         DEBUG_FUNCTION_LINE("Wii display option %d: screen %d (%d), GamePad controller (%d)", (int32_t) option, screen, screenResult, drcResult);
-        return true;
+        return screenResult == 0 && state == 0;
     }
 
     bool lastChoice(uint64_t titleId, Option &out) {

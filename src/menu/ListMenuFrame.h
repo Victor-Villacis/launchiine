@@ -16,7 +16,7 @@
  */
 class ListMenuFrame : public GuiFrame, public sigslot::has_slots<> {
 public:
-    ListMenuFrame(int32_t w, int32_t h, const std::string &title, const std::vector<std::string> &options, int32_t initialSelection = 0);
+    ListMenuFrame(int32_t w, int32_t h, const std::string &title, const std::vector<std::string> &options, int32_t initialSelection, const std::string &detail, const std::string &hint);
 
     ~ListMenuFrame() override;
 
@@ -46,7 +46,8 @@ private:
     GuiImage dim;
     GuiImage panelTop, panelMid, panelBottom;
     GuiImage selectImage;
-    GuiText titleText;
+    GuiText titleText, detailText, hintText;
+    int32_t noteHeight;
     GuiImage backImage;
     GuiText backText;
     GuiButton backButton;

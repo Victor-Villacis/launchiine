@@ -5,10 +5,10 @@ cd "$(dirname "$0")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-for header in coreinit/{cache,mcp,memexpheap,memheap,thread,time,userconfig}.h \
+for header in coreinit/{cache,dynload,mcp,memexpheap,memheap,thread,time,userconfig}.h \
     nn/acp/{nn_acp_types,title}.h malloc.h gui/{GuiImageData,sigslot}.h \
     common/common.h utils/{AsyncExecutor,TgaUtils,logger}.h fs/FSUtils.h \
-    coreinit/title.h sysapp/launch.h nn/ac.h curl/curl.h; do
+    coreinit/title.h sysapp/{launch,switch}.h nn/ac.h nsysnet/nssl.h curl/curl.h; do
     mkdir -p "$tmp/$(dirname "$header")"
     touch "$tmp/$header"
 done
@@ -22,15 +22,16 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(startup library picker menu launch restore updates gamedb catalog) ;;
-    threaded) cases=(threaded updates catalog); check=thread ;;
-    startup|library|picker|menu|launch|restore|updates|gamedb|catalog|covers) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|startup|library|picker|menu|launch|restore|updates|gamedb|catalog|covers]" >&2; exit 2 ;;
+    all) cases=(startup library picker order menu launch boundary restore updates updates_worker gamedb catalog) ;;
+    threaded) cases=(threaded updates updates_worker catalog); check=thread ;;
+    startup|library|picker|order|menu|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|startup|library|picker|order|menu|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"
     case "$test_name" in
-        startup|library|threaded) "${CXX:-c++}" "${flags[@]}" -include platform.h -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
+        startup|library|order|threaded) "${CXX:-c++}" "${flags[@]}" -include platform.h -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
+        boundary) "${CXX:-c++}" "${flags[@]}" -include boundary_platform.h -fsanitize="$check" boundary.cpp ../src/game/{GameList,TitleLauncher,WiiDisplay}.cpp -o "$tmp/test" ;;
         covers) "${CXX:-c++}" "${flags[@]}" -DUSE_SYSTEM_GD -fsanitize="$check" covers.cpp -lgd -lz -o "$tmp/test" ;;
         catalog) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" catalog.cpp -lz -o "$tmp/test" ;;
         *) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;

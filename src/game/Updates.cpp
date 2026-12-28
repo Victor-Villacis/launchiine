@@ -1,16 +1,18 @@
 #include "Updates.h"
 #include "UpdateBadges.h"
+#include "UpdateList.h"
 #include "fs/FSUtils.h"
 #include "utils/logger.h"
 
 #include "CurlInit.h"
 #include <atomic>
 #include <coreinit/mcp.h>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
 #include <future>
-#include <map>
+#include <memory>
 #include <mutex>
 #include <nn/ac.h>
 #include <nsysnet/nssl.h>
@@ -21,49 +23,22 @@ namespace {
     constexpr const char *SETTINGS_DIR = "fs:/vol/external01/wiiu/launchiine";
     constexpr const char *CACHE_FILE   = "fs:/vol/external01/wiiu/launchiine/updates.txt";
     constexpr const char *TAGAYA_URL   = "https://tagaya.wup.shop.nintendo.net/tagaya/versionlist";
-    //! the version list changes rarely, do not download it every time the menu comes back
-    constexpr int64_t RECHECK_SECONDS = 6 * 60 * 60;
+    using UpdateList::Cache;
 
     UpdateBadges badges;
     std::mutex workerLock;
     std::future<void> worker;
     std::atomic<bool> stopRequested{false};
 
-    struct Cache {
-        int64_t checkedAt = 0;
-        UpdateBadges::Versions latest;
-    };
-
     Cache loadCache() {
-        Cache cache;
         uint8_t *buffer = nullptr;
         uint32_t size   = 0;
-        if (FSUtils::LoadFileToMem(CACHE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
-            return cache;
+        auto result     = FSUtils::LoadFileToMem(CACHE_FILE, &buffer, &size);
+        std::unique_ptr<uint8_t, decltype(&std::free)> bytes(buffer, &std::free);
+        if (result <= 0 || !bytes || size > UpdateList::MAX_BYTES) {
+            return {};
         }
-        std::string text((const char *) buffer, size);
-        free(buffer);
-
-        size_t pos = 0;
-        while (pos < text.size()) {
-            size_t end = text.find('\n', pos);
-            if (end == std::string::npos) {
-                end = text.size();
-            }
-            std::string line = text.substr(pos, end - pos);
-            pos              = end + 1;
-            if (line.rfind("checked ", 0) == 0) {
-                cache.checkedAt = strtoll(line.c_str() + 8, nullptr, 10);
-                continue;
-            }
-            char *rest     = nullptr;
-            uint32_t lower = strtoul(line.c_str(), &rest, 16);
-            if (rest == line.c_str() || *rest != ' ') {
-                continue;
-            }
-            cache.latest[lower] = (uint16_t) strtoul(rest + 1, nullptr, 10);
-        }
-        return cache;
+        return UpdateList::parseCache({reinterpret_cast<const char *>(bytes.get()), size});
     }
 
     void saveCache(const Cache &cache) {
@@ -79,26 +54,10 @@ namespace {
         }
     }
 
-    //! value of the first <tag>...</tag> at or after pos
-    std::string xmlValue(const std::string &xml, const char *tag, size_t pos = 0) {
-        std::string open  = std::string("<") + tag + ">";
-        std::string close = std::string("</") + tag + ">";
-        size_t start      = xml.find(open, pos);
-        if (start == std::string::npos) {
-            return "";
-        }
-        start += open.size();
-        size_t end = xml.find(close, start);
-        if (end == std::string::npos) {
-            return "";
-        }
-        return xml.substr(start, end - start);
-    }
-
     size_t onData(char *data, size_t size, size_t count, void *user) {
         auto *out = (std::string *) user;
-        if (out->size() > 4 * 1024 * 1024) {
-            return 0; // the list is a few hundred KB, stop on anything absurd
+        if (stopRequested || size == 0 || out->size() > UpdateList::MAX_BYTES || count > (UpdateList::MAX_BYTES - out->size()) / size) {
+            return 0;
         }
         out->append(data, size * count);
         return size * count;
@@ -122,8 +81,9 @@ namespace {
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, onProgress);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
+        curl_easy_setopt(curl, CURLOPT_TIMEOUT, 30L);
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 4L);
 
         CURLcode res  = curl_easy_perform(curl);
         long httpCode = 0;
@@ -131,7 +91,7 @@ namespace {
         curl_easy_cleanup(curl);
 
         DEBUG_FUNCTION_LINE("GET %s -> curl %d, HTTP %ld, %d bytes", url.c_str(), (int) res, httpCode, (int) out.size());
-        return res == CURLE_OK && httpCode == 200;
+        return !stopRequested && res == CURLE_OK && httpCode == 200 && !out.empty();
     }
 
     const char *regionName() {
@@ -157,14 +117,37 @@ namespace {
         }
     }
 
-    //! Downloads the version list, true with cache.latest filled
+    // "NN" is the country-independent list for this console region.
+    bool fetchList(NSSLContextHandle ssl, Cache &cache) {
+        const std::string path = std::string("/") + regionName() + "/NN";
+        std::string xml;
+        if (!download(ssl, TAGAYA_URL + path + "/latest_version", xml)) {
+            return false;
+        }
+        auto version = UpdateList::field(xml, "<version>", "</version>");
+        auto host    = UpdateList::field(xml, "<fqdn>", "</fqdn>");
+        uint64_t listVersion;
+        if (!UpdateList::number(version, listVersion) || version.size() > 20 ||
+            host.empty() || host.size() > 253 || host.front() == '.' || host.find("..") != host.npos ||
+            host.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-.") != host.npos) {
+            return false;
+        }
+        std::string url = "https://" + std::string(host) + "/tagaya/versionlist" + path + "/list/" + std::string(version) + ".versionlist";
+        if (stopRequested || !download(ssl, url, xml)) {
+            return false;
+        }
+        cache.latest = UpdateList::parse(xml);
+        return !cache.latest.empty();
+    }
+
     bool fetchLatest(Cache &cache) {
         NNResult acInit = ACInitialize();
         if (NNResult_IsFailure(acInit)) {
             DEBUG_FUNCTION_LINE("ACInitialize failed: %08X", acInit.value);
+            return false;
         }
         NNResult connected = ACConnect();
-        if (NNResult_IsFailure(connected)) {
+        if (NNResult_IsFailure(connected) || stopRequested) {
             DEBUG_FUNCTION_LINE("ACConnect failed: %08X", connected.value);
             ACFinalize();
             return false;
@@ -180,35 +163,7 @@ namespace {
                 NSSLAddServerPKI(ssl, (NSSLServerCertId) ca);
             }
 
-            //! the country part does not change the versions, "NN" is what Cemu uses
-            std::string base = std::string(TAGAYA_URL) + "/" + regionName() + "/NN";
-            std::string xml;
-            if (download(ssl, base + "/latest_version", xml)) {
-                std::string listVersion = xmlValue(xml, "version");
-                std::string fqdn        = xmlValue(xml, "fqdn");
-                DEBUG_FUNCTION_LINE("Version list %s on %s", listVersion.c_str(), fqdn.c_str());
-                if (!listVersion.empty() && !fqdn.empty() && !stopRequested) {
-                    std::string listUrl = "https://" + fqdn + "/tagaya/versionlist/" + regionName() + "/NN/list/" + listVersion + ".versionlist";
-                    if (download(ssl, listUrl, xml)) {
-                        std::map<uint32_t, uint16_t> latest;
-                        size_t pos = 0;
-                        while ((pos = xml.find("<title>", pos)) != std::string::npos) {
-                            std::string id      = xmlValue(xml, "id", pos);
-                            std::string version = xmlValue(xml, "version", pos);
-                            pos += 7;
-                            uint64_t titleId = strtoull(id.c_str(), nullptr, 16);
-                            if ((uint32_t) (titleId >> 32) == UpdateBadges::UPDATE_UPPER && !version.empty()) {
-                                latest[(uint32_t) titleId] = (uint16_t) strtoul(version.c_str(), nullptr, 10);
-                            }
-                        }
-                        DEBUG_FUNCTION_LINE("Version list has %d updates", (int) latest.size());
-                        if (!latest.empty()) {
-                            cache.latest.swap(latest);
-                            ok = true;
-                        }
-                    }
-                }
-            }
+            ok = fetchList(ssl, cache);
             NSSLDestroyContext(ssl);
         }
         NSSLFinish();
@@ -216,41 +171,64 @@ namespace {
         return ok;
     }
 
-    void run() {
-        Cache cache       = loadCache();
-        const bool cached = !cache.latest.empty();
-        if (cached) {
-            badges.publish(std::move(cache.latest));
-        }
-
-        int64_t now = (int64_t) time(nullptr);
-        if (cached && cache.checkedAt > 0 && now >= cache.checkedAt && now - cache.checkedAt < RECHECK_SECONDS) {
-            DEBUG_FUNCTION_LINE("Version list checked %lld s ago, skipping", (long long) (now - cache.checkedAt));
-            return;
+    void run(bool force, bool first) {
+        if (first) {
+            auto disk = loadCache();
+            if (!disk.latest.empty()) {
+                const bool fresh = !force && disk.fresh(time(nullptr));
+                badges.publish(std::move(disk.latest), disk.checkedAt, fresh ? Updates::Status::Cached : Updates::Status::Checking);
+                if (fresh) {
+                    return;
+                }
+            }
         }
         if (stopRequested) {
             return;
         }
-
-        if (!curlInitialized()) {
+        Cache next;
+        if (!curlInitialized() || !fetchLatest(next)) {
+            if (!stopRequested) {
+                badges.fail();
+            }
             return;
         }
-        if (fetchLatest(cache) && !stopRequested) {
-            cache.checkedAt = now;
-            saveCache(cache);
-            badges.publish(std::move(cache.latest));
+        if (!stopRequested) {
+            next.checkedAt = time(nullptr);
+            saveCache(next);
+            badges.publish(std::move(next.latest), next.checkedAt, Updates::Status::Online);
         }
+    }
+
+    // The caller holds workerLock. The previous task only leaves Checking on
+    // its last publication, so user retries cannot overlap a live transfer.
+    bool schedule(bool force) {
+        if (!badges.begin()) {
+            return false;
+        }
+        worker = std::async(std::launch::async, run, force, !worker.valid());
+        return true;
     }
 } // namespace
 
 void Updates::start() {
     std::lock_guard<std::mutex> guard(workerLock);
-    if (!worker.valid() && !stopRequested) {
-        worker = std::async(std::launch::async, run);
+    if (!worker.valid()) {
+        stopRequested = false;
+        schedule(false);
     }
 }
 
+bool Updates::refresh() {
+    std::lock_guard<std::mutex> guard(workerLock);
+    return !stopRequested && schedule(true);
+}
+
+Updates::Snapshot Updates::snapshot() {
+    return badges.snapshot();
+}
+
 void Updates::observe(const MCPTitleListType *records, size_t count) {
+    std::lock_guard<std::mutex> guard(workerLock);
     if (!stopRequested) {
         badges.observe(records, count);
     }
@@ -262,7 +240,9 @@ void Updates::stop() {
     if (worker.valid()) {
         DEBUG_FUNCTION_LINE("Waiting for the update check to stop");
         worker.wait();
+        worker = {};
     }
+    badges.reset();
 }
 
 bool Updates::hasUpdate(uint64_t titleId) {

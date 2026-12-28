@@ -2,6 +2,7 @@
 #define GAME_LIST_H_
 
 #include "TitleId.h"
+#include "UsbStatus.h"
 #include <atomic>
 #include <coreinit/cache.h>
 #include <coreinit/mcp.h>
@@ -14,6 +15,7 @@
 #include <mutex>
 #include <stdint.h>
 #include <string>
+#include <string_view>
 #include <vector>
 
 typedef struct _gameInfo {
@@ -29,9 +31,12 @@ typedef struct _gameInfo {
 
 //! MCP can abbreviate the indexed device to "usb" or "mlc". Homebrew
 //! paths are virtual and must not be counted as installed games on NAND.
+static inline bool isUsbLocation(uint64_t id, std::string_view path, const MCPTitleListType &record) {
+    return !isHomebrewTitle(id) && (path.rfind("/vol/storage_usb", 0) == 0 || std::memcmp(record.indexedDevice, "usb", 3) == 0);
+}
+
 static inline bool isUsbTitle(const gameInfo &info) {
-    return !isHomebrewTitle(info.titleId) &&
-           (info.gamePath.rfind("/vol/storage_usb", 0) == 0 || std::memcmp(info.mcpInfo.indexedDevice, "usb", 3) == 0);
+    return isUsbLocation(info.titleId, info.gamePath, info.mcpInfo);
 }
 
 static inline const char *storageLabel(const gameInfo &info) {
@@ -109,6 +114,12 @@ public:
     //! list and stay at stable addresses until the menu is destroyed.
     std::vector<gameInfo *> snapshot() const;
 
+    //! Read-only worker results. Never query devices from the render thread.
+    UsbStatus usbStatus() const {
+        std::lock_guard<std::mutex> guard(listLock);
+        return usb;
+    }
+
     //! Worker thread only. Returns early once stopLoading() was called.
     //! Details are loaded starting at the page that holds priorityTitleId, then outwards
     //! from whatever page the focus title (see setFocusTitle) is on.
@@ -182,6 +193,7 @@ private:
 
     std::vector<std::unique_ptr<gameInfo>> fullGameList;
     mutable std::mutex listLock;
+    UsbStatus usb;
 
     std::mutex pendingLock;
     std::vector<PendingEvent> pendingEvents;

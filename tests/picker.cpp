@@ -8,8 +8,8 @@ using namespace GamePicker;
 
 static void search() {
     constexpr uint64_t id = 0x000500001010EC00ULL;
-    const auto text = normalizeForSearch("Straße / Café\nRacer: Night Run");
-    const auto code = "WUP-P-AMKE/0001";
+    const auto text       = normalizeForSearch("Straße / Café\nRacer: Night Run");
+    const auto code       = "WUP-P-AMKE/0001";
     assert(Query("...\t").text.empty());
     assert(Query("RUN cafe").matches(text, id, code));
     assert(Query("cafe\u0301 night").matches(text, id, code));
@@ -26,11 +26,11 @@ static void search() {
 }
 
 static void libraryOrder() {
-    constexpr auto system = Folders::FOLDER_SYSTEM;
+    constexpr auto system   = Folders::FOLDER_SYSTEM;
     constexpr auto homebrew = Folders::FOLDER_HOMEBREW;
-    constexpr auto puzzle = Folders::USER_FOLDER_BASE + 1;
-    constexpr auto action = Folders::USER_FOLDER_BASE + 2;
-    constexpr auto empty = Folders::USER_FOLDER_BASE + 3;
+    constexpr auto puzzle   = Folders::USER_FOLDER_BASE + 1;
+    constexpr auto action   = Folders::USER_FOLDER_BASE + 2;
+    constexpr auto empty    = Folders::USER_FOLDER_BASE + 3;
     Index library;
     std::vector<Index::Entry> entries{
             {puzzle, 0, false, " puzzle "},
@@ -87,6 +87,28 @@ static void libraryOrder() {
     assert((library.browse(0) == std::vector<uint64_t>{system, homebrew, puzzle, action, 32, 5, 9, 42}));
     library.rebuild({});
     assert(library.browse(0).empty() && !library.hasTitles(action));
+}
+
+static void storageGroups() {
+    constexpr auto console = Folders::FOLDER_CONSOLE;
+    constexpr auto usb     = Folders::FOLDER_USB;
+    constexpr auto user    = Folders::USER_FOLDER_BASE + 8;
+    Index library;
+    std::vector<Index::Entry> entries{
+            {usb, 0, false, " usb games "},
+            {console, 0, false, " console games "},
+            {user, 0, false, " usb games "},
+            {11, user, false, " same title "},
+            {10, console, false, " same title "},
+            {8, 0, false, " unknown device "}};
+    library.rebuild(entries);
+    assert((library.browse(0) == std::vector<uint64_t>{console, user, 8}));
+    entries.push_back({12, usb, false, " same title "});
+    library.rebuild(entries);
+    assert((library.browse(0) == std::vector<uint64_t>{console, usb, user, 8}));
+    assert((library.browse(usb) == std::vector<uint64_t>{12}));
+    assert((library.browse(user) == std::vector<uint64_t>{11}));
+    assert((library.search([](uint64_t) { return true; }) == std::vector<uint64_t>{10, 11, 12, 8}));
 }
 
 static void focusAfterMove() {
@@ -181,6 +203,7 @@ static void reachability(int count) {
 int main() {
     search();
     libraryOrder();
+    storageGroups();
     focusAfterMove();
     delayedMatch();
     controls();
