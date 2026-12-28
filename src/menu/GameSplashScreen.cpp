@@ -2,9 +2,6 @@
 #include "common/common.h"
 #include "fs/FSUtils.h"
 #include "utils/AsyncExecutor.h"
-#include "utils/logger.h"
-#include <cstring>
-#include <malloc.h>
 #include <vector>
 
 GameSplashScreen::GameSplashScreen(int32_t w, int32_t h, gameInfo *info, bool onTV) : GuiFrame(w, h),
@@ -26,28 +23,15 @@ GameSplashScreen::GameSplashScreen(int32_t w, int32_t h, gameInfo *info, bool on
     this->info = info;
 
     std::string filepath = metaDirectoryFor(info) + (onTV ? "/bootTvTex.tga" : "/bootDrcTex.tga");
-    uint8_t *buffer      = nullptr;
-    uint32_t bufferSize  = 0;
-    int iResult          = 0;
-    if (isHomebrewTitle(info->titleId)) {
-        std::vector<uint8_t> raw;
-        if (FSUtils::LoadFileRawFS(filepath.c_str(), raw) && !raw.empty() && (buffer = (uint8_t *) malloc(raw.size())) != nullptr) {
-            memcpy(buffer, raw.data(), raw.size());
-            bufferSize = raw.size();
-            iResult    = bufferSize;
-        }
-    } else {
-        iResult = FSUtils::LoadFileToMem(("fs:" + filepath).c_str(), &buffer, &bufferSize);
-    }
-    if (iResult > 0) {
-        splashScreenData = new GuiImageData(buffer, bufferSize, GX2_TEX_CLAMP_MODE_MIRROR);
+    // Only homebrew uses this splash. GuiImageData converts the bytes
+    // synchronously, so the raw FS vector is already a suitable source.
+    std::vector<uint8_t> raw;
+    if (FSUtils::LoadFileRawFS(filepath.c_str(), raw) && !raw.empty()) {
+        splashScreenData = new GuiImageData(raw.data(), raw.size(), GX2_TEX_CLAMP_MODE_MIRROR);
         if (splashScreenData && splashScreenData->getTexture() && splashScreenData->getHeight() > 0) {
             bgImageColor.setImageData(splashScreenData);
             bgImageColor.setScale(((float) h) / splashScreenData->getHeight());
         }
-
-        //! free original image buffer which is converted to texture now and not needed anymore
-        free(buffer);
     }
     this->effectFinished.connect(this, &GameSplashScreen::OnSplashScreenFadeInDone);
 }
@@ -67,7 +51,6 @@ void GameSplashScreen::draw(CVideo *v) {
 }
 
 GameSplashScreen::~GameSplashScreen() {
-    DEBUG_FUNCTION_LINE("Destroy me");
     if (splashScreenData) {
         AsyncExecutor::pushForDelete(splashScreenData);
     }

@@ -18,6 +18,13 @@ The GameTDB count under **Library and layout** includes matches without covers. 
 
 The optional English [Wii U catalog](https://www.gametdb.com/wiiutdb.zip?LANG=EN) and [Wii/GameCube catalog](https://www.gametdb.com/wiitdb.zip?LANG=EN&FALLBACK=TRUE&WIIWARE=TRUE&GAMECUBE=TRUE) can be placed in `sd:/wiiu/launchiine/` under the names `wiiutdb.zip` and `wiitdb.zip`. An invalid local archive will be rejected. Replace it or remove it before retrying online. Existing positive matches remain available if the lookup fails. Online catalog and cover requests use the upstream HTTP services and reveal requested cover IDs to GameTDB. The offline tests use simulated network calls.
 
+## Diagnostics on the console
+
+1. On each cold start open **ZL → Library and layout → USB status**. Note the first USB game time, latest query duration, count and any error stage. A failed query retains earlier counts. Check again at the end of startup.
+2. Open **Diagnostics** after scrolling rapidly. Record the mean, peak and slow frames. Let the grid settle for 300 rendered frames and check again. The window covers pre-VSync work only. Compare runs on the same console, output mode, library and theme.
+3. In **Cover activity**, record the session totals. Revisit a cached page. RAM hits should increase for available covers. A prefetched image can count as both a disk load and a later RAM hit. Check the number of HTTP requests before and after. **Refresh snapshot** only reads counters. **Refresh GameTDB** explicitly requests new data.
+4. Open a system applet, return to Launchiine, swap screens with X, change the selection and repeat. Check that the grid is drawn, only the correct cover or icon appears, and the text layer refreshes in both layouts. Include a folder and an empty search.
+
 ## Host checks
 
 From a checkout with Bash, zlib headers and a C++17 compiler supporting sanitizers, run
@@ -27,7 +34,7 @@ CXX=clang++ tests/run.sh
 CXX=clang++ tests/run.sh threaded
 ```
 
-The default suite runs the real loader, picker logic, catalog index, metadata worker, ZIP parser, menu commands, update badges, launch adapter and menu restoration logic against synthetic inputs. The [component guide](architecture.md) maps each change to a focused test. It includes delayed USB reports, cancellation, missing files, offline restart, corrupt caches, duplicate title IDs, cross-folder searches and navigation through 700 entries. The threaded suite tests concurrent loading, version updates and catalog cancellation using ThreadSanitizer.
+The `runtime` suite checks thread creation failures, deferred destruction, mesh alignment, recent-frame statistics, directory races and asset renames. Its file tests are confined to a temporary directory. The default suite also runs the real loader, picker logic, catalog index, metadata worker, ZIP parser, menu commands, update badges, launch adapter and menu restoration logic against synthetic inputs. The [component guide](architecture.md) maps each change to a focused test. It includes delayed USB reports, cancellation, missing files, offline restart, corrupt caches, duplicate title IDs, cross-folder searches and navigation through 700 entries. The threaded suite tests concurrent loading, version updates and catalog cancellation using ThreadSanitizer.
 
 The Build workflow also runs the real codec tests. With the libgd development headers installed, run `tests/run.sh covers` for real palette PNG decoding, JPEG front cropping and RGB565 cache checks. To compare a private library offline, pipe tab-separated GameTDB keys and display names to `tests/run.sh catalog /absolute/path/wiiutdb.zip /absolute/path/wiitdb.zip`. The comparison reports aggregate counts. Keep the catalog archives and personal exports outside the repository.
 

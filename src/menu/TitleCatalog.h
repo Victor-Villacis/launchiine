@@ -12,7 +12,8 @@ class GameList;
 // stable for this session. Its catalog key can change as USB titles arrive.
 class TitleCatalog {
 public:
-    void sync(GameList &list, bool force = false);
+    // Returns true when the title-to-catalog keys were rebuilt.
+    bool sync(GameList &list, bool force = false);
     std::string keyFor(uint64_t titleId) const;
     size_t matched() const;
     size_t size() const {

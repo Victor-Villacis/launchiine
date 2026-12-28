@@ -2,8 +2,8 @@
 #include "game/Folders.h"
 #include "game/GameDb.h"
 #include "game/GridOrder.h"
+#include "game/TitleId.h"
 #include "gui/GamePicker.h"
-#include "utils/StringTools.h"
 #include <algorithm>
 #include <ctime>
 #include <sysapp/switch.h>
@@ -51,7 +51,7 @@ std::string MainWindow::gridLabel(uint64_t id) {
     if (Folders::isFolder(id)) return Folders::folderName(id);
     const auto *game = gameList.getGameInfo(id);
     if (game && !game->name.empty()) return game->name;
-    return StringTools::strfmt("%016llX", (unsigned long long) id);
+    return titleIdText(id);
 }
 
 void MainWindow::openLibraryTools() {
@@ -71,6 +71,7 @@ void MainWindow::openLibraryTools() {
     std::string db = GameDb::busy() ? "Checking GameTDB" : "Refresh GameTDB";
     db += "  (" + std::to_string(catalog.matched()) + "/" + std::to_string(catalog.size()) + ")";
     menu.add(db, [this] { requestCatalogRefresh(); });
+    menu.add("Diagnostics", [this] { openDiagnostics(); });
     openListMenu("Library and layout", std::move(menu));
 }
 
@@ -166,7 +167,8 @@ void MainWindow::openUsbStatus(MenuActions::Action back) {
     MenuActions menu;
     menu.back   = back;
     menu.detail = std::string(status.volumeLabel()) + " · " + std::to_string(status.successfulScans) + "/" + std::to_string(status.scans) + " scans OK";
-    menu.hint   = status.finished ? "Startup scan complete" : "Searching for up to three minutes";
+    menu.hint   = status.scans ? status.scanDetails() : "Searching for up to three minutes";
+    menu.detail += status.finished ? " · done" : " · scanning";
     menu.add("Show latest scan", [this, back] { openUsbStatus(back); });
     menu.add("Missing games?", [this, back] {
         MenuActions help;
@@ -177,6 +179,32 @@ void MainWindow::openUsbStatus(MenuActions::Action back) {
         openListMenu("Missing USB games", std::move(help));
     });
     openListMenu(status.summary(), std::move(menu));
+}
+
+void MainWindow::openDiagnostics() {
+    const auto frames = frameMetrics.snapshot();
+    auto ms           = [](uint32_t us) {
+        const auto tenths = (static_cast<uint64_t>(us) + 50) / 100;
+        return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10) + " ms";
+    };
+    MenuActions menu;
+    menu.back   = [this] { openLibraryTools(); };
+    menu.detail = "Mean " + ms(frames.meanUs) + " · peak " + ms(frames.peakUs);
+    menu.hint   = std::to_string(frames.slow) + " of " + std::to_string(frames.count) + " above 20 ms · before VSync";
+    menu.add("Refresh snapshot", [this] { openDiagnostics(); });
+    menu.add("Cover activity", [this] { openCoverActivity(); });
+    menu.add("USB status", [this] { openUsbStatus([this] { openDiagnostics(); }); });
+    openListMenu("Diagnostics · recent frames", std::move(menu));
+}
+
+void MainWindow::openCoverActivity() {
+    const auto stats = GameDb::metrics();
+    MenuActions menu;
+    menu.back   = [this] { openDiagnostics(); };
+    menu.detail = std::to_string(stats.memoryHits) + " RAM hits · " + std::to_string(stats.diskHits) + " from SD · " + std::to_string(stats.downloads) + " downloaded";
+    menu.hint   = "GameTDB · " + std::to_string(stats.requests) + " requests · " + std::to_string(stats.failures) + " errors";
+    menu.add("Refresh snapshot", [this] { openCoverActivity(); });
+    openListMenu("Cover activity · this session", std::move(menu));
 }
 
 void MainWindow::openApplets() {
@@ -212,7 +240,7 @@ void MainWindow::openUpdates() {
     MenuActions menu;
     menu.back   = [this] { returnToSettings(); };
     menu.detail = statusLabel(snapshot);
-    if (scan.scanFailed || scan.latestGames < scan.seenGames) menu.hint = "Library scan may be incomplete";
+    if (scan.scanFailed() || scan.latestGames < scan.seenGames) menu.hint = "Library scan may be incomplete";
     else if (!scan.finished)
         menu.hint = "Still scanning installed titles";
     else if (snapshot.status == Updates::Status::Checking)
@@ -272,7 +300,7 @@ void MainWindow::openUpdateDetail(uint64_t id) {
         return;
     }
     const auto entry = *found;
-    menu.detail      = versionLabel(entry) + StringTools::strfmt("    %016llX", (unsigned long long) entry.titleId);
+    menu.detail      = versionLabel(entry) + "    " + titleIdText(entry.titleId);
     menu.hint        = "Start this game in the original menu online";
     menu.add("Original Wii U Menu", [this] { openOriginalMenu(); });
     addDownloads(menu);

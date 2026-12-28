@@ -1,78 +1,38 @@
 #include "AsyncExecutor.h"
 #include "utils/logger.h"
+#include <cstdint>
+#include <deque>
+#include <gui/GuiElement.h>
 
-AsyncExecutor *AsyncExecutor::instance = nullptr;
+namespace {
+    struct PendingDelete {
+        GuiElement *element;
+        uint32_t frame;
+    };
+    std::deque<PendingDelete> pending;
+    uint32_t frame = 0;
+} // namespace
 
-void AsyncExecutor::pushForDeleteInternal(GuiElement *ptr) {
-    deleteListMutex.lock();
-    deleteList.push_back({ptr, frameCounter});
-    deleteListMutex.unlock();
+void AsyncExecutor::pushForDelete(GuiElement *element) {
+    if (element) pending.push_back({element, frame});
 }
 
-void AsyncExecutor::processDeletesInternal() {
-    deleteListMutex.lock();
-    frameCounter++;
-    //! a destructor may push more elements, those wait for the next frames
-    while (!deleteList.empty() && frameCounter - deleteList.front().frame >= 2) {
-        GuiElement *ptr = deleteList.front().element;
-        deleteList.pop_front();
-        delete ptr;
+void AsyncExecutor::processDeletes() {
+    ++frame;
+    // The GPU may still reference the previous frame. Pop before destruction
+    // because a widget's destructor can enqueue its own images and sounds.
+    while (!pending.empty() && frame - pending.front().frame >= 2) {
+        auto *element = pending.front().element;
+        pending.pop_front();
+        delete element;
     }
-    deleteListMutex.unlock();
 }
 
-void AsyncExecutor::abandonDeletesInternal() {
-    deleteListMutex.lock();
-    if (!deleteList.empty()) {
-        DEBUG_FUNCTION_LINE("Leaving %d GUI objects to the process exit", (int) deleteList.size());
+void AsyncExecutor::abandonDeletes() {
+    // At process exit, GUI destructors may depend on the stopped sound thread
+    // or released graphics heaps. Leave these objects to process teardown.
+    if (!pending.empty()) {
+        DEBUG_FUNCTION_LINE("Leaving %d GUI objects to the process", (int) pending.size());
+        pending.clear();
     }
-    deleteList.clear();
-    deleteListMutex.unlock();
-}
-
-AsyncExecutor::AsyncExecutor() {
-    thread = new std::thread([&]() {
-        while (!exitThread) {
-            mutex.lock();
-            bool emptyList = elements.empty();
-            auto it        = elements.begin();
-            while (it != elements.end()) {
-                auto future = it;
-                auto status = future->wait_for(std::chrono::seconds(0));
-                if (status == std::future_status::ready) {
-                    it = elements.erase(it);
-                } else {
-                    ++it;
-                }
-            }
-            if (!emptyList && elements.empty()) {
-                DEBUG_FUNCTION_LINE_VERBOSE("All tasks are done");
-            }
-            mutex.unlock();
-
-            std::this_thread::sleep_for(std::chrono::milliseconds(16));
-            DCFlushRange((void *) &exitThread, sizeof(exitThread));
-        }
-    });
-}
-
-AsyncExecutor::~AsyncExecutor() {
-    exitThread = true;
-    DCFlushRange((void *) &exitThread, sizeof(exitThread));
-    thread->join();
-    delete thread;
-
-    //! only reached on exit, see abandonDeletes()
-    abandonDeletesInternal();
-}
-
-void AsyncExecutor::executeInternal(std::function<void()> func) {
-    if (elements.size() > 10) {
-        DEBUG_FUNCTION_LINE("Warning, many tasks running currently");
-        //std::this_thread::sleep_for(std::chrono::milliseconds(16));
-    }
-    DEBUG_FUNCTION_LINE_VERBOSE("Add new task");
-    mutex.lock();
-    elements.push_back(std::async(std::launch::async, func));
-    mutex.unlock();
 }

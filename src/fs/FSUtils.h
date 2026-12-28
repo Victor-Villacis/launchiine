@@ -8,12 +8,9 @@ class FSUtils {
 public:
     static int32_t LoadFileToMem(const char *filepath, uint8_t **inbuffer, uint32_t *size);
 
-    //! todo: C++ class
     static int32_t CreateSubfolder(const char *fullpath);
 
-    static int32_t CheckFile(const char *filepath);
-
-    static int32_t saveBufferToFile(const char *path, void *buffer, uint32_t size);
+    static int32_t saveBufferToFile(const char *path, const void *buffer, uint32_t size);
 
     //! Reads a whole file through FSOpenFile/FSReadFile only (no stat, no seek). Needed for
     //! the virtual files of homebrew titles, which the Aroma homebrew_on_menu plugin serves

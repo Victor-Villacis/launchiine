@@ -40,6 +40,13 @@ namespace GameDb {
     bool lookupIncomplete();
     bool hasInfo(const std::string &id);
 
+    // Local session counters only. A request includes a catalog or artwork transfer.
+    // Expected cover 404s and cancelled transfers do not count as failures.
+    struct Metrics {
+        uint32_t memoryHits, diskHits, downloads, requests, failures;
+    };
+    Metrics metrics();
+
     //! Asks the worker to stop and waits for it.
     void stop();
 

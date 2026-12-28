@@ -198,8 +198,21 @@ namespace {
     constexpr const char *ICON_CACHE_FILE = "fs:/vol/external01/wiiu/launchiine/icons.bin";
     constexpr uint32_t ICON_CACHE_MAGIC   = 0x4C494331; // "LIC1"
 
-    std::map<uint64_t, std::vector<uint8_t>> loadIconCache() {
-        std::map<uint64_t, std::vector<uint8_t>> result;
+    using IconCache = std::map<uint64_t, std::shared_ptr<const std::vector<uint8_t>>>;
+
+    // Only accept the uncompressed 32-bit layout produced by sanitizeTga.
+    // A damaged SD cache must never send arbitrary bytes to libgui's decoder.
+    bool validCachedIcon(const uint8_t *data, uint32_t length) {
+        if (length < 18 || data[0] || data[1] || data[2] != 2 || data[16] != 32 || (data[17] & 0xC7)) {
+            return false;
+        }
+        const uint32_t width  = data[12] | (data[13] << 8);
+        const uint32_t height = data[14] | (data[15] << 8);
+        return width && height && width <= 1024 && height <= 1024 && length == 18 + 4 * width * height;
+    }
+
+    IconCache loadIconCache() {
+        IconCache result;
         uint8_t *buffer = nullptr;
         uint32_t size   = 0;
         if (FSUtils::LoadFileToMem(ICON_CACHE_FILE, &buffer, &size) <= 0 || buffer == nullptr) {
@@ -208,29 +221,42 @@ namespace {
         auto read32 = [&](uint32_t pos) {
             return ((uint32_t) buffer[pos] << 24) | ((uint32_t) buffer[pos + 1] << 16) | ((uint32_t) buffer[pos + 2] << 8) | buffer[pos + 3];
         };
+        unsigned rejected = 0;
         if (size >= 4 && read32(0) == ICON_CACHE_MAGIC) {
             uint32_t pos = 4;
             while (pos + 12 <= size) {
                 uint64_t titleId = ((uint64_t) read32(pos) << 32) | read32(pos + 4);
                 uint32_t length  = read32(pos + 8);
                 pos += 12;
-                if (length == 0 || length > size - pos) {
+                if (length > size - pos) {
+                    ++rejected;
                     break; // truncated file, keep what was complete
                 }
-                result[titleId].assign(buffer + pos, buffer + pos + length);
+                if (titleId && validCachedIcon(buffer + pos, length)) {
+                    result[titleId] = std::make_shared<const std::vector<uint8_t>>(buffer + pos, buffer + pos + length);
+                } else {
+                    ++rejected;
+                }
                 pos += length;
             }
         }
         free(buffer);
-        DEBUG_FUNCTION_LINE("Loaded %d cached icons", (int) result.size());
+        DEBUG_FUNCTION_LINE("Loaded %d cached icons, rejected %u", (int) result.size(), rejected);
         return result;
     }
 
-    void saveIconCache(const std::map<uint64_t, std::vector<uint8_t>> &icons) {
+    void saveIconCache(const IconCache &icons) {
         std::vector<uint8_t> data;
         size_t total = 4;
         for (auto const &x : icons) {
-            total += 12 + x.second.size();
+            // FSUtils::LoadFileToMem rejects larger files. Preserve the last
+            // usable cache and skip a large allocation that could never load.
+            constexpr size_t MAX_CACHE_BYTES = 64 * 1024 * 1024;
+            if (12 + x.second->size() > MAX_CACHE_BYTES - total) {
+                DEBUG_FUNCTION_LINE("Icon cache exceeds the 64 MiB read limit, leaving the existing file intact");
+                return;
+            }
+            total += 12 + x.second->size();
         }
         data.reserve(total);
         auto put32 = [&](uint32_t v) {
@@ -243,8 +269,8 @@ namespace {
         for (auto const &x : icons) {
             put32((uint32_t) (x.first >> 32));
             put32((uint32_t) x.first);
-            put32(x.second.size());
-            data.insert(data.end(), x.second.begin(), x.second.end());
+            put32(x.second->size());
+            data.insert(data.end(), x.second->begin(), x.second->end());
         }
         FSUtils::CreateSubfolder(NAME_CACHE_DIR);
         if (FSUtils::saveBufferToFile(ICON_CACHE_FILE, data.data(), data.size()) != (int32_t) data.size()) {
@@ -309,12 +335,8 @@ std::vector<gameInfo *> GameList::snapshot() const {
 
 gameInfo *GameList::getGameInfo(uint64_t titleId) {
     std::lock_guard<std::mutex> guard(listLock);
-    for (const auto &info : fullGameList) {
-        if (titleId == info->titleId) {
-            return info.get();
-        }
-    }
-    return nullptr;
+    auto it = byId.find(titleId);
+    return it == byId.end() ? nullptr : it->second;
 }
 
 bool GameList::waitWhilePaused() {
@@ -330,12 +352,11 @@ void GameList::queueEvent(PendingEvent &&event) {
 }
 
 void GameList::pollEvents() {
-    {
+    // Swap batches in constant time. A backlog spans frames and keeps its
+    // place ahead of the worker's next batch, including readiness markers.
+    if (renderQueue.empty()) {
         std::lock_guard<std::mutex> guard(pendingLock);
-        for (auto &event : pendingEvents) {
-            renderQueue.push_back(std::move(event));
-        }
-        pendingEvents.clear();
+        renderQueue.swap(pendingEvents);
     }
 
     //! Creating a texture costs a few ms (decode + convert), limit it per frame.
@@ -345,7 +366,7 @@ void GameList::pollEvents() {
 
     while (!renderQueue.empty()) {
         PendingEvent &event = renderQueue.front();
-        if (!event.iconTga.empty() && texturesCreated >= MAX_TEXTURES_PER_FRAME) {
+        if (event.iconTga && texturesCreated >= MAX_TEXTURES_PER_FRAME) {
             break; // next frame
         }
 
@@ -362,15 +383,15 @@ void GameList::pollEvents() {
             case PendingEvent::TITLE_UPDATED: {
                 gameInfo *info = event.info;
                 if (event.hasName) {
-                    info->name        = event.name;
-                    info->longName    = event.longName;
-                    info->productCode = event.productCode;
+                    info->name        = std::move(event.name);
+                    info->longName    = std::move(event.longName);
+                    info->productCode = std::move(event.productCode);
                 }
-                if (!event.iconTga.empty()) {
+                if (event.iconTga) {
                     texturesCreated++;
                     if (info->imageData == nullptr) {
                         DEBUG_FUNCTION_LINE_VERBOSE("%016llX: creating texture", info->titleId);
-                        auto *imageData = new GuiImageData(event.iconTga.data(), event.iconTga.size(), GX2_TEX_CLAMP_MODE_MIRROR);
+                        auto *imageData = new GuiImageData(event.iconTga->data(), event.iconTga->size(), GX2_TEX_CLAMP_MODE_MIRROR);
                         if (imageData->getTexture() != nullptr) {
                             DEBUG_FUNCTION_LINE_VERBOSE("%016llX: texture ok", info->titleId);
                             info->imageData = imageData;
@@ -422,11 +443,12 @@ namespace {
         return result;
     }
 
-    bool readSnapshot(std::vector<MCPTitleListType> &titles, UsbStatus::Volume &volume) {
+    UsbStatus::Error readSnapshot(std::vector<MCPTitleListType> &titles, UsbStatus::Volume &volume) {
+        using Error    = UsbStatus::Error;
         const auto mcp = MCP_Open();
         if (mcp < 0) {
-            DEBUG_FUNCTION_LINE("MCP_Open failed");
-            return false;
+            DEBUG_FUNCTION_LINE("MCP_Open failed: %08X", mcp);
+            return Error::Open;
         }
 
         struct Session {
@@ -437,30 +459,35 @@ namespace {
         volume             = usbVolume(mcp);
         int32_t titleCount = MCP_TitleCount(mcp);
         if (titleCount < 0) {
-            return false;
+            DEBUG_FUNCTION_LINE("MCP_TitleCount failed: %08X", titleCount);
+            return Error::Count;
         }
 
         //! MCP_TitleList instead of MCP_TitleListByAppType: the Aroma homebrew_on_menu plugin
         //! appends the homebrew titles to MCP_TitleList only. It writes them after the real
         //! titles without checking the buffer size, so leave plenty of room.
         constexpr uint32_t HOMEBREW_RESERVE = 1024;
-        if (static_cast<uint32_t>(titleCount) > UINT32_MAX / sizeof(MCPTitleListType) - HOMEBREW_RESERVE) {
-            return false;
+        // Reject implausible OS counts before resizing on a 32-bit console.
+        // 8 MiB allows over 80,000 records, including updates and DLC.
+        constexpr uint32_t MAX_BYTES = 8 * 1024 * 1024;
+        if (static_cast<uint32_t>(titleCount) > MAX_BYTES / sizeof(MCPTitleListType) - HOMEBREW_RESERVE) {
+            DEBUG_FUNCTION_LINE("MCP_TitleCount returned an invalid count: %d", titleCount);
+            return Error::InvalidCount;
         }
         titles.resize(titleCount + HOMEBREW_RESERVE);
         uint32_t realTitleCount = 0;
         MCPError err            = MCP_TitleList(mcp, &realTitleCount, titles.data(), titles.size() * sizeof(MCPTitleListType));
         if (err < 0) {
             DEBUG_FUNCTION_LINE("MCP_TitleList failed: %08X", err);
-            return false;
+            return Error::List;
         }
 
         if (realTitleCount > titles.size()) {
             DEBUG_FUNCTION_LINE("MCP_TitleList returned an invalid count");
-            return false;
+            return Error::InvalidCount;
         }
         titles.resize(realTitleCount);
-        return true;
+        return Error::None;
     }
 
     void filterMenuTitles(std::vector<MCPTitleListType> &titles, GameList::SnapshotObserver observe) {
@@ -505,9 +532,12 @@ public:
 
     int32_t run() {
         discover();
+        if (list.stopAsyncLoading) {
+            return (int32_t) jobs.size();
+        }
         icons = loadIconCache();
         // Give the render thread a moment to sort the first batch.
-        for (int i = 0; i < 50 && !jobs.empty() && list.getDisplayOrder().empty() && !list.stopAsyncLoading; ++i) {
+        for (int i = 0; i < 50 && !jobs.empty() && !list.hasDisplayOrder() && !list.stopAsyncLoading; ++i) {
             OSSleepTicks(OSMillisecondsToTicks(10));
         }
 
@@ -561,8 +591,12 @@ private:
         usb.finished = scan.finished();
         usb.volume   = UsbStatus::Volume::Unknown;
         std::vector<MCPTitleListType> titles;
-        usb.scanFailed = !readSnapshot(titles, usb.volume);
-        if (usb.scanFailed) {
+        const auto before = OSGetTime();
+        usb.error         = readSnapshot(titles, usb.volume);
+        const auto after  = OSGetTime();
+        usb.durationMs    = OSTicksToMilliseconds(after - before);
+        usb.elapsedMs     = OSTicksToMilliseconds(after - start);
+        if (usb.scanFailed()) {
             return {};
         }
 
@@ -585,6 +619,9 @@ private:
             }
         }
         usb.seenGames = lastUsbScan.size();
+        if (usb.latestGames && usb.firstGameMs < 0) {
+            usb.firstGameMs = usb.elapsedMs;
+        }
         filterMenuTitles(titles, list.observeTitles);
         return titles;
     }
@@ -594,9 +631,12 @@ private:
         // unfinished reads on every scan, even when no new IDs were added.
         nextName = nextIcon = 0;
         std::vector<std::unique_ptr<gameInfo>> added;
+        std::map<uint64_t, gameInfo *> newIds;
         for (const auto &title : scanTitles()) {
             const uint64_t id = title.titleId;
-            if (!scan.accept(id)) {
+            // Only this worker publishes new IDs. All other threads are readers.
+            // Preserve the first path even if later snapshots change devices.
+            if (!id || list.byId.count(id) || newIds.count(id)) {
                 continue;
             }
             auto info      = std::make_unique<gameInfo>();
@@ -614,14 +654,19 @@ private:
             }
             pending.append(jobs.size(), id);
             jobs.push_back({info.get(), id, metaDirectoryFor(info.get()), it != names.end()});
+            newIds.emplace(id, info.get());
             added.push_back(std::move(info));
         }
+        DEBUG_FUNCTION_LINE("Scan %u at %lld ms: %lld ms, USB %u listed/%u seen, %u new menu entries, failed=%d",
+                            usb.scans, (long long) usb.elapsedMs, (long long) usb.durationMs,
+                            (uint32_t) usb.latestGames, (uint32_t) usb.seenGames, (uint32_t) added.size(), (int) usb.scanFailed());
         {
             std::lock_guard<std::mutex> guard(list.listLock);
             list.usb = usb;
             if (added.empty()) {
                 return;
             }
+            list.byId.merge(newIds);
             list.fullGameList.insert(list.fullGameList.end(), std::make_move_iterator(added.begin()), std::make_move_iterator(added.end()));
         }
         list.queueEvent(PendingEvent{PendingEvent::LIST_CHANGED});
@@ -657,11 +702,15 @@ private:
         if (icon != icons.end()) {
             job.cachedIcon = true;
             event.iconTga  = icon->second;
-        } else if (readTitleIcon(job.titleId, job.metaDir, event.iconTga)) {
-            icons[job.titleId] = event.iconTga;
-            iconsDirty         = true;
+        } else {
+            std::vector<uint8_t> tga;
+            if (readTitleIcon(job.titleId, job.metaDir, tga)) {
+                event.iconTga      = std::make_shared<const std::vector<uint8_t>>(std::move(tga));
+                icons[job.titleId] = event.iconTga;
+                iconsDirty         = true;
+            }
         }
-        if (event.hasName || !event.iconTga.empty()) {
+        if (event.hasName || event.iconTga) {
             list.queueEvent(std::move(event));
         }
     }
@@ -715,16 +764,17 @@ private:
         }
         job.cachedIcon = false;
         std::vector<uint8_t> tga;
-        if (!readTitleIcon(job.titleId, job.metaDir, tga) || (previous != icons.end() && tga == previous->second)) {
+        if (!readTitleIcon(job.titleId, job.metaDir, tga) || (previous != icons.end() && tga == *previous->second)) {
             return;
         }
+        auto icon = std::make_shared<const std::vector<uint8_t>>(std::move(tga));
         if (previous == icons.end()) {
             PendingEvent event{PendingEvent::TITLE_UPDATED};
             event.info    = job.info;
-            event.iconTga = tga;
+            event.iconTga = icon;
             list.queueEvent(std::move(event));
         }
-        icons[job.titleId] = std::move(tga);
+        icons[job.titleId] = std::move(icon);
         iconsDirty         = true;
     }
 
@@ -750,7 +800,7 @@ private:
     std::vector<Job> jobs;
     size_t published = 0, nextName = 0, nextIcon = 0;
     std::map<uint64_t, TitleCache::Name> names = loadNameCache();
-    std::map<uint64_t, std::vector<uint8_t>> icons;
+    IconCache icons;
     bool namesDirty = false, iconsDirty = false;
 };
 

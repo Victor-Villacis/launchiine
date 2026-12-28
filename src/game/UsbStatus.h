@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 
 // Snapshot of what the OS reported during startup. A listed mount path
@@ -12,12 +13,22 @@ struct UsbStatus {
         Device,
         Mount
     };
+    enum class Error {
+        None,
+        Open,
+        Count,
+        List,
+        InvalidCount
+    };
 
     Volume volume            = Volume::Unknown;
     unsigned scans           = 0;
     unsigned successfulScans = 0;
-    bool scanFailed          = false;
+    Error error              = Error::None;
     bool finished            = false;
+    int64_t durationMs       = 0;  // latest MCP query, excluding icon and name reads
+    int64_t elapsedMs        = 0;  // from loader start to latest query completion
+    int64_t firstGameMs      = -1; // first snapshot containing a USB game
 
     // Keep the last successful title counts if the next MCP call fails.
     // USB games are distinct IDs across all USB records, even if a copy on
@@ -25,6 +36,31 @@ struct UsbStatus {
     bool hasUsbRecords = false;
     size_t latestGames = 0;
     size_t seenGames   = 0;
+
+    bool scanFailed() const {
+        return error != Error::None;
+    }
+
+    std::string scanDetails() const {
+        if (!scans) return "Checking USB";
+        const auto duration = std::to_string(durationMs) + " ms";
+        switch (error) {
+            case Error::Open:
+                return "MCP open failed · " + duration;
+            case Error::Count:
+                return "Title count failed · " + duration;
+            case Error::List:
+                return "Title list failed · " + duration;
+            case Error::InvalidCount:
+                return "Invalid title count · " + duration;
+            case Error::None:
+                break;
+        }
+        if (firstGameMs >= 0) {
+            return "Scan " + duration + " · first USB game " + std::to_string(firstGameMs) + " ms";
+        }
+        return "Scan " + duration + " · " + std::to_string(elapsedMs / 1000) + " s elapsed";
+    }
 
     const char *volumeLabel() const {
         switch (volume) {
@@ -43,7 +79,7 @@ struct UsbStatus {
         if (scans == 0) {
             return "Checking USB";
         }
-        if (scanFailed) {
+        if (scanFailed()) {
             return seenGames ? "USB scan failed · " + std::to_string(seenGames) + " seen" : "USB scan failed";
         }
         if (latestGames < seenGames) {

@@ -7,6 +7,17 @@ namespace {
     using namespace GameDbMatch;
     using Results = std::map<std::string, GameDb::Info>;
 
+    void parseDatabase(const std::string &xml, const std::set<std::string> &ids, const std::string &lang,
+                       const std::map<std::string, std::string> &titles, Results &out) {
+        Matcher matcher(ids, lang, titles, out);
+        RecordStream stream;
+        for (size_t offset = 0; offset < xml.size(); offset += 13) {
+            assert(stream.feed(xml.data() + offset, std::min<size_t>(13, xml.size() - offset),
+                               [&](const auto &game, const auto &id) { matcher.add(game, id); }, [] { return false; }));
+        }
+        assert(stream.complete());
+    }
+
     std::string record(const std::string &id, const std::string &title) {
         return "<game name=\"fallback\"><id>" + id + "</id><locale lang=\"EN\"><title>" + title +
                "</title><synopsis>English</synopsis></locale><locale lang=\"FR\"><title>Traduction</title></locale>"

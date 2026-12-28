@@ -6,6 +6,8 @@ The loader discovers installed titles. The render thread owns visible state. A s
 
 | Concern | Production code | Host check |
 | --- | --- | --- |
+| Foreground lifecycle, frame samples, deferred deletion | [Application](../src/Application.cpp), [FrameMetrics](../src/utils/FrameMetrics.h), [RenderThread](../src/system/RenderThread.h), [AsyncExecutor](../src/utils/AsyncExecutor.cpp) | `runtime` |
+| Embedded assets, shared icon mesh, filesystem writes | [filelist.sh](../filelist.sh), [GameIcon](../src/gui/GameIcon.cpp), [FileIO](../src/fs/FileIO.h) | `runtime`, `covers` |
 | Late USB scans, title lifetime, events | [GameList](../src/game/GameList.cpp), [StartupScan](../src/game/StartupScan.h), [UsbStatus](../src/game/UsbStatus.h) | `startup`, `threaded` |
 | Which title gets its name and icon next | [TitleLoadOrder](../src/game/TitleLoadOrder.h) | `startup` |
 | Folder membership, sort order and search | [PickerIndex](../src/gui/PickerIndex.h), [GamePicker](../src/gui/GamePicker.h), [GridOrder](../src/game/GridOrder.cpp) | `picker`, `order` |
@@ -28,6 +30,18 @@ Run a single check with `CXX=clang++ tests/run.sh picker`, substituting the desi
 5. **Bind each label to its action.** Capture the target ID or option by value. Consume the selected action, detach the old dialog and then invoke it. This allows nested prompts, prevents duplicate activation and keeps optional rows independent of hard-coded indices. Avoid capturing stack references in stored callbacks.
 6. **Prepare a full launch only after preflight.** The platform adapter returns a distinct outcome for a handoff request, an applet or an unavailable title. Only a full handoff runs the menu shutdown callback. A request still needs console validation. Keep original-menu restoration in the paired helper.
 
+## Runtime and diagnostics
+
+The GX2 thread owns widget changes. Advance both grids before deriving the current page, details and next cover requests. Invalidate the details on selection, title data, folder or catalog-key changes. A database generation change separately refreshes a displayed description or cover. The title index is protected by the list mutex. The loader and pending events share immutable icon bytes and swap event batches. Texture creation stays capped at three per frame.
+
+Both grids and the details view share a 64-byte-aligned, 17,600-byte vertex and UV mesh. The arrays have process lifetime and are read-only after the initial GPU cache invalidation. Never assign them to an owning GUI buffer. The deferred deletion queue retires removed widgets after two frame boundaries. A destructor can queue another widget. Only the renderer drains the queue. The main thread may discard remaining pointers once the renderer joins.
+
+A system app can return with a new video object and a different display mode. Release the cached text layer after GX2 has finished its work. Pass the current video pointer into the next frame and recreate the texture and context on demand.
+
+The render loop records the duration of each foreground frame in microseconds before the VSync wait. The 300-entry ring never allocates. Opening Diagnostics computes the mean, maximum and number above 20 ms. Detailed slow-frame logs are limited to one per 300 frames. VSync and deferred resource retirement are outside the timed interval. USB query times use the loader clock and end before icon reads.
+
+Both catalogs stream decompressed XML in 128 KiB blocks. Incomplete game records are bounded to 1 MiB. Matches remain provisional until decompression and archive validation finish. Check cancellation between records. A worker that successfully initializes network services must finalize them after failed setup or at shutdown. The cover counters are independent 32-bit atomic values sampled on demand. They count operations and can change between reads. Avoid per-frame logging, network telemetry or metrics writes to SD.
+
 ## Launch and storage behavior
 
 Use a new launch plan for each attempt. A fresh MCP record supplies the target ID, type and exact metadata path. A Wii app type is conclusive. For other games, read the two Wii flags from the title directory or use a matching ACP metadata record. A display prompt retains that choice by value. After the prompt, revalidate ID, path and type before changing the screen setting. Never infer Wii mode from cover art or a name. Applets keep the worker threads running. System handoff does not establish playability.
@@ -44,7 +58,7 @@ Select a theme once per launch, before constructing any textures. The picker rea
 
 The [art generator](../tools/themes/build.mjs) emits PNGs into the flat `data/images` directory. The normal build embeds these files and needs no generator. For artwork changes, run `node tools/themes/build.mjs` with Node.js 22 and librsvg's `rsvg-convert` available. The gallery under `docs/themes` uses the same scenes and illustrative sample games as the in-menu previews. Host font selection can change lettering in these samples. The running title labels use the launcher's font.
 
-Keep texture names unique, with C-compatible stems. If renaming assets without changing the file count, force regeneration of the ignored `src/resources/filelist.h` before an incremental build. Use `tests/run.sh covers` with libgd to decode every embedded theme PNG, check background opacity and verify that selection overlays leave the icon centers transparent. Run `tests/run.sh menu` and `tests/run.sh theme` for navigation and interrupted preference saves.
+Keep texture names unique, with C-compatible stems. The build compares the complete resource table with the ignored `src/resources/filelist.h`. It catches case-insensitive filename collisions and updates the header even for a single rename. Use `tests/run.sh covers` with libgd to decode every embedded theme PNG, check background opacity and verify that selection overlays leave the icon centers transparent. Run `tests/run.sh menu` and `tests/run.sh theme` for navigation and interrupted preference saves.
 
 ## Refactoring practice
 

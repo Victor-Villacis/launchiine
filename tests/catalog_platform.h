@@ -54,6 +54,7 @@ namespace FSUtils {
 } // namespace FSUtils
 
 void DEBUG_FUNCTION_LINE(const char *, ...) {}
+void DEBUG_FUNCTION_LINE_VERBOSE(const char *, ...) {}
 constexpr int UC_DATATYPE_UNSIGNED_INT = 0;
 struct UCSysConfig {
     char name[64];
@@ -66,7 +67,16 @@ void UCClose(int) {}
 struct NNResult {
     unsigned value;
 };
-NNResult ACInitialize() { return {0}; }
+namespace Fixture {
+    std::atomic<bool> initFails{false};
+    std::atomic<unsigned> sessions{0};
+}
+NNResult ACInitialize() {
+    if (Fixture::initFails) return {1};
+    ++Fixture::sessions;
+    return {0};
+}
+void ACFinalize() { assert(Fixture::sessions.fetch_sub(1) == 1); }
 NNResult ACConnect() { return {Fixture::offline ? 1u : 0u}; }
 bool NNResult_IsFailure(NNResult r) { return r.value != 0; }
 

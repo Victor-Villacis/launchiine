@@ -28,7 +28,7 @@
 
 class GuiIconGrid : public GuiTitleBrowser, public sigslot::has_slots<> {
 public:
-    GuiIconGrid(int32_t w, int32_t h, uint64_t selectedTitleId, bool sortByName);
+    GuiIconGrid(int32_t w, int32_t h, uint64_t selectedTitleId);
 
     virtual ~GuiIconGrid();
 
@@ -49,7 +49,6 @@ public:
 
     void OnGameTitleListUpdated(GameList *list);
 
-    void OnAddGameTitle(gameInfo *info);
 
     void OnGameTitleUpdated(gameInfo *info);
 
@@ -128,7 +127,6 @@ private:
     float folderTintAlpha  = 0.0f;
     uint64_t folderTintFor = 0;
 
-    GuiSound *buttonClickSound;
 
     GuiText gameTitle;
     GuiText updateNotice;  // "Update available" under the selected title

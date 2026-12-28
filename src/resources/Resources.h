@@ -13,8 +13,6 @@ class Resources {
 public:
     static void Clear();
 
-    static bool LoadFiles(const char *path);
-
     static bool HasFile(const char *filename);
 
     static const uint8_t *GetFile(const char *filename);

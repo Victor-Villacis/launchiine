@@ -21,7 +21,6 @@
 //!  - the TV buffers fall back to MEM2 when they do not fit in MEM1 anymore
 #include <gui/video/CVideo.h>
 
-#include "utils/utils.h"
 #include <gui/memory.h>
 #include <gui/video/shaders/ColorShader.h>
 #include <gui/video/shaders/FXAAShader.h>
@@ -228,7 +227,7 @@ CVideo::CVideo(int32_t forceTvScanMode, int32_t forceDrcScanMode) {
 
     viewMtx = glm::mat4(1.0f);
     viewMtx = glm::translate(viewMtx, glm::vec3(0.0f, 0.0f, -2.5f));
-    viewMtx = glm::rotate(viewMtx, DegToRad(cam_X_rot), glm::vec3(1.0f, 0.0f, 0.0f));
+    viewMtx = glm::rotate(viewMtx, glm::radians(cam_X_rot), glm::vec3(1.0f, 0.0f, 0.0f));
 
     GX2InitSampler(&aaSampler, GX2_TEX_CLAMP_MODE_CLAMP, GX2_TEX_XY_FILTER_MODE_LINEAR);
     GX2InitTexture(&tvAaTexture, tvColorBuffer.surface.width, tvColorBuffer.surface.height, 1, 0, GX2_SURFACE_FORMAT_UNORM_R8_G8_B8_A8, GX2_SURFACE_DIM_TEXTURE_2D, GX2_TILE_MODE_DEFAULT);

@@ -11,6 +11,7 @@
 #include <deque>
 #include <gui/GuiImageData.h>
 #include <gui/sigslot.h>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdint.h>
@@ -95,19 +96,6 @@ public:
         return (int32_t) fullGameList.size();
     }
 
-    int32_t gameCount() {
-        return size();
-    }
-
-    gameInfo *at(int32_t i) {
-        return operator[](i);
-    }
-
-    gameInfo *operator[](int32_t i) {
-        std::lock_guard<std::mutex> guard(listLock);
-        return i >= 0 && (size_t) i < fullGameList.size() ? fullGameList[i].get() : nullptr;
-    }
-
     gameInfo *getGameInfo(uint64_t titleId);
 
     //! Render thread only. Copy membership under lock. Titles belong to this
@@ -146,11 +134,6 @@ public:
         focusTitle = titleId;
     }
 
-    uint64_t getFocusTitle() {
-        std::lock_guard<std::mutex> guard(focusLock);
-        return focusTitle;
-    }
-
     //! Order of the icons on screen, so the loader can work page by page
     void setDisplayOrder(const std::vector<uint64_t> &order) {
         std::lock_guard<std::mutex> guard(focusLock);
@@ -158,14 +141,8 @@ public:
         layoutChanged = true;
     }
 
-    std::vector<uint64_t> getDisplayOrder() {
-        std::lock_guard<std::mutex> guard(focusLock);
-        return displayOrder;
-    }
-
     sigslot::signal1<GameList *> titleListChanged;
     sigslot::signal1<gameInfo *> titleUpdated;
-    sigslot::signal1<gameInfo *> titleAdded;
 
 private:
     class Loader;
@@ -185,18 +162,21 @@ private:
         //! Sanitized TGA. The texture is created from it on the render thread: creating a
         //! GuiImageData calls GX2Invalidate, which writes into the GX2 command buffer and must
         //! never run concurrently with rendering (that hung the GPU at random icons).
-        std::vector<uint8_t> iconTga{};
+        //! Share the immutable bytes with the worker's cache until this event
+        //! renders. The worker may replace a cache entry in the meantime.
+        std::shared_ptr<const std::vector<uint8_t>> iconTga{};
         size_t count = 0;
     };
 
     void queueEvent(PendingEvent &&event);
 
     std::vector<std::unique_ptr<gameInfo>> fullGameList;
+    std::map<uint64_t, gameInfo *> byId;
     mutable std::mutex listLock;
     UsbStatus usb;
 
     std::mutex pendingLock;
-    std::vector<PendingEvent> pendingEvents;
+    std::deque<PendingEvent> pendingEvents;
 
     //! render thread only: events taken from pendingEvents but not applied yet
     std::deque<PendingEvent> renderQueue;
@@ -208,6 +188,10 @@ private:
 
     //! loader thread: wait while paused, returns false when stopped
     bool waitWhilePaused();
+    bool hasDisplayOrder() {
+        std::lock_guard<std::mutex> guard(focusLock);
+        return !displayOrder.empty();
+    }
     //! no std::atomic<uint64_t>: 64 bit atomics need libatomic on the 32 bit PowerPC
     std::mutex focusLock;
     uint64_t focusTitle = 0;

@@ -17,12 +17,12 @@ int32_t main(int32_t argc, char **argv) {
     DEBUG_FUNCTION_LINE("Starting launchiine " LAUNCHIINE_VERSION "");
 
     DEBUG_FUNCTION_LINE("Start main application");
-    Application::instance()->exec();
-
-    DEBUG_FUNCTION_LINE("Main application stopped");
-    Application::destroyInstance();
-
-    DEBUG_FUNCTION_LINE("Peace out...");
+    int result;
+    {
+        Application application;
+        result = application.exec();
+    }
+    DEBUG_FUNCTION_LINE("Main application stopped (%d)", result);
 
     if (cafeInit) {
         WHBLogCafeDeinit();
@@ -35,5 +35,5 @@ int32_t main(int32_t argc, char **argv) {
     if (moduleInit) {
         WHBLogModuleDeinit();
     }
-    return 0;
+    return result;
 }

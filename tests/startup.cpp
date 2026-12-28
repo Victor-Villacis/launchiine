@@ -86,6 +86,61 @@ namespace {
         check(loader.size() == 8, "snapshot exposed mutable membership");
     }
 
+    void verifyDamagedIconCache() {
+        ms = counts = icons = 0;
+        files.clear();
+        scanLog.clear();
+        active = [] { return Scenario{4, 4, 0}; };
+        {
+            GameList initial;
+            check(initial.load() == 4, "missing cache fixture");
+        }
+        auto &data = files.at(ICON_CACHE_FILE);
+        // Header, then a 12-byte ID/length and 22-byte one-pixel TGA per title.
+        constexpr size_t first = 4 + 12, stride = 12 + 22;
+        check(data.size() == 4 + 4 * stride, "unexpected fixture layout");
+        const auto valid = data;
+        data[first + 2] = 10;          // RLE is never used in sanitized entries
+        data[first + stride + 13] = 8; // declared width exceeds both cache and TGA limits
+        data[first + 2 * stride + 18] = 73; // changed on disk before the refresh
+        data.pop_back(); // truncated final record
+        auto recovered = loadIconCache();
+        check(recovered.size() == 1 && recovered.count(gameId(2)), "invalid icon reached the decoder or hid a later valid icon");
+        ms = counts = icons = 0;
+        GameList loader;
+        check(loader.load() == 4, "corrupt cache lost menu titles");
+        active = {};
+        check(data == valid, "damaged icon cache did not recover");
+        // The worker has already replaced the valid-but-stale cached image
+        // and shut down. The queued image must still own its original bytes.
+        loader.pollEvents();
+        loader.pollEvents();
+        check(loader.readyTitleCount() == 4 && GuiImageData::live == 4, "failed to render recovered icons");
+        check(!loader.getGameInfo(0) && !loader.getGameInfo(gameId(4)), "unknown title returned from index");
+
+        IconCache oversized;
+        const auto image = std::make_shared<const Bytes>(18 + 1024 * 1024 * 4);
+        for (int i = 0; i < 16; ++i) oversized.emplace(gameId(i), image);
+        writes.clear();
+        saveIconCache(oversized);
+        check(writes.empty() && data == valid, "unreadable oversized file replaced the existing cache");
+    }
+
+    void verifyScanErrors() {
+        using Error = UsbStatus::Error;
+        ms = counts = lists = 0;
+        badOpen = badCount = badList = 1;
+        active = [] { return Scenario{0, 1000000, 0}; };
+        UsbStatus::Volume volume{};
+        std::vector<MCPTitleListType> rows;
+        check(readSnapshot(rows, volume) == Error::Open, "MCP open failure");
+        check(readSnapshot(rows, volume) == Error::Count, "MCP count failure");
+        check(readSnapshot(rows, volume) == Error::InvalidCount && rows.empty() && !lists, "oversize MCP allocation");
+        active = [] { return Scenario{0, 0, 0}; };
+        check(readSnapshot(rows, volume) == Error::List && !opens, "MCP list failure or leaked session");
+        active = {};
+    }
+
     void verifyUsbStatus() {
         using Volume = UsbStatus::Volume;
         MCPDevice internal{}, usb{}, mounted{};
@@ -153,12 +208,16 @@ namespace {
         check(states[0].volume == Volume::NotListed && states[0].summary() == "Checking USB", "premature USB absence");
         check(states[1].volume == Volume::Device && states[1].summary() == "USB device listed", "USB device without mount");
         check(states[2].volume == Volume::Mount && states[2].hasUsbRecords && !states[2].latestGames, "update/DLC counted as games");
+        check(states[2].firstGameMs < 0 && states[2].scanDetails().find("elapsed") != std::string::npos, "data alone set USB game timing");
         check(states[3].latestGames == 3 && states[3].seenGames == 3, "USB duplicate suppressed by grid");
-        check(states[4].scanFailed && states[4].latestGames == 3 && states[4].seenGames == 3, "failed scan lost USB counts");
+        check(states[3].durationMs == 2 && states[3].firstGameMs == states[3].elapsedMs && states[3].elapsedMs >= 8000, "incorrect first USB timing");
+        check(states[4].scanFailed() && states[4].latestGames == 3 && states[4].seenGames == 3, "failed scan lost USB counts");
         check(states[4].summary().find("failed") != std::string::npos, "failed scan looked successful");
-        check(!states[5].scanFailed && states[5].volume == Volume::Unknown && states[5].latestGames == 1, "failed device query suppressed valid titles");
+        check(states[4].scanDetails() == "Title list failed · 2 ms", "failed scan missing cause or timing");
+        check(!states[5].scanFailed() && states[5].volume == Volume::Unknown && states[5].latestGames == 1, "failed device query suppressed valid titles");
         check(states[5].summary() == "USB 1 listed · 3 seen", "incomplete list hid earlier games");
         const auto last = states.back();
+        check(last.firstGameMs == states[3].firstGameMs && last.scanDetails().find("first USB game") != std::string::npos, "scan timing lost on recovery");
         check(last.finished && last.successfulScans == 10 && last.latestGames == 0 && last.seenGames == 3, "incorrect USB history");
         check(last.summary() == "USB 0 listed · 3 seen" && !last.hasUsbRecords, "late empty list discarded history");
         check(list.size() == 9 && loadNameCache().size() == 9 && loadIconCache().size() == 9, "late empty list evicted live entries");
@@ -211,7 +270,6 @@ namespace {
             loader.setDisplayOrder(order);
         };
         loader.titleListChanged.fn = observe;
-        loader.titleAdded.fn       = [&](gameInfo *) { observe(&loader); };
         loader.titleUpdated.fn     = [&](gameInfo *g) {
             check(loader.getGameInfo(g->titleId) == g, "stale pointer in metadata event");
         };
@@ -242,7 +300,7 @@ namespace {
         check(usb.successfulScans == observed, "USB status disagrees with successful MCP scans");
         check(usb.finished == (b.cancelAt < 0), "USB scan completion marker");
         if (b.label == "open-count-list-errors") {
-            check(usb.scans == observed + 3 && !usb.scanFailed, "failed USB scan did not recover");
+            check(usb.scans == observed + 3 && !usb.scanFailed(), "failed USB scan did not recover");
         }
         result.count      = loader.size();
         result.elapsed    = ms;
@@ -307,6 +365,8 @@ int main() {
     try {
         verifyPagePriority();
         verifyRenderBacklog();
+        verifyDamagedIconCache();
+        verifyScanErrors();
         verifyUsbStatus();
         verify({"seed", fullLog, fullLog, 0});
         Boot warm{"warm-issue-4", shortLog, fullLog, 4000, -1, false, true};
