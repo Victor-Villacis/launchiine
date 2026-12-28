@@ -59,11 +59,11 @@ static void retryDuringDiscovery() {
 int main() {
     retryDuringDiscovery();
     using namespace sim;
-    assert(TitleCatalog::eligible(gameId(0)));
-    assert(TitleCatalog::eligible(0x0005000212345678ULL));  // demo
-    assert(!TitleCatalog::eligible(0x0005000E12345678ULL)); // update
-    assert(!TitleCatalog::eligible(0x0005001012345678ULL)); // system
-    assert(!TitleCatalog::eligible(hbId(0)));
+    assert(isCatalogTitleId(gameId(0)));
+    assert(isCatalogTitleId(0x0005000212345678ULL));  // demo
+    assert(!isCatalogTitleId(0x0005000E12345678ULL)); // update
+    assert(!isCatalogTitleId(0x0005001012345678ULL)); // system
+    assert(!isCatalogTitleId(hbId(0)));
 
     GameList list;
     TitleCatalog catalog;

@@ -25,9 +25,9 @@
 #include "fs/FSUtils.h"
 #include "game/Folders.h"
 #include "game/GameDb.h"
-#include "game/LaunchCheck.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
+#include "game/TitleLauncher.h"
 #include "game/Updates.h"
 #include "game/WiiDisplay.h"
 #include "gui/GuiIconGrid.h"
@@ -45,7 +45,6 @@
 #include <dirent.h>
 #include <future>
 #include <malloc.h>
-#include <nn/acp/title.h>
 #include <sys/stat.h>
 #include <sysapp/launch.h>
 #include <utility>
@@ -891,7 +890,7 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     }
     size_t games = 0, usb = 0;
     for (const auto *info : gameList.snapshot()) {
-        if (TitleCatalog::eligible(info->titleId)) {
+        if (isCatalogTitleId(info->titleId)) {
             ++games;
             usb += isUsbTitle(*info);
         }
@@ -1237,11 +1236,7 @@ bool MainWindow::askWiiDisplay(uint64_t titleId) {
     if (info == nullptr || isHomebrewTitle(titleId) || isSystemTitleId(titleId)) {
         return false;
     }
-    char titlePath[sizeof(info->mcpInfo.path) + 1] = {};
-    memcpy(titlePath, info->mcpInfo.path, sizeof(info->mcpInfo.path));
-    bool isWii = WiiDisplay::isWiiTitle(titleId, (uint32_t) info->appType, titlePath);
-    DEBUG_FUNCTION_LINE("Launch %016llX: appType %08X, path \"%s\", Wii title %d", titleId, (uint32_t) info->appType, titlePath, isWii);
-    if (!isWii) {
+    if (!TitleLauncher::isWii(info->mcpInfo)) {
         return false;
     }
     bool gamePad = WiiDisplay::supportsGamePad(titleId);
@@ -1275,36 +1270,30 @@ void MainWindow::startLaunch(uint64_t titleID) {
         return;
     }
     gameInfo *info = gameList.getGameInfo(titleID);
-    if (info != nullptr) {
-        launchInProgress = true;
-        //! nothing else heavy while launching: the splash screen and the launch get the
-        //! render thread and the file system for themselves
-        gameList.setPaused(true);
-        DEBUG_FUNCTION_LINE("Launch requested for %016llX, loader paused", titleID);
-        if (!isHomebrewTitle(titleID)) {
-            //! no splash screen of our own: the system shows the game's intro (ours in front
-            //! of it made it appear twice, with a cut in between)
-            OnGameLaunchSplashScreenFinished(nullptr, info, true);
-            return;
-        }
-        Sounds::play(Sounds::Id::Launch);
-        auto *splashScreenDRC = new GameSplashScreen(width, height, info, false);
-        splashScreenDRC->setEffect(EFFECT_FADE, 15, 255);
-        splashScreenDRC->setState(GuiElement::STATE_DISABLED);
-        splashScreenDRC->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
-        splashScreenDRC->gameGameSplashScreenFinished.connect(this, &MainWindow::OnGameLaunchSplashScreenFinished);
-        appendDrc(splashScreenDRC);
-
-        auto *splashScreenTV = new GameSplashScreen(width, height, info, true);
-        splashScreenTV->setEffect(EFFECT_FADE, 15, 255);
-        splashScreenTV->setState(GuiElement::STATE_DISABLED);
-        splashScreenTV->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
-        splashScreenTV->gameGameSplashScreenFinished.connect(this, &MainWindow::OnGameLaunchSplashScreenFinished);
-        appendTv(splashScreenTV);
-    } else {
+    if (!info) {
         DEBUG_FUNCTION_LINE("Failed to find gameInfo for titleId %016llX", titleID);
         showNotice("Title unavailable. Select it again when ready.");
+        return;
     }
+    launchInProgress = true;
+    gameList.setPaused(true);
+    DEBUG_FUNCTION_LINE("Launch requested for %016llX, loader paused", titleID);
+    if (!isHomebrewTitle(titleID)) {
+        // Installed titles already show the system splash.
+        OnGameLaunchSplashScreenFinished(nullptr, info, true);
+        return;
+    }
+    Sounds::play(Sounds::Id::Launch);
+    auto splash = [&](bool onTv) {
+        auto *screen = new GameSplashScreen(width, height, info, onTv);
+        screen->setEffect(EFFECT_FADE, 15, 255);
+        screen->setState(GuiElement::STATE_DISABLED);
+        screen->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
+        screen->gameGameSplashScreenFinished.connect(this, &MainWindow::OnGameLaunchSplashScreenFinished);
+        return screen;
+    };
+    appendDrc(splash(false));
+    appendTv(splash(true));
 }
 
 void MainWindow::OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo *info, bool launchGame) {
@@ -1314,7 +1303,7 @@ void MainWindow::OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo 
     if (launchGame) {
         //! when a full title launch was started this process is about to exit.
         //! For everything else (failure, applets that put us into background) allow launching again.
-        if (!OnGameLaunch(info->titleId)) {
+        if (!OnGameLaunch(*info)) {
             //! applets (eShop, browser, ...) come back to us, a failed launch too
             launchInProgress = false;
             gameList.setPaused(false);
@@ -1328,11 +1317,6 @@ void MainWindow::OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo 
     }
 }
 
-extern "C" int32_t SYSSwitchToBrowser(void *);
-extern "C" int32_t _SYSLaunchTitleByPathFromLauncher(const char *path, uint32_t pathLength);
-extern "C" int32_t SYSSwitchToEShop(void *);
-extern "C" int32_t _SYSSwitchTo(uint32_t pfid);
-
 void MainWindow::showNotice(const std::string &message) {
     currentDrcFrame->showMessage(message);
     if (currentTvFrame != currentDrcFrame) {
@@ -1340,93 +1324,19 @@ void MainWindow::showNotice(const std::string &message) {
     }
 }
 
-bool MainWindow::OnGameLaunch(uint64_t titleId) {
-
-    if (titleId == 0x0005001010040000L ||
-        titleId == 0x0005001010040100L ||
-        titleId == 0x0005001010040200L) {
-        DEBUG_FUNCTION_LINE("Skip launching the Wii U Menu");
-        return false;
-    }
-
-    if (titleId == 0x000500301001220AL ||
-        titleId == 0x000500301001210AL ||
-        titleId == 0x000500301001200AL) {
-        DEBUG_FUNCTION_LINE("Launching the browser");
-        SYSSwitchToBrowser(nullptr);
-        return false;
-    }
-    if (titleId == 0x000500301001400AL ||
-        titleId == 0x000500301001410AL ||
-        titleId == 0x000500301001420AL) {
-        DEBUG_FUNCTION_LINE("Launching the Eshop");
-        SYSSwitchToEShop(nullptr);
-
-        return false;
-    }
-    if (titleId == 0x000500301001800AL ||
-        titleId == 0x000500301001810AL ||
-        titleId == 0x000500301001820AL) {
-        DEBUG_FUNCTION_LINE("Launching the Download Management");
-        _SYSSwitchTo(12);
-        return false;
-    }
-    if (titleId == 0x000500301001600AL ||
-        titleId == 0x000500301001610AL ||
-        titleId == 0x000500301001620AL) {
-        DEBUG_FUNCTION_LINE("Launching Miiverse");
-        _SYSSwitchTo(9);
-        return false;
-    }
-    if (titleId == 0x000500301001500AL ||
-        titleId == 0x000500301001510AL ||
-        titleId == 0x000500301001520AL) {
-        DEBUG_FUNCTION_LINE("Launching Friendlist");
-        _SYSSwitchTo(11);
-        return false;
-    }
-    if (titleId == 0x000500301001300AL ||
-        titleId == 0x000500301001310AL ||
-        titleId == 0x000500301001320AL) {
-        DEBUG_FUNCTION_LINE("Launching TVii");
-        _SYSSwitchTo(3);
-        return false;
-    }
-
-    if (isHomebrewTitle(titleId)) {
-        //! Same calls as the Wii U Menu. The homebrew_on_menu plugin hooks both: the first
-        //! prepares the RPX loader, the second starts it in place of Health & Safety.
-        gameInfo *info = gameList.getGameInfo(titleId);
-        if (info && LaunchCheck::homebrew(titleId, info->mcpInfo, [&](const char *path, uint32_t length) {
-                stopMusic();
-                stopTitleLoader();
-                saveLastTitle(titleId);
-                _SYSLaunchTitleByPathFromLauncher(path, length);
-            })) {
-            return true;
+bool MainWindow::OnGameLaunch(const gameInfo &info) {
+    const auto id = info.titleId;
+    auto result   = TitleLauncher::launch(id, info.mcpInfo, [this, id] {
+        stopMusic();
+        stopTitleLoader();
+        if (!isSystemTitleId(id)) {
+            saveLastTitle(id);
         }
-        showNotice("Could not start this app. Check its SD files.");
-    } else if (LaunchCheck::installed(titleId, [&](MCPTitleListType &titleInfo) {
-                   stopMusic();
-                   stopTitleLoader();
-                   if (!isSystemTitleId(titleId)) {
-                       saveLastTitle(titleId);
-                   }
-                   ACPAssignTitlePatch(&titleInfo);
-                   DEBUG_FUNCTION_LINE("Launching %016llX", titleId);
-                   char titlePath[sizeof(titleInfo.path) + 1] = {};
-                   memcpy(titlePath, titleInfo.path, sizeof(titleInfo.path));
-                   if (WiiDisplay::isWiiTitle(titleId, (uint32_t) titleInfo.appType, titlePath)) {
-                       _SYSLaunchTitleWithStdArgsInNoSplash(titleId, nullptr);
-                   } else {
-                       SYSLaunchTitle(titleId);
-                   }
-               })) {
-        return true;
-    } else {
-        showNotice("Could not read the title. Check storage and retry.");
+      });
+    if (result == TitleLauncher::Result::Unavailable) {
+        showNotice(isHomebrewTitle(id) ? "Could not start this app. Check its SD files." : "Could not read the title. Check storage and retry.");
+        DEBUG_FUNCTION_LINE("Failed launch titleId %016llX", id);
+        Sounds::play(Sounds::Id::Error);
     }
-    DEBUG_FUNCTION_LINE("Failed launch titleId %016llX", titleId);
-    Sounds::play(Sounds::Id::Error);
-    return false;
+    return result == TitleLauncher::Result::HandoffRequested;
 }

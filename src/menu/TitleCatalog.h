@@ -12,11 +12,6 @@ class GameList;
 // stable for this session. Its catalog key can change as USB titles arrive.
 class TitleCatalog {
 public:
-    static bool eligible(uint64_t titleId) {
-        const auto type = titleId >> 32;
-        return type == 0x00050000 || type == 0x00050002; // games and demos
-    }
-
     void sync(GameList &list, bool force = false);
     std::string keyFor(uint64_t titleId) const;
     size_t matched() const;

@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 for header in coreinit/{cache,mcp,memexpheap,memheap,thread,time,userconfig}.h \
     nn/acp/{nn_acp_types,title}.h malloc.h gui/{GuiImageData,sigslot}.h \
     common/common.h utils/{AsyncExecutor,TgaUtils,logger}.h fs/FSUtils.h \
-    nn/ac.h curl/curl.h; do
+    coreinit/title.h sysapp/launch.h nn/ac.h curl/curl.h; do
     mkdir -p "$tmp/$(dirname "$header")"
     touch "$tmp/$header"
 done

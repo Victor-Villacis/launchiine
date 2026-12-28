@@ -49,7 +49,7 @@ void TitleCatalog::sync(GameList &list, bool force) {
     std::map<std::string, size_t> uses;
     for (size_t i = 0; i < readyCount; ++i) {
         const auto *info = titles[i];
-        if (!eligible(info->titleId)) {
+        if (!isCatalogTitleId(info->titleId)) {
             continue;
         }
         auto key = GameDb::idFromProductCode(info->productCode);

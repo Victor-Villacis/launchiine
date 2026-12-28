@@ -140,7 +140,7 @@ private:
     void OnCloseEffectFinish(GuiElement *element);
 
     void showNotice(const std::string &message);
-    bool OnGameLaunch(uint64_t titleId);
+    bool OnGameLaunch(const gameInfo &info);
 
     //! stop the background title loader and wait for it, must happen before we leave the foreground for good
     void stopTitleLoader();

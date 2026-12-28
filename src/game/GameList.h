@@ -1,6 +1,7 @@
 #ifndef GAME_LIST_H_
 #define GAME_LIST_H_
 
+#include "TitleId.h"
 #include <atomic>
 #include <coreinit/cache.h>
 #include <coreinit/mcp.h>
@@ -25,17 +26,6 @@ typedef struct _gameInfo {
     GuiImageData *imageData;
     MCPTitleListType mcpInfo; // as reported by MCP_TitleList, needed to launch homebrew
 } gameInfo;
-
-//! Homebrew (.rpx/.wuhb in sd:/wiiu/apps) added by the Aroma homebrew_on_menu plugin
-static inline bool isHomebrewTitle(uint64_t titleId) {
-    return (titleId >> 32) == 0x0005000F;
-}
-
-//! System Settings, eShop, Miiverse, ... (00050010, 00050030)
-static inline bool isSystemTitleId(uint64_t titleId) {
-    uint32_t upper = titleId >> 32;
-    return upper == 0x00050010 || upper == 0x00050030;
-}
 
 //! MCP can abbreviate the indexed device to "usb" or "mlc". Homebrew
 //! paths are virtual and must not be counted as installed games on NAND.
