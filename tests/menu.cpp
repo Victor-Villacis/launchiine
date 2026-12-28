@@ -1,10 +1,33 @@
 #include "game/Folders.h"
 #include "menu/MenuActions.h"
+#include "menu/ScreenElements.h"
 #include <cassert>
 #include <cstdio>
 #include <memory>
 
+static void testSharedScreens() {
+    int padOnly = 1, dialog = 2, tvOnly = 3, queued = 4;
+    std::vector<int *> pad{&padOnly, &dialog};
+    std::vector<int *> tv{&tvOnly, &dialog};
+    std::vector<int> calls;
+    ScreenElements::forEach(pad, tv, [&](int *element) {
+        calls.push_back(*element);
+        if (element == &padOnly) {
+            pad.push_back(&queued);
+            tv.push_back(&queued);
+        }
+    });
+    assert(calls == std::vector<int>({1, 2, 3}));
+    calls.clear();
+    ScreenElements::forEach(pad, tv, [&](int *element) {
+        calls.push_back(*element);
+        if (element == &tvOnly) tv.clear();
+    });
+    assert(calls == std::vector<int>({1, 2, 4, 3}));
+}
+
 int main() {
+    testSharedScreens();
     MenuActions dialog;
     uint64_t moved = 0;
     for (bool insideFolder : {false, true}) {

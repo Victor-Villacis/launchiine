@@ -164,7 +164,10 @@ public:
 private:
     void OnGameSelectionChange(GuiTitleBrowser *element, uint64_t titleId);
 
-    void connectFolderSignals();
+    void connectGridSignals();
+    GuiTitleBrowser *activeGrid() const {
+        return gridOnTv ? currentTvFrame : currentDrcFrame;
+    }
 
     //! current user (top right) and the user picker
     void setupUserButton();

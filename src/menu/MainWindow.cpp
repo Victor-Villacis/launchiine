@@ -21,6 +21,7 @@
 
 #include "../../helper_plugin/src/RestoreMenu.h"
 #include "GameSplashScreen.h"
+#include "ScreenElements.h"
 #include "TvInfoFrame.h"
 #include "fs/FSUtils.h"
 #include "game/Folders.h"
@@ -263,32 +264,14 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::updateEffects() {
-    //! dont read behind the initial elements in case one was added
-    uint32_t tvSize  = tvElements.size();
-    uint32_t drcSize = drcElements.size();
-
-    for (uint32_t i = 0; (i < drcSize) && (i < drcElements.size()); ++i) {
-        drcElements[i]->updateEffects();
-    }
-
-    //! only update TV elements that are not updated yet because they are on DRC
-    for (uint32_t i = 0; (i < tvSize) && (i < tvElements.size()); ++i) {
-        uint32_t n;
-        for (n = 0; (n < drcSize) && (n < drcElements.size()); n++) {
-            if (tvElements[i] == drcElements[n])
-                break;
-        }
-        if (n == drcElements.size()) {
-            tvElements[i]->updateEffects();
-        }
-    }
+    ScreenElements::forEach(drcElements, tvElements, [](GuiElement *element) { element->updateEffects(); });
 }
 
 void MainWindow::process() {
     //! apply results of the background title loader on this (the render) thread
     gameList.pollEvents();
 
-    auto *grid = gridOnTv ? currentTvFrame : currentDrcFrame;
+    auto *grid = activeGrid();
     if (grid && grid->getDisplayOrderVersion() != displayOrderVersionSent) {
         displayOrderVersionSent = grid->getDisplayOrderVersion();
         auto order              = grid->getDisplayOrder();
@@ -324,26 +307,7 @@ void MainWindow::process() {
         }
     }
 
-    //! dont read behind the initial elements in case one was added
-    uint32_t tvSize  = tvElements.size();
-    uint32_t drcSize = drcElements.size();
-
-    for (uint32_t i = 0; (i < drcSize) && (i < drcElements.size()); ++i) {
-        drcElements[i]->process();
-    }
-
-    //! only update TV elements that are not updated yet because they are on DRC
-    for (uint32_t i = 0; (i < tvSize) && (i < tvElements.size()); ++i) {
-        uint32_t n;
-        for (n = 0; (n < drcSize) && (n < drcElements.size()); n++) {
-            if (tvElements[i] == drcElements[n])
-                break;
-        }
-        if (n == drcElements.size()) {
-            tvElements[i]->process();
-        }
-    }
-
+    ScreenElements::forEach(drcElements, tvElements, [](GuiElement *element) { element->process(); });
     processKeyboard();
 }
 
@@ -383,7 +347,7 @@ void MainWindow::processKeyboard() {
     if (currentDrcFrame != currentTvFrame) {
         currentDrcFrame->setFilter(result);
     }
-    gameList.setFocusTitle((gridOnTv ? currentTvFrame : currentDrcFrame)->getSelectedGame());
+    gameList.setFocusTitle(activeGrid()->getSelectedGame());
 }
 
 bool MainWindow::isKeyboardOpen() const {
@@ -412,9 +376,6 @@ void MainWindow::OnGameTitleAdded(gameInfo *info) {
 }
 
 void MainWindow::update(GuiController *controller) {
-    //! dont read behind the initial elements in case one was added
-    //uint32_t tvSize = tvElements.size();
-
     //! the switch button badge follows the controller used last
     if (controller->data.buttons_d != 0) {
         lastWpadChannel = (controller->chan & GuiTrigger::CHANNEL_1) ? -1 : controller->chanIdx - 1;
@@ -441,7 +402,7 @@ void MainWindow::update(GuiController *controller) {
         //! on the main grid, where B has nothing to close (in a folder or a search it goes back)
         bool wiiRemote = (controller->chan & GuiTrigger::CHANNEL_1) == 0 && static_cast<const WPadInput *>(controller)->isWiiRemote();
         if (wiiRemote && (controller->data.buttons_d & GuiTrigger::BUTTON_B)) {
-            GuiTitleBrowser *grid = gridOnTv ? currentTvFrame : currentDrcFrame;
+            GuiTitleBrowser *grid = activeGrid();
             if (grid != nullptr && grid->getCurrentFolder() == 0 && !grid->isSearching()) {
                 OnSettingsButtonClicked(nullptr);
                 return;
@@ -519,21 +480,6 @@ void MainWindow::update(GuiController *controller) {
         }
     }
 
-    //    //! only update TV elements that are not updated yet because they are on DRC
-    //    for(uint32_t i = 0; (i < tvSize) && (i < tvElements.size()); ++i)
-    //    {
-    //        uint32_t n;
-    //        for(n = 0; (n < drcSize) && (n < drcElements.size()); n++)
-    //        {
-    //            if(tvElements[i] == drcElements[n])
-    //                break;
-    //        }
-    //        if(n == drcElements.size())
-    //        {
-    //            tvElements[i]->update(controller);
-    //        }
-    //    }
-
     if (controller->chanIdx >= 1 && controller->chanIdx <= 4 && controller->data.validPointer) {
         int32_t wpadIdx = controller->chanIdx - 1;
         float posX      = controller->data.x;
@@ -583,46 +529,22 @@ void MainWindow::SetupMainView() {
     uint64_t lastTitle = loadLastTitle();
     startTitle         = lastTitle;
 
-    currentTvFrame = new GuiIconGrid(width, height, lastTitle, true);
-
-    currentTvFrame->setEffect(EFFECT_FADE, 10, 255);
-    currentTvFrame->setState(GuiElement::STATE_DISABLED);
-    currentTvFrame->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
-
+    auto makeGrid = [&](bool sortByName) {
+        auto *grid = new GuiIconGrid(width, height, lastTitle, sortByName);
+        grid->setEffect(EFFECT_FADE, 10, 255);
+        grid->setState(GuiElement::STATE_DISABLED);
+        grid->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
+        return grid;
+    };
+    currentTvFrame  = makeGrid(true);
+    currentDrcFrame = makeGrid(false);
     appendTv(currentTvFrame);
-
-    currentDrcFrame = new GuiIconGrid(width, height, lastTitle, false);
-    currentDrcFrame->setEffect(EFFECT_FADE, 10, 255);
-    currentDrcFrame->setState(GuiElement::STATE_DISABLED);
-    currentDrcFrame->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
-
-    if (currentTvFrame != currentDrcFrame) {
-        currentDrcFrame->setEffect(EFFECT_FADE, 10, 255);
-        currentDrcFrame->setState(GuiElement::STATE_DISABLED);
-        currentDrcFrame->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
-    }
-
-    //! reconnect only to DRC game selection change
-    currentTvFrame->gameSelectionChanged.disconnect(this);
-    currentDrcFrame->gameSelectionChanged.disconnect(this);
-    currentTvFrame->gameLaunchClicked.disconnect(this);
-    currentDrcFrame->gameLaunchClicked.disconnect(this);
-
-
-    if (currentTvFrame != currentDrcFrame) {
-        currentTvFrame->gameSelectionChanged.connect(this, &MainWindow::OnGameSelectionChange);
-        currentTvFrame->gameLaunchClicked.connect(this, &MainWindow::OnGameLaunchSplashScreen);
-    }
-
-    currentDrcFrame->gameSelectionChanged.connect(this, &MainWindow::OnGameSelectionChange);
-    currentDrcFrame->gameLaunchClicked.connect(this, &MainWindow::OnGameLaunchSplashScreen);
-    connectFolderSignals();
+    connectGridSignals();
 
     mainSwitchButtonFrame = new MainDrcButtonsFrame(width, height);
     mainSwitchButtonFrame->settingsButtonClicked.connect(this, &MainWindow::OnSettingsButtonClicked);
     mainSwitchButtonFrame->layoutSwitchClicked.connect(this, &MainWindow::OnLayoutSwitchClicked);
     mainSwitchButtonFrame->gameListFilterClicked.connect(this, &MainWindow::OnGameListFilterButtonClicked);
-    mainSwitchButtonFrame->setState(GuiElement::STATE_DISABLED);
     mainSwitchButtonFrame->setEffect(EFFECT_FADE, 10, 255);
     mainSwitchButtonFrame->setState(GuiElement::STATE_DISABLED);
     mainSwitchButtonFrame->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
@@ -709,7 +631,7 @@ void MainWindow::setGridOnTv(bool onTv) {
     if (tvInfo == nullptr || currentTvFrame == nullptr || currentDrcFrame == nullptr) {
         return;
     }
-    auto selected           = (gridOnTv ? currentTvFrame : currentDrcFrame)->getSelectedGame();
+    auto selected           = activeGrid()->getSelectedGame();
     gridOnTv                = onTv;
     displayOrderVersionSent = 0xFFFFFFFF;
     if (onTv) {
@@ -834,9 +756,7 @@ void MainWindow::OnLayoutSwitchEffectFinish(GuiElement *element) {
     remove(currentDrcFrame);
     remove(currentTvFrame);
 
-    GuiTitleBrowser *tmpElement = currentDrcFrame;
-    currentDrcFrame             = currentTvFrame;
-    currentTvFrame              = tmpElement;
+    std::swap(currentDrcFrame, currentTvFrame);
 
     appendTv(currentTvFrame);
     appendDrc(currentDrcFrame);
@@ -854,17 +774,7 @@ void MainWindow::OnLayoutSwitchEffectFinish(GuiElement *element) {
 
     mainSwitchButtonFrame->clearState(GuiElement::STATE_DISABLED);
 
-    //! reconnect only to DRC game selection change
-    currentTvFrame->gameSelectionChanged.disconnect(this);
-    currentDrcFrame->gameSelectionChanged.disconnect(this);
-    currentTvFrame->gameLaunchClicked.disconnect(this);
-    currentDrcFrame->gameLaunchClicked.disconnect(this);
-
-    currentTvFrame->gameSelectionChanged.connect(this, &MainWindow::OnGameSelectionChange);
-    currentTvFrame->gameLaunchClicked.connect(this, &MainWindow::OnGameLaunchSplashScreen);
-    currentDrcFrame->gameSelectionChanged.connect(this, &MainWindow::OnGameSelectionChange);
-    currentDrcFrame->gameLaunchClicked.connect(this, &MainWindow::OnGameLaunchSplashScreen);
-    connectFolderSignals();
+    connectGridSignals();
 }
 
 void MainWindow::OnOpenEffectFinish(GuiElement *element) {
@@ -899,11 +809,11 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     std::string db     = GameDb::busy() ? "Checking GameTDB" : "Refresh GameTDB";
     db += "  (" + std::to_string(catalog.matched()) + "/" + std::to_string(games) + ")";
     MenuActions options;
-    auto *grid        = gridOnTv ? currentTvFrame : currentDrcFrame;
+    auto *grid        = activeGrid();
     const auto folder = grid ? grid->getCurrentFolder() : 0;
     if (folder != 0) {
         options.add("Folder settings", [this, folder] {
-            OnFolderMenuRequested(gridOnTv ? currentTvFrame : currentDrcFrame, folder);
+            OnFolderMenuRequested(activeGrid(), folder);
         });
     }
     options.add("System Settings", [this] { openSystemSettings(); });
@@ -1035,8 +945,12 @@ void MainWindow::openSystemSettings() {
     OnGameLaunchSplashScreen(nullptr, settingsTitleId);
 }
 
-void MainWindow::connectFolderSignals() {
+void MainWindow::connectGridSignals() {
     for (auto *frame : {currentTvFrame, currentDrcFrame}) {
+        frame->gameSelectionChanged.disconnect(this);
+        frame->gameLaunchClicked.disconnect(this);
+        frame->gameSelectionChanged.connect(this, &MainWindow::OnGameSelectionChange);
+        frame->gameLaunchClicked.connect(this, &MainWindow::OnGameLaunchSplashScreen);
         frame->folderOpened.disconnect(this);
         frame->folderMembershipChanged.disconnect(this);
         frame->searchCleared.disconnect(this);
@@ -1177,10 +1091,7 @@ void MainWindow::refreshFolderViews(const std::vector<uint64_t> &preferred, cons
     if (currentTvFrame != currentDrcFrame) {
         currentTvFrame->refreshFolders(preferred);
     }
-    currentDrcFrame->showMessage(message);
-    if (currentTvFrame != currentDrcFrame) {
-        currentTvFrame->showMessage(message);
-    }
+    showNotice(message);
 }
 
 void MainWindow::OnFolderOpened(GuiTitleBrowser *element, uint64_t folder) {
