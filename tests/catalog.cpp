@@ -74,7 +74,93 @@ namespace {
         return "<game name=\"fixture\"><id>" + id + "</id><locale lang=\"EN\"><title>" + title + "</title><synopsis>One&#10;Two</synopsis></locale></game>";
     }
 
+    void exerciseCoverQueue() {
+        using State = GameDb::CoverState;
+        CoverQueue queue;
+        CoverQueue::Image out;
+        auto image = std::make_shared<GameDb::Cover>();
+
+        // Replace obsolete pages, coalesce repeated selections and give the TV
+        // priority even when the same key is also in the prefetch window.
+        queue.prefetch({"old"});
+        queue.prefetch({"near", "", "selected", "near", "last"});
+        assert(queue.request("", out).state == State::None);
+        auto first = queue.request("selected", out);
+        assert(first.state == State::Pending && first.wakeWorker);
+        assert(!queue.request("selected", out).wakeWorker);
+        assert(queue.takeNext() == "selected");
+        queue.publish("selected", image);
+        assert(queue.request("selected", out).state == State::Ready && out == image);
+        assert(queue.takeNext() == "near");
+        queue.publish("near", nullptr);
+        assert(queue.takeNext() == "last");
+        queue.publish("last", image);
+        assert(queue.takeNext().empty());
+
+        // A changed catalog match invalidates both positive and negative hits.
+        assert(queue.request("near", out).state == State::None);
+        queue.invalidate("near");
+        assert(queue.request("near", out).state == State::Pending);
+        assert(queue.takeNext() == "near");
+        queue.publish("near", nullptr);
+        queue.retryMissing();
+        assert(queue.takeNext() == "near");
+        queue.publish("near", image);
+        queue.invalidate("near");
+        assert(queue.takeNext() == "near");
+        queue.publish("near", image);
+
+        // Three full pages fit. A hit promotes the oldest entry before the
+        // 49th insert, so the next-oldest entry is the one that needs a read.
+        queue = CoverQueue{};
+        std::vector<std::string> pages;
+        for (int i = 0; i < 49; ++i) {
+            pages.push_back(std::to_string(i));
+        }
+        queue.prefetch(pages);
+        for (int i = 0; i < 48; ++i) {
+            assert(queue.takeNext() == pages[i]);
+            queue.publish(pages[i], image);
+        }
+        assert(queue.request("0", out).state == State::Ready);
+        assert(queue.takeNext() == "48");
+        queue.publish("48", image);
+        assert(queue.request("0", out).state == State::Ready);
+        assert(queue.request("1", out).state == State::Pending);
+        assert(queue.takeNext() == "1");
+        queue = CoverQueue{};
+        assert(queue.takeNext().empty());
+        assert(image.use_count() == 2); // only the test and renderer retain it
+    }
+
+    void exerciseCoverFiles() {
+#ifndef USE_SYSTEM_GD
+        // The fixture rejects crop and resize allocations. Both paths and an
+        // invalid dimension must release the decoded source before returning.
+        assert(!jpegToCover("wide", true) && FakeImage::live == 0);
+        assert(!jpegToCover("wide") && FakeImage::live == 0);
+        assert(!jpegToCover("tall") && FakeImage::live == 0);
+#endif
+        // Malformed headers and pixel counts must not yield partial textures.
+        const std::string raw("LCV1\0\1\0\1xy", 10);
+        for (auto bad : {std::string(""), raw.substr(0, 8), raw.substr(0, 9), raw + "x",
+                         std::string("X") + raw.substr(1), std::string("LCV1\0\0\0\1xy", 10)}) {
+            Fixture::write("cover", bad);
+            assert(!loadCover("cover"));
+        }
+        Fixture::write("cover", raw);
+        auto valid = loadCover("cover");
+        assert(valid && valid->width == 1 && valid->height == 1);
+        saveCover("roundtrip", *valid);
+        assert(Fixture::read("roundtrip") == raw);
+    }
+
     void exerciseWorker() {
+        constexpr int64_t week = 7 * 24 * 60 * 60;
+        assert(recentMiss(1, week));
+        assert(!recentMiss(1, week + 1));
+        assert(!recentMiss(0, 1));
+        assert(!recentMiss(2, 1));
         assert(GameDb::idFromProductCode("WUP-P-SKYE") == "SKYE");
         assert(GameDb::idFromProductCode("WUP-P-SKYE/00AA") == "SKYEAA");
         assert(GameDb::idFromProductCode("WUP-P-../X").empty());
@@ -246,5 +332,7 @@ int main(int argc, char **argv) {
     if (argc != 1) {
         return 2;
     }
+    exerciseCoverQueue();
+    exerciseCoverFiles();
     exerciseWorker();
 }

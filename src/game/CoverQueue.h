@@ -1,0 +1,102 @@
+#pragma once
+
+#include "GameDb.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <deque>
+#include <list>
+#include <set>
+
+// Shared by the renderer and one worker under GameDb's snapshot lock.
+// Only the worker takes requests. It publishes each result before taking another.
+// Keep all file and network access outside the lock.
+class CoverQueue {
+public:
+    using Image = std::shared_ptr<const GameDb::Cover>;
+
+    struct Request {
+        GameDb::CoverState state;
+        bool wakeWorker;
+    };
+
+    Request request(const std::string &key, Image &out) {
+        if (key.empty() || missing.count(key)) {
+            return {GameDb::CoverState::None, false};
+        }
+        auto hit = find(key);
+        if (hit != ready.end()) {
+            out = hit->second;
+            // Touch the entry without copying its key or reallocating a node.
+            ready.splice(ready.end(), ready, hit);
+            return {GameDb::CoverState::Ready, false};
+        }
+        if (key == requested) {
+            return {GameDb::CoverState::Pending, false};
+        }
+        requested = key;
+        return {GameDb::CoverState::Pending, true};
+    }
+
+    void prefetch(const std::vector<std::string> &keys) {
+        upcoming.assign(keys.begin(), keys.end());
+    }
+
+    // The TV selection takes priority. Skip duplicates and any results which
+    // arrived while the renderer was replacing its window of nearby pages.
+    std::string takeNext() {
+        if (needed(requested)) {
+            return requested;
+        }
+        while (!upcoming.empty()) {
+            auto key = std::move(upcoming.front());
+            upcoming.pop_front();
+            if (needed(key)) {
+                return key;
+            }
+        }
+        return {};
+    }
+
+    void publish(const std::string &key, Image image) {
+        if (!image) {
+            missing.insert(key);
+            return;
+        }
+        ready.emplace_back(key, std::move(image));
+        if (ready.size() > CAPACITY) {
+            ready.pop_front();
+        }
+    }
+
+    // The same installed key can resolve to a different catalog ID on refresh.
+    void invalidate(const std::string &key) {
+        missing.erase(key);
+        auto it = find(key);
+        if (it != ready.end()) {
+            ready.erase(it);
+        }
+    }
+
+    void retryMissing() {
+        missing.clear();
+    }
+
+private:
+    // Room for the selected page and both adjacent pages (3 x 15 covers).
+    static constexpr size_t CAPACITY = 48;
+    using Cache                      = std::list<std::pair<std::string, Image>>;
+
+    Cache::iterator find(const std::string &key) {
+        return std::find_if(ready.begin(), ready.end(), [&](const auto &item) { return item.first == key; });
+    }
+
+    bool needed(const std::string &key) {
+        return !key.empty() && !missing.count(key) && find(key) == ready.end();
+    }
+
+    Cache ready;
+    std::set<std::string> missing;
+    std::string requested;
+    std::deque<std::string> upcoming;
+};
