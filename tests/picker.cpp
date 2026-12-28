@@ -1,4 +1,5 @@
 #include "gui/GamePicker.h"
+#include "gui/GridViewport.h"
 #include "gui/PickerIndex.h"
 #include <cassert>
 #include <cstdio>
@@ -280,6 +281,91 @@ static void reachability(int count) {
     assert(queue.size() == titles.size());
 }
 
+// Exhaustively scan the old full layout and compare it with the small
+// set of buttons that now reaches GuiFrame. Check the outermost pixel of
+// each hover halo, and both pointer hit areas, during real page easing.
+static void viewport() {
+    GridViewport grid;
+    constexpr int pages = (4096 + PER_PAGE - 1) / PER_PAGE;
+    int offset          = 0;
+    auto check          = [&](int count, bool covers = false, bool searching = false) {
+        struct Cell {
+            int index, x, y;
+        };
+        std::vector<Cell> cells;
+        grid.place(count, 1280, covers, searching, [&](uint32_t index, int x, int y) {
+            assert(index < uint32_t(count * PER_PAGE));
+            assert(std::abs(x) <= 768);
+            if (!cells.empty()) assert(cells.back().index < int(index));
+            cells.push_back({int(index), x, y});
+                 });
+        assert(!cells.empty() && cells.size() <= 24);
+        for (int i = 0; i < count * PER_PAGE; ++i) {
+            if (covers && i / PER_PAGE != offset / 990) continue;
+            const int x   = (i / PER_PAGE) * 990 - offset + (i % 5 - 2) * (covers ? 182 : 192);
+            const int row = i % PER_PAGE / 5;
+            const int y   = covers || searching ? 164 - row * 170 : 222 - row * 192;
+            // 128 x 1.45 x 110% / 2 = 102.08. No part of a tile may disappear.
+            if (std::abs(x) > 640 + 103) continue;
+            auto match = std::find_if(cells.begin(), cells.end(), [&](auto c) { return c.index == i; });
+            assert(match != cells.end() && match->x == x && match->y == y);
+        }
+        return cells.size();
+    };
+    for (int page = 0; page < pages; ++page) {
+        grid.select(page, false);
+        offset = page * 990;
+        assert(grid.settled(page));
+        const size_t expected = page == 0 || page == pages - 1 ? 18 : 21;
+        assert(check(pages) == expected && check(pages, false, true) == expected);
+        assert(check(pages, true) == 15);
+    }
+
+    // The adjacent edge columns are selectable on either display.
+    // Moving to that page cannot launch until the final position settles.
+    grid.select(12, false);
+    offset = 12 * 990;
+    for (int x : {-639, -606, -544, 544, 606, 639}) {
+        int hits = 0;
+        grid.place(pages, 1280, false, false, [&](uint32_t index, int cx, int cy) {
+            if (std::abs(x - cx) >= 64 || std::abs(30 - cy) >= 64) return;
+            assert(index == (x < 0 ? 11 * PER_PAGE + 9 : 13 * PER_PAGE + 5));
+            ++hits;
+        });
+        assert(hits == 1);
+    }
+    for (int page : {13, 12, 11, 10, 9, 0, pages - 1, pages / 2}) {
+        grid.select(page, true);
+        for (int ticks = 0; offset != page * 990; ++ticks) {
+            assert(ticks < 64 && !grid.settled(page));
+            int diff = page * 990 - offset;
+            int step = std::min(std::abs(diff), std::max(8, std::abs(diff) / 5));
+            offset += diff < 0 ? -step : step;
+            assert(grid.advance());
+            check(pages);
+        }
+        assert(grid.settled(page) && !grid.advance());
+    }
+
+    // Entering a one-page folder, search or empty result from the last
+    // page used to show an empty, unresponsive grid while it scrolled.
+    for (int i = 0; i < 500; ++i) {
+        grid.select(pages - 1, false);
+        grid.select(pages - 2, true);
+        assert(grid.advance());
+        grid.layoutChanged();
+        assert(!grid.settled(0) && !grid.advance());
+        grid.select(0, true);
+        offset = 0;
+        assert(grid.settled(0) && check(1, false, i % 2) == 15);
+        grid.layoutChanged();
+        grid.select(pages - 1, true);
+        offset = (pages - 1) * 990;
+        assert(grid.settled(pages - 1) && check(pages) == 18);
+    }
+    std::puts("Viewport PASS (274 pages, 500 layout round trips, pointer edges, transition guards, 21 attached vs 45 on interior pages)");
+}
+
 int main() {
     search();
     relevance();
@@ -289,6 +375,7 @@ int main() {
     focusAfterMove();
     delayedMatch();
     controls();
+    viewport();
     for (int size : {1, 2, 5, 6, 10, 14, 15, 16, 17, 29, 30, 31, 181, 299, 300, 301, 317, 409, 700}) {
         reachability(size);
     }

@@ -56,16 +56,13 @@ GuiImage *ListMenuFrame::Artwork::load(const std::string &name, int32_t width, i
     return image.get();
 }
 
-ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection)
+ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel)
     : GuiFrame(w, h),
-      topData(Resources::GetImageData("dialogTop.png")), midData(Resources::GetImageData("dialogMid.png")),
-      bottomData(Resources::GetImageData("dialogBottom.png")), rowData(Resources::GetImageData("dialogRow.png")),
-      backData(Resources::GetImageData("dialogBack.png")), selectData(Resources::GetImageData("dialogSelect.png")),
       dim(w, h, rgba(40, 46, 52, 120)),
-      panelTop(topData), panelMid(midData), panelBottom(bottomData), selectImage(selectData),
+      panelTop(panel.top), panelMid(panel.middle), panelBottom(panel.bottom), selectImage(panel.selection),
       titleText(title.c_str(), 30, glm::vec4(1.0f)),
       detailText(menu.detail.c_str(), 23, Theme::textStrong()), hintText(menu.hint.c_str(), 22, Theme::textMuted()),
-      backImage(backData), backText("Back", 30, glm::vec4(1.0f)), backButton(ROW_W, BACK_H),
+      backImage(panel.back), backText("Back", 30, glm::vec4(1.0f)), backButton(ROW_W, BACK_H),
       touchTrigger(GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH),
       wpadTouchTrigger(GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A),
       upTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_UP | GuiTrigger::STICK_L_UP, true),
@@ -124,7 +121,7 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
         options.emplace_back();
         auto &option      = options.back();
         option.button     = new GuiButton(ROW_W, ROW_H);
-        option.background = new GuiImage(rowData);
+        option.background = new GuiImage(panel.row);
         option.background->setScale(TEX_SCALE);
         option.button->setImage(option.background);
         option.text = new GuiText(menu.label(i).c_str(), 30, Theme::textStrong());
@@ -184,9 +181,6 @@ ListMenuFrame::~ListMenuFrame() {
         delete option.text;
     }
     options.clear();
-    for (auto *data : {topData, midData, bottomData, rowData, backData, selectData}) {
-        Resources::RemoveImageData(data);
-    }
 }
 
 void ListMenuFrame::select(int32_t index) {

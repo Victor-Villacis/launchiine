@@ -19,6 +19,7 @@
 #include "gui/DashboardView.h"
 #include "gui/GameIcon.h"
 #include "gui/GamePicker.h"
+#include "gui/GridViewport.h"
 #include "gui/GuiDragListener.h"
 #include "gui/GuiTitleBrowser.h"
 #include "gui/PickerIndex.h"
@@ -141,12 +142,6 @@ private:
     std::string filterLabel;
     uint64_t beforeSearch = 0;
 
-    static const int32_t MAX_ROWS = GamePicker::ROWS;
-    static const int32_t MAX_COLS = GamePicker::COLS;
-    //! distance between two pages: a bit more than 5 columns, so the neighbouring pages
-    //! peek in at the screen edges like in the Wii U Menu
-    static const int32_t PAGE_STRIDE = MAX_COLS * 192 + 30;
-
     GuiImageData *backgroundData = nullptr;
     GuiImage *backgroundImage    = nullptr;
     GuiParticleImage particleBgImage;
@@ -215,8 +210,7 @@ private:
     void drawPageDots(CVideo *pVideo);
     uint64_t selectedGame = 0;
     int32_t selectedSlot  = -1;
-    int32_t currentLeftPosition;
-    int32_t targetLeftPosition;
+    GamePicker::GridViewport viewport;
     bool bUpdatePositions = false;
 
     class GameInfoContainer {
@@ -305,4 +299,5 @@ private:
 
     std::vector<GuiImage *> emptyIcons;
     std::vector<GuiButton *> emptyButtons;
+    size_t attachedEmpty = 0;
 };

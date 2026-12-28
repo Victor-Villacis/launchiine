@@ -25,6 +25,8 @@ class EmulatorTest(unittest.TestCase):
         self.log = self.profile / "log.txt"
         self.log.write_text(
             "Loaded module 'men'\nCPU-Mode: 1 (gameprofile)\nStarting launchiine\n"
+            "Enabled TV and GamePad on first frame\nMenu first frame at 3 ms\n"
+            "Menu first successful scan observed at 4 ms\nDetails ready: 3 titles, 3 textures, 196662 TGA bytes\n"
             "Audio disabled at startup\nTheme: midnight\nLast title: 00050000FA000003\n" +
             "".join("MCP_TitleList: 4 titles total, 3 for the menu, 0 homebrew\n"
                     f"Scan {n} at 1 ms: 0 ms, USB 0 listed/0 seen, {new} new menu entries, failed=0\n"
@@ -203,6 +205,46 @@ class EmulatorTest(unittest.TestCase):
             self.log.write_text(bad)
             with self.assertRaises(ValueError):
                 cemu.verify(self.args)
+
+    def test_renderer_and_warm_evidence(self):
+        original = self.log.read_text()
+        for item in ("Enabled TV", "Menu first frame", "successful scan", "3 textures", "196662 TGA bytes"):
+            self.log.write_text(original.replace(item, "missing"))
+            with self.assertRaisesRegex(ValueError, "startup evidence"):
+                cemu.verify(self.args)
+        self.args.warm = True
+        warm = original + "Loaded 3 cached icons, rejected 0 (shared 196702 bytes)\n"
+        for bad in (original, warm.replace("rejected 0", "rejected 1"), warm + "Saved 3 icons to the cache",
+                    warm + "Stress begin", warm + "Cemu stress build, synthetic input only"):
+            self.log.write_text(bad)
+            with self.assertRaises(ValueError):
+                cemu.verify(self.args)
+        self.log.write_text(warm)
+        with redirect_stdout(io.StringIO()):
+            cemu.verify(self.args)
+        (self.prefs / "startup-1.pending").touch()
+        with self.assertRaisesRegex(ValueError, "markers"):
+            cemu.verify(self.args)
+
+    def test_workload_requires_all_actions_and_stable_counts(self):
+        swaps = "Icon grid on the GamePad\nIcon grid on the TV\n" * 200
+        final = "Stress PASS swaps=400 dialogs=40 queries=80 jumps=200\n"
+        samples = "".join(f"Stress round={n} frames=300 mean_us=5012 peak_us=31001 slow=2 "
+                          f"images=77 sounds=8 disk={n * 20}\n" for n in range(1, 11))
+        dialogs = "".join(f"Stress dialog {i} open_us=1601\n" for i in range(1, 41))
+        log = "Cemu stress build, synthetic input only\nStress begin\n" + swaps + dialogs + samples + final
+        with redirect_stdout(io.StringIO()):
+            cemu.check_workload(log, True)
+        for bad in (log[:-70], log + "Stress FAIL", log.replace("round=10", "round=9"),
+                    log.replace("77", "88", 1), log.replace("GamePad", "TV", 1),
+                    log.replace("frames=300", "frames=3", 1), log.replace("disk=200", "disk=1"),
+                    log.replace("mean_us=5012", "mean_us=0"), log.replace("slow=2", "slow=0"),
+                    log.replace("dialog 40 ", "dialog 41 "), log.replace("Cemu stress", "invalid"),
+                    log.replace("dialogs=40", "dialogs=39")):
+            with self.assertRaises(ValueError):
+                cemu.check_workload(bad, True)
+        with self.assertRaises(ValueError):
+            cemu.check_workload(log, False)
 
     def test_bad_names_and_icons(self):
         for name in ("names.txt", "icons.bin"):

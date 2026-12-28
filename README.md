@@ -195,6 +195,8 @@ Open **ZL → Library and layout → Diagnostics**. Each view is a snapshot. Cho
 | Cover activity | RAM hits count ready cover requests. SD hits and downloads count successful cover loads, including prefetch. The same image can contribute to several counters. Requests include catalog and artwork transfers. Errors can include connection, parsing, decoding and write failures. Expected missing-cover HTTP 404s are excluded. Counters restart with the menu. |
 | USB status | Shows the device or mount reported by the system, successful queries, the most recent query duration and time to the first USB game. A failed query shows the stage that failed. The latest count can fall below the distinct titles seen so far. A listed device alone does not confirm readable games. |
 
+The startup log distinguishes the first frame, the first successful title scan and the point when the menu has applied the title details. **Details ready** reports the number of textures created and their input bytes. A successful scan alone can precede the artwork by many frames.
+
 If titles are missing, compare the final scan with the original menu. The first record for each title ID stays on the grid for the session. Cached files cannot create installed titles. The loader reads the system’s list of titles from already connected drives. It cannot mount a drive or handle hot removal. Power off before checking cables. **Never format a drive containing your library.**
 
 ## Return to the original menu
@@ -244,6 +246,8 @@ CXX=clang++ tests/run.sh player_tools "$PWD/men.rpx" "$PWD/helper_plugin/launchi
 python3 -B tests/test_prepare_update.py
 python3 -B tests/test_cemu.py
 ```
+
+Run the [999-title menu stress test](docs/cemu.md#stress-the-live-menu) to exercise screen swaps, dialogs, search and cover churn with synthetic input. Its separate executable is for Cemu only. The [regression checklist](docs/architecture.md#stress-and-regression-checks) maps each failure to a repeatable check.
 
 The [optional Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Add [`--audio both`](docs/cemu.md#exercise-the-audio-callback) to check the mixer with host output muted. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
 

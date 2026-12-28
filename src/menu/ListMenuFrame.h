@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MenuActions.h"
+#include "ScreenElements.h"
 #include "resources/Resources.h"
 #include <gui/GuiButton.h>
 #include <gui/GuiFrame.h>
@@ -19,7 +20,7 @@
  */
 class ListMenuFrame : public GuiFrame, public sigslot::has_slots<> {
 public:
-    ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection);
+    ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel);
 
     ~ListMenuFrame() override;
 
@@ -57,7 +58,6 @@ private:
     int32_t selected = 0; // options.size() is the Back button
     std::vector<Option> options;
 
-    GuiImageData *topData, *midData, *bottomData, *rowData, *backData, *selectData;
     GuiImage dim;
     GuiImage panelTop, panelMid, panelBottom;
     GuiImage selectImage;

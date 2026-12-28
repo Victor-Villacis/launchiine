@@ -27,6 +27,37 @@ namespace {
     void check(bool pass, const std::string &what) {
         if (!pass) throw std::runtime_error(what + " at " + std::to_string(ms) + "ms");
     }
+    void verifyChunkedCache() {
+        files.clear();
+        writes.clear();
+        IconCache icons;
+        Bytes tga(18 + 128 * 128 * 4);
+        tga[2] = 2;
+        tga[12] = tga[14] = 128;
+        tga[16] = 32;
+        tga[17] = 40;
+        for (size_t i = 0; i < 999; ++i) {
+            tga[18] = uint8_t(i);
+            icons[gameId(i)] = IconBytes(tga);
+        }
+        FSUtils::failChunk = 2;
+        saveIconCache(icons);
+        assert(writes.empty() && FSUtils::chunks == 2 && loadIconCache().size() == 3);
+        FSUtils::failChunk = 0;
+        saveIconCache(icons);
+        assert(writes.size() == 1 && files[ICON_CACHE_FILE].size() == 65500438);
+        assert(FSUtils::largestChunk == 262144 && FSUtils::chunks == 250);
+        auto loaded = loadIconCache();
+        assert(loaded.size() == 999);
+        for (size_t i = 0; i < 999; ++i) {
+            tga[18] = uint8_t(i);
+            assert(loaded.at(gameId(i)).matches(tga));
+        }
+        files.clear();
+        writes.clear();
+        puts("999 icons PASS: 250 chunks, 256 KiB peak output buffer, failed write and full retry");
+    }
+
     // The worker should follow a moving selection, including a filtered view
     // that no longer shows every job. Change the view during a metadata read.
     void verifyPagePriority() {
@@ -108,6 +139,8 @@ namespace {
             warm.clear();
             check(survivor.size() == 22 && survivor.matches(Bytes(data.begin() + first, data.begin() + first + 22)), "last queued event must retain the cache bytes");
             check(!survivor.matches(Bytes(21, 0)), "different icon length");
+            const auto moved = std::move(survivor);
+            check(moved.size() == 22 && !survivor && !survivor.size() && !survivor.matches(Bytes(22, 0)), "moved view retained a dangling size");
         }
         data[first + 2] = 10;          // RLE is never used in sanitized entries
         data[first + stride + 13] = 8; // declared width exceeds both cache and TGA limits
@@ -133,6 +166,112 @@ namespace {
         writes.clear();
         saveIconCache(oversized);
         check(writes.empty() && data == valid, "unreadable oversized file replaced the existing cache");
+    }
+
+    // Simulate the uncompressed BGRA output of sanitizeTga. Each pixel
+    // records its source coordinates so we can verify in-place resampling.
+    Bytes testIcon(unsigned w, unsigned h) {
+        Bytes bytes(18 + 4 * w * h);
+        bytes[2] = 2;
+        bytes[12] = w;
+        bytes[13] = w >> 8;
+        bytes[14] = h;
+        bytes[15] = h >> 8;
+        bytes[16] = 32;
+        bytes[17] = 0x38;
+        for (unsigned i = 0; i < w * h; ++i) {
+            bytes[18 + i * 4] = i % w;
+            bytes[19 + i * 4] = i / w;
+            bytes[20 + i * 4] = i >> 16;
+            bytes[21 + i * 4] = 255 - (i % 256);
+        }
+        return bytes;
+    }
+
+    void verifyOversizedIcons() {
+        ms = counts = icons = 0;
+        files.clear();
+        scanLog.clear();
+        for (auto [w, h] : {std::pair{1u, 1024u}, {1024, 1}, {128, 128}, {129, 127}, {1024, 1024}}) {
+            customIcon = testIcon(w, h);
+            Bytes normalized;
+            check(readTitleIcon(gameId(0), "/meta", normalized), "custom title icon failed");
+            const auto width = std::max(1u, 128 * w / std::max(w, h));
+            const auto height = std::max(1u, 128 * h / std::max(w, h));
+            check(validCachedIcon(normalized.data(), normalized.size()), "resampled icon invalid");
+            check(normalized[12] == width && normalized[14] == height && normalized[17] == 0x38, "icon dimensions or origin changed");
+            check(normalized.capacity() <= 18 + 128 * 128 * 4, "small icon retained oversized backing storage");
+            for (unsigned y = 0; y < height; ++y) {
+                for (unsigned x = 0; x < width; ++x) {
+                    const auto sx = static_cast<unsigned>((x + .5) * w / width);
+                    const auto sy = static_cast<unsigned>((y + .5) * h / height);
+                    check(!std::memcmp(&normalized[18 + 4 * (y * width + x)], &customIcon[18 + 4 * (sy * w + sx)], 4), "source pixel or alpha corrupted");
+                }
+            }
+            // A previous release may have stored full-sized artwork. Parsing
+            // must still advance by its original length to locate the next ID.
+            const auto next = testIcon(1, 1);
+            saveIconCache({{gameId(0), IconBytes(customIcon)}, {gameId(1), IconBytes(next)}});
+            const auto warm = loadIconCache();
+            check(warm.at(gameId(0)).matches(normalized) && warm.at(gameId(1)).matches(next), "legacy cache lost or shifted icons");
+        }
+        files.clear();
+        active = [] { return Scenario{2, 2, 0}; };
+        for (int pass = 0; pass < 2; ++pass) {
+            ms = counts = 0;
+            writes.clear();
+            GameList loader;
+            check(loader.load() == 2, "missing custom title");
+            loader.pollEvents();
+            check(GuiImageData::live == 2 && loader.readyTitleCount() == 2, "custom artwork backlog stalled");
+            check(files.at(ICON_CACHE_FILE).size() == 4 + 2 * (12 + 18 + 128 * 128 * 4), "oversized icons persisted");
+            if (pass) check(writes.empty(), "same artwork rewrote cache");
+        }
+        active = {};
+        customIcon.clear();
+        check(!GuiImageData::live, "custom artwork leaked");
+    }
+
+    void verifyCacheBounds() {
+        files.clear();
+        auto &data = files[NAME_CACHE_FILE];
+        const auto id = titleIdText(gameId(0));
+        std::string records = id + "\tLegacy\tFull name\r\n" +
+            "000500001000000G\tbad id\tbad\n" +
+            id + "\t\tblank\n" + id + "\t" + std::string(sizeof(ACPMetaXml::shortname_en) + 1, 'X') + "\ttoo long\n" +
+            id + "\tEmbedded" + '\0' + "NUL\tbad\n" + id + "\tShort\t" + std::string(sizeof(ACPMetaXml::longname_en) + 1, 'Y') + "\n" +
+            id + "\tShort\tFull\t" + std::string(MAX_PRODUCT + 1, 'Z') + "\n" +
+            std::string(MAX_NAME_RECORD * 2, 'X') + "\n" + titleIdText(gameId(1)) + "\tNext\tLong\tProduct";
+        data.assign(records.begin(), records.end());
+        auto names = loadNameCache();
+        check(names.size() == 2 && names.at(gameId(0)).name == "Legacy" && names.at(gameId(0)).longName == "Full name" &&
+              names.at(gameId(1)).productCode == "Product", "invalid record poisoned nearby valid names");
+        data.resize(MAX_NAME_BYTES + 1);
+        check(loadNameCache().empty(), "oversized name cache loaded");
+        data.clear();
+
+        const IconBytes pixel(testIcon(1, 1));
+        IconCache icons;
+        names.clear();
+        for (size_t i = 0; i < MAX_CACHE_RECORDS; ++i) {
+            names[gameId(i)].name = "Test";
+            icons[gameId(i)] = pixel;
+        }
+        saveNameCache(names);
+        saveIconCache(icons);
+        const auto extra = titleIdText(gameId(MAX_CACHE_RECORDS)) + "\tExtra\t\n";
+        data.insert(data.end(), extra.begin(), extra.end());
+        auto &file = files.at(ICON_CACHE_FILE);
+        auto additional = Bytes(file.begin() + 4, file.begin() + 4 + 12 + pixel.size());
+        additional[0] ^= 1;
+        file.insert(file.end(), additional.begin(), additional.end());
+        check(loadNameCache().size() == MAX_CACHE_RECORDS && loadIconCache().size() == MAX_CACHE_RECORDS, "too many tiny cache entries loaded");
+        writes.clear();
+        names[gameId(MAX_CACHE_RECORDS)].name = "Extra";
+        icons[gameId(MAX_CACHE_RECORDS)] = pixel;
+        saveNameCache(names);
+        saveIconCache(icons);
+        check(writes.empty(), "unreadable cache replaced the existing file");
     }
 
     void verifyScanErrors() {
@@ -375,6 +514,9 @@ int main() {
         verifyPagePriority();
         verifyRenderBacklog();
         verifyDamagedIconCache();
+        verifyChunkedCache();
+        verifyOversizedIcons();
+        verifyCacheBounds();
         verifyScanErrors();
         verifyUsbStatus();
         verify({"seed", fullLog, fullLog, 0});
@@ -394,6 +536,7 @@ int main() {
         verify({"boundary-301", {300, 341, 0}, {301, 342, 0}});
         verify({"317-games", {7, 15, 0}, {317, 382, 0, true}});
         verify({"700-games", {7, 15, 0}, {700, 821, 0, true}});
+        verify({"1025-games", {7, 15, 0}, {1025, 1250, 16, true}});
         verify({"retry-at-90s", {7, 15, 0}, {43, 61, 0}, 90000});
         verify({"last-probe", {7, 15, 0}, {315, 374, 0}, 179999});
         verify({"temporary-regression", {7, 15, 0}, {65, 74, 0}, 0, -1, false, false, false, 2000, 60000});

@@ -59,7 +59,11 @@ namespace {
     }
 } // namespace
 
-CVideo::CVideo(int32_t forceTvScanMode, int32_t forceDrcScanMode) {
+// libgui increments frameCount after every VSync. Explicitly restart it
+// when the foreground changes and the allocator returns a used block.
+// Application enables both outputs only on frame zero.
+CVideo::CVideo(int32_t forceTvScanMode, int32_t forceDrcScanMode)
+    : frameCount(0), tvColorBuffer{}, tvDepthBuffer{}, drcColorBuffer{}, drcDepthBuffer{} {
     tvEnabled  = false;
     drcEnabled = false;
 

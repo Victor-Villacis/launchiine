@@ -39,6 +39,9 @@
 #include <proc_ui/procui.h>
 #include <sys/stat.h>
 #include <sysapp/launch.h>
+#ifdef LAUNCHIINE_CEMU_STRESS
+#include "../tests/CemuStress.h"
+#endif
 
 //! every screen is laid out in these units (see src/video/CVideo.cpp)
 static constexpr int32_t LAYOUT_WIDTH  = 1280;
@@ -180,7 +183,14 @@ bool Application::procUI() {
 
                 DEBUG_FUNCTION_LINE("Initialize video");
                 //! TV at the console's output resolution (up to 1080p), layout in 1280x720 units
+#ifdef LAUNCHIINE_CEMU_STRESS
+                // Model a foreground return with dirty allocator storage.
+                void *storage = ::operator new(sizeof(CVideo));
+                std::memset(storage, 0xa5, sizeof(CVideo));
+                video = new (storage) CVideo(-1, GX2_DRC_RENDER_MODE_SINGLE);
+#else
                 video = new CVideo(-1, GX2_DRC_RENDER_MODE_SINGLE);
+#endif
                 DEBUG_FUNCTION_LINE("Video size %i x %i", video->getTvWidth(), video->getTvHeight());
 
                 //! setup default Font (only once, see PROCUI_STATUS_RELEASE_FOREGROUND)
@@ -238,6 +248,10 @@ void Application::executeThread() {
         mainWindow->process(video);
         OSTime processDone = OSGetTime();
 
+#ifdef LAUNCHIINE_CEMU_STRESS
+        static CemuStress workload;
+        workload.step(*mainWindow);
+#else
         //! Read out inputs. While the software keyboard is open it reads the GamePad itself;
         //! a second VPADRead per frame would steal button presses from one of the two.
         const bool keyboardOpen = mainWindow->isKeyboardOpen();
@@ -256,6 +270,7 @@ void Application::executeThread() {
             //! update controller states
             mainWindow->update(i);
         }
+#endif
         OSTime inputDone = OSGetTime();
 
         //! start rendering DRC
@@ -274,6 +289,7 @@ void Application::executeThread() {
         if (video->getFrameCount() == 0) {
             video->tvEnable(true);
             video->drcEnable(true);
+            DEBUG_FUNCTION_LINE("Enabled TV and GamePad on first frame");
         }
 
         //! as last point update the effects as it can drop elements

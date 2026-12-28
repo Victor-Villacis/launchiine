@@ -183,6 +183,9 @@ private:
     std::deque<PendingEvent> renderQueue;
 
     std::atomic<bool> stopAsyncLoading{false};
+    // Render thread only. Count successfully decoded TGA inputs, not GPU memory.
+    uint32_t iconCount    = 0;
+    uint64_t iconBytes    = 0;
     size_t readyCount     = 0;
     uint32_t namesChanged = 0;
     std::atomic<bool> pausedLoading{false};

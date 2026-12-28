@@ -1,5 +1,6 @@
 #include "GameDb.h"
 #include "CatalogArchive.h"
+#include "CoverHeader.h"
 #include "CoverQueue.h"
 #include "GameDbMatch.h"
 #include "fs/FSUtils.h"
@@ -17,11 +18,13 @@
 #include <ctime>
 #include <future>
 #include <gd.h>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <nn/ac.h>
 #include <set>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 #include <zlib.h>
@@ -58,6 +61,10 @@ namespace {
     std::atomic<bool> incomplete{false};
     std::atomic<uint32_t> changeCounter{0};
     std::atomic<bool> stopRequested{false};
+    // Only one worker issues network requests. The render thread may cancel
+    // its current cover, never a catalog download, when selection changes.
+    std::string activeCover; // guarded by lock
+    std::atomic<bool> interruptCover{false};
     std::future<void> worker;
     bool networkFailed = false;
     bool connected     = false; // owned and released by the catalog worker
@@ -71,9 +78,9 @@ namespace {
     // lifetime scoped to the copy into a string or the decoded cover.
     using FileBuffer = std::unique_ptr<uint8_t[], decltype(&std::free)>;
 
-    FileBuffer loadBuffer(const char *path, uint32_t &size) {
+    FileBuffer loadBuffer(const char *path, uint32_t &size, uint32_t limit) {
         uint8_t *raw = nullptr;
-        auto result  = FSUtils::LoadFileToMem(path, &raw, &size);
+        auto result  = FSUtils::LoadFileToMem(path, &raw, &size, limit);
         FileBuffer bytes(raw, &std::free);
         if (result <= 0) {
             bytes.reset();
@@ -81,9 +88,9 @@ namespace {
         return bytes;
     }
 
-    bool loadFile(const char *path, std::string &out) {
+    bool loadFile(const char *path, std::string &out, uint32_t limit) {
         uint32_t size = 0;
-        auto bytes    = loadBuffer(path, size);
+        auto bytes    = loadBuffer(path, size, limit);
         if (!bytes) {
             return false;
         }
@@ -97,17 +104,19 @@ namespace {
     //! part (GameCube case: 136 mm front, 14 mm spine)
     std::shared_ptr<GameDb::Cover> jpegToCover(const std::string &jpeg, bool frontOnly = false) {
         using Image = std::unique_ptr<std::remove_pointer_t<gdImagePtr>, decltype(&gdImageDestroy)>;
-        bool png    = jpeg.size() > 4 && (uint8_t) jpeg[0] == 0x89 && jpeg[1] == 'P';
+        bool png    = false;
+        if (!CoverHeader::supported(jpeg, png)) return nullptr;
         Image image(png ? gdImageCreateFromPngPtr((int) jpeg.size(), (void *) jpeg.data()) : gdImageCreateFromJpegPtr((int) jpeg.size(), (void *) jpeg.data()), &gdImageDestroy);
         if (!image) {
             return nullptr;
         }
         int w = gdImageSX(image.get()), h = gdImageSY(image.get());
-        if (w <= 0 || h <= 0 || w > 8192 || h > 8192) {
+        if (!CoverHeader::fits(w, h)) {
             return nullptr;
         }
         if (frontOnly && w > h) {
             int frontW = w * 136 / 286;
+            if (!frontW) return nullptr;
             Image front(gdImageCreateTrueColor(frontW, h), &gdImageDestroy);
             if (!front) {
                 return nullptr;
@@ -118,6 +127,7 @@ namespace {
         }
         if (w > COVER_MAX_W) {
             int nh = h * COVER_MAX_W / w;
+            if (!nh || nh > COVER_MAX_H) return nullptr;
             Image scaled(gdImageCreateTrueColor(COVER_MAX_W, nh), &gdImageDestroy);
             if (!scaled) {
                 return nullptr;
@@ -162,7 +172,7 @@ namespace {
 
     std::shared_ptr<GameDb::Cover> loadCover(const std::string &path) {
         uint32_t size = 0;
-        auto buffer   = loadBuffer(path.c_str(), size);
+        auto buffer   = loadBuffer(path.c_str(), size, 8 + COVER_MAX_W * COVER_MAX_H * 2);
         if (!buffer || size <= 8 || memcmp(buffer.get(), "LCV1", 4) != 0) {
             return nullptr;
         }
@@ -201,22 +211,43 @@ namespace {
 
     // ---- cache file: "ID\ttitle\tsynopsis\tdeveloper\tpublisher\tyear\tgenre\tplayers\n" ----
 
-    std::string clean(const std::string &in) {
-        std::string out = in;
-        for (auto &c : out) {
-            if (c == '\t' || c == '\r') {
-                c = ' ';
-            } else if (c == '\n') {
-                c = '\x1F'; // keep line breaks of the synopsis
+    // Bound the number of nodes as well as bytes. Millions of tiny, valid
+    // rows otherwise fit in a file whose storage alone looks inexpensive.
+    constexpr size_t MAX_CACHE_RECORDS = 8192;
+    constexpr size_t MAX_INFO_ROW      = 64 * 1024;
+    constexpr size_t MAX_INFO_BYTES    = 16 * 1024 * 1024;
+    constexpr size_t MAX_MISS_ROW      = 64;
+    constexpr size_t MAX_MISS_BYTES    = 1024 * 1024;
+
+    // Apply the same limits on write, before growing the string or opening
+    // the old cache. Row limits exclude the newline, file limits include it.
+    bool appendRow(std::string &text, std::initializer_list<std::string_view> fields, char separator, size_t rowLimit, size_t fileLimit) {
+        if (!fields.size() || fields.size() - 1 > rowLimit || text.size() >= fileLimit) return false;
+        size_t bytes = fields.size() - 1;
+        for (auto field : fields) {
+            if (field.size() > rowLimit - bytes) return false;
+            bytes += field.size();
+        }
+        if (bytes >= fileLimit - text.size()) return false;
+        bool first = true;
+        for (auto field : fields) {
+            if (!first) text += separator;
+            first = false;
+            for (char c : field) {
+                if (c == '\t' || c == '\r') c = ' ';
+                if (c == '\n') c = '\x1F'; // preserve synopsis line breaks
+                text += c;
             }
         }
-        return out;
+        text += '\n';
+        return true;
     }
 
     std::vector<std::string> splitTabs(const std::string &line) {
         std::vector<std::string> fields;
         size_t start = 0;
         while (true) {
+            if (fields.size() == 9) return {}; // never expand a damaged row into unbounded strings
             size_t tab = line.find('\t', start);
             fields.push_back(line.substr(start, tab == std::string::npos ? std::string::npos : tab - start));
             if (tab == std::string::npos) {
@@ -229,14 +260,18 @@ namespace {
 
     void loadCache(std::map<std::string, GameDb::Info> &out) {
         std::string text;
-        if (!loadFile(CACHE_FILE, text)) {
+        if (!loadFile(CACHE_FILE, text, MAX_INFO_BYTES)) {
             return;
         }
         size_t pos = 0;
-        while (pos < text.size()) {
+        while (pos < text.size() && !stopRequested && out.size() + misses.size() < MAX_CACHE_RECORDS) {
             size_t end = text.find('\n', pos);
             if (end == std::string::npos) {
                 end = text.size();
+            }
+            if (end - pos > MAX_INFO_ROW) {
+                pos = end + 1;
+                continue;
             }
             std::string line = text.substr(pos, end - pos);
             pos              = end + 1;
@@ -258,14 +293,15 @@ namespace {
     }
 
     void saveCache(const std::map<std::string, GameDb::Info> &data) {
+        if (data.size() > MAX_CACHE_RECORDS || misses.size() > MAX_CACHE_RECORDS - data.size()) return;
         std::string text;
         for (const auto &miss : misses) {
-            text += "missing\t" + miss.first + "\t" + std::to_string((long long) miss.second) + "\n";
+            if (!appendRow(text, {"missing", miss.first, std::to_string((long long) miss.second)}, '\t', MAX_INFO_ROW, MAX_INFO_BYTES)) return;
         }
-        for (auto const &x : data) {
+        for (const auto &x : data) {
             const auto &i = x.second;
-            text += x.first + "\t" + clean(i.title) + "\t" + clean(i.synopsis) + "\t" + clean(i.developer) + "\t" + clean(i.publisher) + "\t" +
-                    clean(i.year) + "\t" + clean(i.genre) + "\t" + clean(i.players) + "\t" + i.tdbId + "\n";
+            if (!appendRow(text, {x.first, i.title, i.synopsis, i.developer, i.publisher, i.year, i.genre, i.players, i.tdbId},
+                           '\t', MAX_INFO_ROW, MAX_INFO_BYTES)) return;
         }
         FSUtils::CreateSubfolder(DIR_PATH);
         if (FSUtils::saveBufferToFile(CACHE_FILE, (void *) text.data(), text.size()) != (int32_t) text.size()) {
@@ -276,9 +312,10 @@ namespace {
 
     // ---- network ----
 
+    template<size_t Limit>
     size_t onData(char *data, size_t size, size_t count, void *user) {
         auto *out = (std::string *) user;
-        if (size == 0 || count > (32 * 1024 * 1024 - out->size()) / size) {
+        if (size == 0 || out->size() >= Limit || count > (Limit - out->size()) / size || stopRequested || interruptCover) {
             return 0;
         }
         out->append(data, size * count);
@@ -286,7 +323,7 @@ namespace {
     }
 
     int onProgress(void *, double, double, double, double) {
-        return stopRequested ? 1 : 0;
+        return stopRequested || interruptCover ? 1 : 0;
     }
 
     bool networkUp() {
@@ -322,7 +359,7 @@ namespace {
         if (status != nullptr) {
             *status = 0;
         }
-        if (stopRequested || !networkUp()) {
+        if (stopRequested || interruptCover || !networkUp()) {
             return false;
         }
         CURL *curl = curl_easy_init();
@@ -332,7 +369,7 @@ namespace {
         }
         out.clear();
         curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
-        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, onData);
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, status ? onData<8 * 1024 * 1024> : onData<32 * 1024 * 1024>);
         curl_easy_setopt(curl, CURLOPT_WRITEDATA, &out);
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, onProgress);
@@ -350,6 +387,7 @@ namespace {
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
         curl_easy_cleanup(curl);
         DEBUG_FUNCTION_LINE_VERBOSE("GET %s -> curl %d, HTTP %ld, %d bytes", url.c_str(), (int) res, httpCode, (int) out.size());
+        if (stopRequested || interruptCover) return false;
         if (status != nullptr) {
             *status = res == CURLE_OK ? httpCode : 0;
         }
@@ -362,7 +400,7 @@ namespace {
     }
 
     bool getArchive(const char *path, const std::string &url, std::string &zip) {
-        return loadFile(path, zip) || download(url, zip);
+        return loadFile(path, zip, 64 * 1024 * 1024) || download(url, zip);
     }
 
     // The callback builds provisional matches only. Publish after the final
@@ -508,14 +546,18 @@ namespace {
 
     void loadMissingCovers(int64_t now) {
         std::string text;
-        if (!loadFile(MISSING_COVERS_FILE, text)) {
+        if (!loadFile(MISSING_COVERS_FILE, text, MAX_MISS_BYTES)) {
             return;
         }
         size_t pos = 0, kept = 0;
-        while (pos < text.size()) {
+        while (pos < text.size() && !stopRequested && coverNotOnServer.size() < MAX_CACHE_RECORDS) {
             size_t end = text.find('\n', pos);
             if (end == std::string::npos) {
                 end = text.size();
+            }
+            if (end - pos > MAX_MISS_ROW) {
+                pos = end + 1;
+                continue;
             }
             std::string line = text.substr(pos, end - pos);
             pos              = end + 1;
@@ -534,11 +576,10 @@ namespace {
     }
 
     void saveMissingCovers() {
+        if (coverNotOnServer.size() > MAX_CACHE_RECORDS) return;
         std::string text;
-        char line[64];
-        for (auto &entry : coverNotOnServer) {
-            snprintf(line, sizeof(line), " %lld\n", (long long) entry.second);
-            text += entry.first + line;
+        for (const auto &entry : coverNotOnServer) {
+            if (!appendRow(text, {entry.first, std::to_string((long long) entry.second)}, ' ', MAX_MISS_ROW, MAX_MISS_BYTES)) return;
         }
         FSUtils::CreateSubfolder(COVER_DIR);
         if (FSUtils::saveBufferToFile(MISSING_COVERS_FILE, (void *) text.data(), text.size()) != (int32_t) text.size()) {
@@ -576,9 +617,7 @@ namespace {
         kinds.push_back("cover");
         for (const char *kind : kinds) {
             for (auto &r : regions) {
-                if (stopRequested) {
-                    return nullptr;
-                }
+                if (stopRequested || interruptCover) return nullptr;
                 std::string data;
                 long status = 0;
                 if (download(std::string(wii ? WII_COVER_URL : COVER_URL) + kind + "/" + r + "/" + id + (wii ? ".png" : ".jpg"), data, &status)) {
@@ -597,7 +636,7 @@ namespace {
                 }
             }
         }
-        notOnServer = !stopRequested;
+        notOnServer = !stopRequested && !interruptCover;
         return nullptr;
     }
 
@@ -721,6 +760,8 @@ namespace {
                     library.swap(pendingGames);
                     refreshing = true;
                     force      = std::exchange(forceRefresh, false);
+                } else {
+                    activeCover = key;
                 }
             }
 
@@ -732,8 +773,14 @@ namespace {
             } else {
                 auto image = resolveCover(coverSource(data, key));
                 std::lock_guard<std::mutex> guard(lock);
-                covers.publish(key, std::move(image));
-                changeCounter++;
+                activeCover.clear();
+                const bool cancelled = interruptCover.exchange(false);
+                // A superseded request has no result. Treating it as missing
+                // would hide valid artwork until a restart or manual refresh.
+                if (image || !cancelled) {
+                    covers.publish(key, std::move(image));
+                    changeCounter++;
+                }
             }
         }
         if (connected) {
@@ -777,6 +824,7 @@ void GameDb::submit(const std::vector<std::pair<std::string, std::string>> &game
         std::lock_guard<std::mutex> guard(lock);
         pendingGames.swap(next);
         forceRefresh |= force;
+        if (!activeCover.empty()) interruptCover = true;
     }
     if (!worker.valid()) {
         stopRequested = false;
@@ -849,6 +897,7 @@ GameDb::CoverState GameDb::getCover(const std::string &id, std::shared_ptr<const
     if (request.state == CoverState::Ready) {
         ++memoryHits;
     } else if (request.wakeWorker) {
+        if (!activeCover.empty() && activeCover != id) interruptCover = true;
         wake.notify_one();
     }
     return request.state;

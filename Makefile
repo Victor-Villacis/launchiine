@@ -52,6 +52,17 @@ ifeq ($(VERBOSE),1)
 CFLAGS	+=	-DVERBOSE_LOG
 endif
 
+# Synthetic menu workload for the isolated Cemu test profile only. Never
+# reuse test objects or leave a test executable at the release path.
+ifeq ($(CEMU_STRESS),1)
+ifneq ($(strip $(LAUNCHIINE_TAG)),)
+$(error CEMU_STRESS cannot be used for a release)
+endif
+TARGET := cemu-stress
+BUILD := build-cemu-stress
+CFLAGS += -DLAUNCHIINE_CEMU_STRESS
+endif
+
 CXXFLAGS	:= $(CFLAGS)
 
 ASFLAGS	:=	-g $(ARCH)

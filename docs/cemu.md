@@ -92,6 +92,50 @@ python3 tests/cemu.py verify "$trial" --layout rows --count 315 --audio both
 
 A recovery pass checks that the console selected Classic, suppressed audio and cleared both markers without changing the prepared preferences or theme. The second pass checks normal startup. Leave the original-menu shortcut for the physical console.
 
+## Stress the live menu
+
+Use a separate portable profile as above, with the network blocked. The test build disables normal controller input and drives the menu directly on its render thread. **Never install or ship `cemu-stress.rpx`.** Its build directory and executable are separate from the ordinary `men.rpx`. A tagged build refuses this option.
+
+```sh
+make CEMU_STRESS=1
+trial="$HOME/Launchiine-stress-999"
+options=(--layout covers --theme midnight --count 999 --grid-on-tv --typeface atkinson --audio both --stress)
+python3 -B tests/cemu.py prepare "$trial" --rpx cemu-stress.rpx "${options[@]}"
+# Put a separate portable Cemu copy in the new folder and run the wrapped menu.
+"$trial/Cemu.app/Contents/MacOS/Cemu" -m "$trial/portable/mlc01" -g "$trial/launch/code/men.rpx"
+# Wait for Stress PASS in portable/log.txt before closing Cemu.
+python3 -B tests/cemu.py verify "$trial" "${options[@]}"
+```
+
+The profile contains 999 distinct full-size icons and 999 synthetic covers. Keep the emulator in the foreground. This Mac can throttle background rendering severely. Completion depends on rendered frames, so use the log instead of a fixed timer. The driver poisons the video object's storage before construction, checks the synthetic wrapper and last selection, then exercises ten rounds of 300 rendered frames. It sends GamePad X, ZL, ZR and B through the normal menu update path. Selection jumps and query changes use the launcher's own actions. It never presses Start, requests a handoff or simulates a physical controller or software keyboard.
+
+The verifier requires 400 alternating screen changes, 40 dialog cycles, 200 jumps, 80 query changes, consistent focus, stable settled resource reference counts, more disk hits than the 48-cover capacity and every timing sample. It rejects a partial run even when every cached ID is present. The first opening includes decoding the panel. Compare subsequent opens separately. The frame windows measure work before VSync, including the driver. Image and sound reference counts cover the resource manager. They cannot detect every possible leak in libgui, Cemu or a GPU driver.
+
+## Repeat with the ordinary beta
+
+Prepare a fresh profile with `men.rpx`, omitting `--stress`. Verify the first run, start again and add `--warm` **only** to the second verification. Check both screens manually. Normal verification rejects a stress executable, uncleared startup markers, missing display initialization and incomplete icon uploads. Warm verification additionally requires a complete accepted cache and no rewrites.
+
+To exercise a damaged cache, prepare a fresh 301-title profile and use this command **before its first start**. Set `trial` to that disposable profile. It creates new, malformed records only and refuses to replace existing files.
+
+```sh
+python3 - "$trial" <<'PYTHON'
+from pathlib import Path
+import struct, sys
+root = Path(sys.argv[1])
+assert (root / "launch/code/men.rpx").is_file()
+assert (root / "portable/mlc01/usr/title/00050000/fa00012d/meta/iconTex.tga").is_file()
+prefs = root / "portable/sdcard/wiiu/launchiine"
+with (prefs / "icons.bin").open("xb") as f:
+    f.write(b"LIC1" + struct.pack(">QI", 0x00050000FA000001, 0xffffffff))
+with (prefs / "names.txt").open("xb") as f:
+    f.write(b"invalid\trow\n")
+PYTHON
+```
+
+Look for one rejected icon and all 301 regenerated icons. Verify all names and IDs. Run a no-match search here to check the empty state independently of discovery.
+
 ## What still needs a Wii U
+
+In the macOS test runs, Cemu 2.6 reported unsupported calls including `GX2SetTVEnable`, `GX2SetDRCEnable`, `WPADEnableURCC` and `WPADEnableWiiRemote`. The first-frame log verifies that the launcher reached the display requests. The captures verify what Cemu drew in each window. Check actual display power, controller pairing, foreground return and audio on the console.
 
 [Cemu builds a virtual title list](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/IOSU/legacy/iosu_mcp.cpp#L27-L86) and reports its entries as internal storage. Its [device implementation](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/OS/libs/coreinit/coreinit_MCP.cpp#L283-L322) omits Wii U USB storage. The emulator also lacks some controller, account and network calls. A Cemu pass says nothing about the real drive, licenses, Aroma boot, plugin restoration, game handoff, console audio or device frame rates. Run the [physical console checks](usb-startup.md#console-checks-before-release) before release.

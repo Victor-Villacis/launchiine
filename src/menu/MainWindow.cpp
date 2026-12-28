@@ -56,8 +56,7 @@ MainWindow::MainWindow(int32_t w, int32_t h)
     : width(w), height(h) {
     for (int32_t i = 0; i < 4; i++) {
         std::string filename = "player" + std::to_string(i + 1) + "_point.png";
-        pointerImgData[i]    = Resources::GetImageData(filename.c_str());
-        pointerImg[i]        = new GuiImage(pointerImgData[i]);
+        pointerImg[i]        = children.make<GuiImage>(children.texture(filename.c_str()));
         pointerImg[i]->setScale(1.5f);
         pointerValid[i] = false;
     }
@@ -106,15 +105,14 @@ void MainWindow::setupUserButton() {
     }
 
     //! a framed tile with the Mii, like the user icon of the Wii U Menu
-    userFrameData  = Resources::GetImageData("userFrame.png");
-    userFrameImage = new GuiImage(userFrameData);
+    auto *userFrameImage = children.make<GuiImage>(children.texture("userFrame.png"));
     userFrameImage->setScale(1.0f / 1.5f); // 1.5x texture for 1080p
-    userButton = new GuiButton(userFrameImage->getWidth() / 1.5f, userFrameImage->getHeight() / 1.5f);
+    auto *userButton = children.make<GuiButton>(userFrameImage->getWidth() / 1.5f, userFrameImage->getHeight() / 1.5f);
     userButton->setImage(userFrameImage);
     if (!account->miiTga.empty()) {
-        userMiiData = new GuiImageData(account->miiTga.data(), account->miiTga.size(), GX2_TEX_CLAMP_MODE_MIRROR);
+        userMiiData = std::make_unique<GuiImageData>(account->miiTga.data(), account->miiTga.size(), GX2_TEX_CLAMP_MODE_MIRROR);
         if (userMiiData->getTexture()) {
-            userMiiImage = new GuiImage(userMiiData);
+            auto *userMiiImage = children.make<GuiImage>(userMiiData.get());
             userMiiImage->setScale(0.68f);
             userMiiImage->setAlignment(ALIGN_CENTER | ALIGN_MIDDLE);
             userButton->setIcon(userMiiImage);
@@ -131,13 +129,12 @@ void MainWindow::setupUserButton() {
     userButton->clicked.connect(this, &MainWindow::OnUserButtonClicked);
     //! alignment is relative to the parent: without a full screen frame the button would
     //! sit in the middle of the screen
-    userFrame = new GuiFrame(width, height);
+    auto *userFrame = new GuiFrame(width, height);
     userFrame->append(userButton);
 
     //! like the Wii U Menu's badge for a linked online account (own design, not a network logo)
     if (account->isNetwork) {
-        onlineBadgeData  = Resources::GetImageData("onlineBadge.png");
-        onlineBadgeImage = new GuiImage(onlineBadgeData);
+        auto *onlineBadgeImage = children.make<GuiImage>(children.texture("onlineBadge.png"));
         onlineBadgeImage->setScale(1.0f / 1.5f);
         onlineBadgeImage->setAlignment(ALIGN_LEFT | ALIGN_TOP);
         onlineBadgeImage->setPosition(userButton->getOffsetX() + userButton->getWidth() - 30.0f, userButton->getOffsetY() + 6.0f);
@@ -272,10 +269,6 @@ MainWindow::~MainWindow() {
         auto *element = drcElements.back();
         remove(element);
         delete element;
-    }
-    for (int32_t i = 0; i < 4; i++) {
-        delete pointerImg[i];
-        Resources::RemoveImageData(pointerImgData[i]);
     }
 
     delete keyboardInstance;
@@ -574,42 +567,40 @@ namespace {
 
 void MainWindow::setupSwapButton() {
     //! GamePad: round button top right (textures 1.5x)
-    swapData  = Resources::GetImageData("swapButton.png");
-    swapImage = new GuiImage(swapData);
+    auto *swapImage = children.make<GuiImage>(children.texture("swapButton.png"));
     swapImage->setScale(1.0f / 1.5f);
-    swapButton = new GuiButton(swapImage->getWidth() / 1.5f, swapImage->getHeight() / 1.5f);
+    auto *swapButton = children.make<GuiButton>(swapImage->getWidth() / 1.5f, swapImage->getHeight() / 1.5f);
     swapButton->setImage(swapImage);
     swapButton->setAlignment(ALIGN_RIGHT | ALIGN_TOP);
     swapButton->setPosition(-6, 2);
     swapButton->setTrigger(&swapTouchTrigger);
     swapButton->setEffectGrow();
     swapButton->clicked.connect(this, &MainWindow::OnSwapButtonClicked);
-    swapFrame = new GuiFrame(width, height);
+    auto *swapFrame = new GuiFrame(width, height);
     swapFrame->append(swapButton);
 
     //! small round badge with the button, on the switch button's lower right edge
-    badgeData = Resources::GetImageData("buttonBadge.png");
-    swapFrame->append(makeBadge(badgeImage, badgeText, ALIGN_RIGHT | ALIGN_TOP, -2, -64));
+    auto *badgeData = children.texture("buttonBadge.png");
+    swapFrame->append(makeBadge(badgeData, badgeText, ALIGN_RIGHT | ALIGN_TOP, -2, -64));
     appendDrc(swapFrame);
 
     //! TV: corner piece bottom right while the grid is on the TV (a hint for the X button)
-    swapTvData  = Resources::GetImageData("swapTvCorner.png");
-    swapTvImage = new GuiImage(swapTvData);
+    auto *swapTvImage = children.make<GuiImage>(children.texture("swapTvCorner.png"));
     swapTvImage->setScale(1.0f / 1.5f);
     swapTvImage->setAlignment(ALIGN_RIGHT | ALIGN_BOTTOM);
     swapTvFrame = new GuiFrame(width, height);
     swapTvFrame->append(swapTvImage);
-    swapTvFrame->append(makeBadge(badgeTvImage, badgeTvText, ALIGN_RIGHT | ALIGN_BOTTOM, -10, 10));
+    swapTvFrame->append(makeBadge(badgeData, badgeTvText, ALIGN_RIGHT | ALIGN_BOTTOM, -10, 10));
 }
 
-GuiFrame *MainWindow::makeBadge(GuiImage *&image, GuiText *&text, int32_t alignment, float x, float y) {
-    auto *frame = new GuiFrame(36, 36);
+GuiFrame *MainWindow::makeBadge(GuiImageData *badgeData, GuiText *&text, int32_t alignment, float x, float y) {
+    auto *frame = children.make<GuiFrame>(36, 36);
     frame->setAlignment(alignment);
     frame->setPosition(x, y);
-    image = new GuiImage(badgeData);
+    auto *image = children.make<GuiImage>(badgeData);
     image->setScale(1.0f / 1.5f);
     image->setAlignment(ALIGN_CENTER | ALIGN_MIDDLE);
-    text = new GuiText(badgeWiiRemote ? "1" : "X", 22, Theme::textMuted());
+    text = children.make<GuiText>(badgeWiiRemote ? "1" : "X", 22, Theme::textMuted());
     text->setAlignment(ALIGN_CENTER | ALIGN_MIDDLE);
     text->setPosition(0, 1);
     frame->append(image);
@@ -954,7 +945,7 @@ void MainWindow::openListMenu(const std::string &title, MenuActions actions, int
     menuActions = std::move(actions).page(selection, [this, title](MenuActions all, int32_t row) {
         openListMenu(title, std::move(all), row);
     });
-    listMenu    = new ListMenuFrame(width, height, title, menuActions, selection);
+    listMenu    = new ListMenuFrame(width, height, title, menuActions, selection, children.dialogImages());
     listMenu->setBackKey(Controllers::get(lastWpadChannel).key(Controllers::Button::B));
     listMenu->optionChosen.connect(this, &MainWindow::OnListMenuChosen);
     listMenu->cancelled.connect(this, &MainWindow::OnListMenuCancelled);

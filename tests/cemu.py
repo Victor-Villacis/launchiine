@@ -115,6 +115,12 @@ def cover_indices(count):
     return range(max(0, ((count - 1) // 15 - 1) * 15) + 1, count + 1)
 
 
+def posters_for(args):
+    if getattr(args, "stress", False):
+        return range(1, args.count + 1)
+    return cover_indices(args.count)
+
+
 def prepare(args):
     if not args.rpx.is_file() or args.rpx.suffix.lower() != ".rpx":
         raise ValueError("Expected a built men.rpx")
@@ -155,10 +161,45 @@ def prepare(args):
     if args.layout == "covers":
         (prefs / "gamedb8.txt").write_text(metadata(args.count))
         (prefs / "covers").mkdir()
-        for i in cover_indices(args.count):
+        for i in posters_for(args):
             (prefs / "covers" / f"Z{i:03d}.lcv").write_bytes(poster(i))
     print(f"Prepared {args.count} display-only fixtures in {args.root}")
     print("RPX SHA-256", hashlib.sha256(args.rpx.read_bytes()).hexdigest())
+
+
+def check_workload(log, tv):
+    """Require completed render-thread actions, independent of title discovery."""
+    if "Stress FAIL" in log or log.count("Stress begin") != 1 or log.count("Cemu stress build, synthetic input only") != 1:
+        raise ValueError("Missing or failed stress driver")
+    results = re.findall(
+        r"Stress round=(\d+) frames=(\d+) mean_us=(\d+) peak_us=(\d+) slow=(\d+) "
+        r"images=(\d+) sounds=(\d+) disk=(\d+)", log)
+    if len(results) != 10 or log.count("Stress PASS swaps=400 dialogs=40 queries=80 jumps=200") != 1:
+        raise ValueError("Incomplete stress workload")
+    refs = set()
+    previous = 0
+    for i, row in enumerate(results, 1):
+        index, frames, mean, peak, slow, images, sounds, disk = map(int, row)
+        if (index != i or frames != 300 or not 0 < mean <= peak or slow > frames or
+                bool(slow) != (peak > 20000) or not images or disk < previous):
+            raise ValueError("Invalid frame or resource sample")
+        previous = disk
+        refs.add((images, sounds))
+    if len(refs) != 1:
+        raise ValueError("Image or sound references grew or changed")
+    # Independently verify output orientation. A printed counter cannot prove
+    # that any screen ever changed, or that the correct view was restored.
+    sequence = re.findall(r"Icon grid on the (TV|GamePad)", log.split("Stress begin")[1])
+    if sequence != (["GamePad", "TV"] if tv else ["TV", "GamePad"]) * 200:
+        raise ValueError("Incorrect or missing screen swaps")
+    if previous <= 48:
+        raise ValueError("Cover workload did not exceed memory cache capacity")
+    opens = re.findall(r"Stress dialog (\d+) open_us=(\d+)", log)
+    if [int(i) for i, _ in opens] != list(range(1, 41)):
+        raise ValueError("Missing dialog opening measurements")
+    times = [int(t) for _, t in opens]
+    print(f"First dialog {times[0]} us, median repeat {sorted(times[1:])[19]} us.")
+    print(f"Menu stress PASS over 3000 frames, {previous} disk hits, {images} image and {sounds} sound references.")
 
 
 def verify(args):
@@ -170,12 +211,22 @@ def verify(args):
         "Loaded module 'men'", "CPU-Mode: 1 (gameprofile)", "Starting launchiine",
     )
     prefs = portable / "sdcard/wiiu/launchiine"
+    expected += ("Enabled TV and GamePad on first frame", "Menu first frame at ",
+                 "Menu first successful scan observed at ",
+                 f"Details ready: {args.count} titles, {args.count} textures, {args.count * len(icon(1))} TGA bytes")
+    if getattr(args, "stress", False):
+        check_workload(log, getattr(args, "grid_on_tv", False))
+    elif "Cemu stress build" in log or "Stress begin" in log or "Stress FAIL" in log:
+        raise ValueError("Test executable used for a normal run")
+    if getattr(args, "warm", False):
+        size = 4 + args.count * (len(icon(1)) + 12)
+        expected += (f"Loaded {args.count} cached icons, rejected 0 (shared {size} bytes)",)
+        if re.search(r"Saved [0-9]+ (?:names|icons) to the cache", log):
+            raise ValueError("Unexpected warm-cache rewrite")
     if args.recovery:
         expected += ("Recovery mode after two incomplete starts", "Menu layout: classic")
         if (prefs / "theme.txt").read_text() != args.theme + "\n":
             raise ValueError("Recovery changed the selected theme")
-        if any((prefs / f"startup-{n}.pending").exists() for n in (1, 2)):
-            raise ValueError("The successful recovery did not clear its startup markers")
     else:
         expected += (f"Theme: {args.theme}", f"Last title: {FIRST + args.count - 1:016X}")
         if "Recovery mode after two incomplete starts" in log:
@@ -189,6 +240,8 @@ def verify(args):
         expected += ("Icon grid on the TV",)
         if (prefs / "screens.txt").read_text() != "gridOnTv=1\ntvInfo=1\n":
             raise ValueError("Saved screen preference changed")
+    if any((prefs / f"startup-{n}.pending").exists() for n in (1, 2)):
+        raise ValueError("Menu has not cleared its startup markers")
     for message in expected:
         if message not in log:
             raise ValueError("Missing startup evidence for " + message)
@@ -201,7 +254,7 @@ def verify(args):
     if args.layout == "covers":
         if (prefs / "gamedb8.txt").read_text() != metadata(args.count):
             raise ValueError("The offline cover catalog changed")
-        for i in cover_indices(args.count):
+        for i in posters_for(args):
             if (prefs / "covers" / f"Z{i:03d}.lcv").read_bytes() != poster(i):
                 raise ValueError(f"Corrupt synthetic cover {i}")
     audio = "off" if args.recovery else args.audio
@@ -267,8 +320,16 @@ if __name__ == "__main__":
     parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")
     parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
     parser.add_argument("--typeface", choices=("automatic", "classic", "atkinson"))
+    parser.add_argument("--stress", action="store_true",
+                        help="Use the isolated 999-title stress build, with every poster present")
+    parser.add_argument("--warm", action="store_true",
+                        help="Require an intact icon cache and no metadata rewrites on a repeat run")
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
+    if options.stress and (options.count != 999 or options.layout != "covers" or options.pin or options.recovery):
+        parser.error("Stress needs --layout covers --count 999 without a pinned query or recovery")
+    if options.warm and options.action != "verify":
+        parser.error("Use --warm only for repeat-run verification")
     if not 1 <= options.count <= 999:
         parser.error("Count must be 1–999 for the three-digit icons")
     try:

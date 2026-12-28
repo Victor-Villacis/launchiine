@@ -20,12 +20,13 @@ public:
         length           = owner->size();
     }
 
-    explicit operator bool() const { return length != 0; }
+    explicit operator bool() const { return size() != 0; }
     const uint8_t *data() const { return bytes.get(); }
-    size_t size() const { return length; }
+    // Moving a shared_ptr clears its owner but leaves the scalar length.
+    size_t size() const { return bytes ? length : 0; }
 
     bool matches(const std::vector<uint8_t> &image) const {
-        return image.size() == length && std::equal(image.begin(), image.end(), data());
+        return image.size() == size() && std::equal(image.begin(), image.end(), data());
     }
 
 private:

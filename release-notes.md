@@ -7,6 +7,13 @@
 - Open **ZR → Previous game** to check another recent game's ID and location before starting. Save and close the running game via HOME first.
 - Share validated icon cache bytes, load only needed Mii portraits and signal background jobs to finish together. Disabling Grid animation now skips the homebrew splash. Console timings and real app launches still need [hardware validation](https://github.com/Victor-Villacis/launchiine/blob/master/docs/usb-startup.md#system-shortcuts-and-switching).
 
+### Stability and large libraries
+
+- Prevent blank pages after a long jump or filter change. Reset video state on foreground return and skip offscreen grid columns.
+- Bound large artwork and catalog records, prioritize the newly selected cover and stream icon-cache writes through at most 256 KiB of working memory.
+- Reuse the common dialog panels after the first open and release the menu's child controls and shared image references on shutdown.
+- Keep the automated Cemu workload separate from the normal menu and helper. It uses only synthetic titles and never starts a game.
+
 ## Search and readability beta
 
 - Press **+** to search by name or initials and again to edit. Use **ZR** in results to change platform, storage or sort order. Tap **Clear** or press **B** to leave.

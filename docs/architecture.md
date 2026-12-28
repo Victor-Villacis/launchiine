@@ -102,6 +102,24 @@ The [art generator](../tools/themes/build.mjs) emits PNGs into the flat `data/im
 
 Keep texture names unique, with C-compatible stems. The build compares the complete resource table with the ignored `src/resources/filelist.h`. It catches case-insensitive filename collisions and updates the header even for a single rename. Use `tests/run.sh covers` with libgd to decode every embedded theme PNG, check background opacity and verify that selection overlays leave the icon centers transparent. Run `tests/run.sh menu` and `tests/run.sh theme` for navigation and interrupted preference saves.
 
+## Stress and regression checks
+
+| Failure or cost | Guard | How to exercise it |
+| --- | --- | --- |
+| Returning to the foreground with recycled video memory | Initialize the frame counter and color and depth buffers at construction. Log display enablement. | [Cemu stress build](cemu.md#stress-the-live-menu) begins with nonzero storage. All profiles require first-frame evidence. |
+| Empty view after leaving a late page | [GridViewport](../src/gui/GridViewport.h) snaps on layout changes and culls offscreen columns while scrolling. | `tests/run.sh picker` checks 274 pages, 500 layout changes, pointer edges and interrupted movement. |
+| Lost widget owners and duplicated dialog work | [ScreenElements](../src/menu/ScreenElements.h) owns the controls and their texture references. Six panel textures are acquired on demand and shared through the current theme session. | `tests/run.sh menu` repeats ownership teardown and texture reuse. The Cemu driver times dialog opens and checks settled references. |
+| Huge custom icons, invalid names and interrupted cache output | Fit custom images inside 128 × 128. Bound records, preserve complete records on truncated input and stream output through an aligned 256 KiB buffer. | `tests/run.sh startup` covers malformed and oversized inputs, partial writes, unchanged warm launches and byte comparisons for 999 icons. |
+| Selected art delayed by stale prefetch | Cancel the superseded artwork transfer without marking the interrupted item missing. | `tests/run.sh catalog` pauses a transfer, changes selection, checks local artwork and retries. Also run `tests/run.sh threaded`. |
+| Cache expansion and invalid image sizes | Check both node and byte limits. Reject implausible [image dimensions](../src/game/CoverHeader.h) before decoding. | `tests/run.sh catalog` and `tests/run.sh covers` check tiny records, row and file overflow, JPEG and PNG data, and ownership after 3,840 cover replacements. |
+| Title discovery mistaken for rendered UI | Verify startup markers, matching textures and view changes separately. | `python3 -B tests/test_cemu.py` includes incomplete workloads, a stress binary in a normal profile and inconsistent counters. |
+
+The icon writer keeps the LIC1 format and its existing 64 MiB file limit. The limit applies to a reusable cache, independent of the number of installed games. An interrupted write can leave a partial cache. The next load retains valid complete records and fills gaps from the scanned titles. Oversized metadata is ignored before creating unbounded collections. The loader accepts up to 8,192 records per cache. GameTDB shares that count between positive and negative matches and separately caps missing artwork.
+
+The 999-title fixture contains 65,488,446 bytes of TGA data and 65,500,438 bytes of serialized icon cache. The writer uses at most 262,144 bytes of output working space instead of another full cache. This excludes the input icons, textures, file-system buffers and driver allocations. Process footprint includes the emulator, graphics stack and caches. Use Linux LeakSanitizer on the host tests to check reachable object lifetime alongside the menu counters. Only on-console testing can measure console memory traffic and physical device latency.
+
+Run `CXX=clang++ tests/run.sh cache_benchmark` for a host-only timing sample. It builds with optimization, discards two warm-ups and measures 100 copies and parses of an in-memory 999-icon file. The median and nearest-rank p95 exclude cache construction, result validation and destruction. The reported GiB/s divides serialized input size by median elapsed time. Do not use it to infer memory bus speed, SD throughput, console FPS or boot time. Measurements are informational. The regular sanitizer suites check correctness separately.
+
 ## Refactoring practice
 
 Write a test for the current behavior first. Make a focused change, run the relevant check and keep behavior changes identifiable in review. [Refactoring.Guru on incremental changes](https://refactoring.guru/refactoring/how-to)

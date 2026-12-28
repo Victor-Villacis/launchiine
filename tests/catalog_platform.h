@@ -17,7 +17,8 @@
 namespace Fixture {
     std::map<std::string, std::string> files;
     std::mutex fileLock;
-    std::atomic<unsigned> requests{0};
+    std::atomic<unsigned> requests{0}, cancellations{0};
+    std::atomic<unsigned> allocations{0}, oversized{0};
     std::atomic<bool> pause{false}, waiting{false}, offline{false};
 
     std::string read(const std::string &path) {
@@ -35,11 +36,14 @@ namespace Fixture {
 namespace FSUtils {
     void CreateSubfolder(const char *) {}
 
-    int32_t LoadFileToMem(const char *path, uint8_t **out, uint32_t *size) {
+    int32_t LoadFileToMem(const char *path, uint8_t **out, uint32_t *size, uint32_t maxBytes = 64 * 1024 * 1024) {
         auto data = Fixture::read(path);
-        if (data.empty()) {
-            return -1;
+        if (data.empty()) return -1;
+        if (data.size() > maxBytes) {
+            ++Fixture::oversized;
+            return -2;
         }
+        ++Fixture::allocations;
         *size = data.size();
         *out  = (uint8_t *) std::malloc(*size);
         assert(*out);
@@ -128,6 +132,7 @@ CURLcode curl_easy_perform(CURL *c) {
         Fixture::waiting = true;
         if (c->progress(nullptr, 0, 0, 0, 0)) {
             Fixture::waiting = false;
+            ++Fixture::cancellations;
             return CURLE_ABORTED_BY_CALLBACK;
         }
         assert(std::chrono::steady_clock::now() < deadline);
@@ -138,7 +143,7 @@ CURLcode curl_easy_perform(CURL *c) {
     c->status        = data.empty() ? 404 : 200;
     if (!data.empty()) {
         auto written = c->write(data.data(), 1, data.size(), c->out);
-        assert(written == data.size());
+        if (written != data.size()) return CURLE_ABORTED_BY_CALLBACK;
     }
     return CURLE_OK;
 }
@@ -152,14 +157,24 @@ struct FakeImage {
     ~FakeImage() { --live; }
 };
 using gdImagePtr = FakeImage *;
+namespace Fixture {
+    // Enough of each header to exercise the real pre-decode size check.
+    std::string jpeg(unsigned w = 1, unsigned h = 1) {
+        return std::string("\xff\xd8\xff\xc0\0\x08\x08", 7) + char(h >> 8) + char(h) + char(w >> 8) + char(w) + char(1);
+    }
+    const std::string png("\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\1\0\0\0\1", 24);
+    std::atomic<unsigned> decodes{0};
+}
 gdImagePtr gdImageCreateFromJpegPtr(int n, void *data) {
+    ++Fixture::decodes;
     std::string sample((char *) data, n);
-    if (sample == "wide") return new FakeImage(800, 400);
-    if (sample == "tall") return new FakeImage(400, 1025);
-    return sample == "red" ? new FakeImage : nullptr;
+    if (sample == Fixture::jpeg(800, 400)) return new FakeImage(800, 400);
+    if (sample == Fixture::jpeg(400, 1025)) return new FakeImage(400, 1025);
+    return sample == Fixture::jpeg() ? new FakeImage : nullptr;
 }
 gdImagePtr gdImageCreateFromPngPtr(int n, void *data) {
-    return std::string((char *) data, n) == "\x89PNGfixture" ? new FakeImage : nullptr;
+    ++Fixture::decodes;
+    return std::string((char *) data, n) == Fixture::png ? new FakeImage : nullptr;
 }
 int gdImageSX(gdImagePtr image) { return image->width; }
 int gdImageSY(gdImagePtr image) { return image->height; }

@@ -9,3 +9,4 @@ cmake-build-debug/
 .idea/
 CMakeLists.txt
 *.wps
+/build-cemu-stress/

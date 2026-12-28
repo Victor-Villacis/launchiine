@@ -133,6 +133,16 @@ static void testFiles(const std::string &tmp) {
     assert(!FileIO::ensureDirectory(path));
     assert(FileIO::save(path.c_str(), nullptr, 1) < 0);
     assert(FileIO::save(dir.c_str(), "", 0) < 0);
+    assert(!FileIO::saveChunks(path.c_str(), [](auto writeChunk) {
+        assert(writeChunk("first", 5));
+        return false;
+    }));
+    assert(FileIO::saveChunks(path.c_str(), [](auto writeChunk) {
+        return writeChunk("abc", 3) && writeChunk("123", 3);
+    }));
+    std::string combined;
+    std::ifstream(path) >> combined;
+    assert(combined == "abc123");
     assert(FileIO::save(path.c_str(), "x", 1) == 1);
     std::ifstream file(path);
     std::string text;
