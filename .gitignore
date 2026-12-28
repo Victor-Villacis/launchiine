@@ -11,3 +11,9 @@ CMakeLists.txt
 *.wps
 /build-cemu-stress/
 /build-cemu-usb/
+/build-cemu-library/
+/build-cemu-lifecycle/
+library-v1.tsv
+wishlist.txt
+wishlist.prev
+wishlist.tmp

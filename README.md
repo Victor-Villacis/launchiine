@@ -13,7 +13,7 @@ Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is
 
 These design previews use sample icons and a fictional game. Launchiine displays your installed icons and available covers. [Light](docs/screenshots/grid-light.png) and [Dark](docs/screenshots/grid-dark.png) are also included.
 
-[Player dashboard](#player-dashboard) · [Search](#find-a-game) · [Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Wii U features](#wii-u-features-and-game-switching) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
+[Player dashboard](#player-dashboard) · [Search](#find-a-game) · [Offline library](#offline-library) · [Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Wii U features](#wii-u-features-and-game-switching) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
 
 ## Player dashboard
 
@@ -78,7 +78,7 @@ The table gives Wii U button names. The hint strip follows the last controller u
 | Previous or next page | L or R | − or + |
 | Move a title or edit a folder | Y | 2 |
 | Swap grid and details | X or the GamePad corner button | 1 |
-| Search or edit the current query | + or tap the search field | B on the main grid → Quick menu → Search library, then point at the search field and press A to edit |
+| Search or edit the current query | + or tap the search field | B on the grid → Quick menu → Search library → My Library → Search and filters → Enter search |
 | Refine an active search | ZR or tap Refine | Point at Refine on the TV and press A |
 | Switch user | − or tap the Mii | B on the main grid → Users |
 | System HOME Menu | HOME | HOME |
@@ -99,7 +99,7 @@ Press **ZR** from the grid or a folder. During search, choose **ZR → Quick men
 - **Previous game** offers the most recent game or demo in the current library that is available and different from the highlighted title. Verify the title and storage, then choose **Start**. This row disappears when history is off or there is no other eligible game.
 - **Missing** means a saved ID is absent from the current scan. Wait for the USB drive and choose **Check again**. A favorite can also be removed here. Removing it leaves installed files and saves alone.
 - **Jump to page** shows the current page and the first icon on each destination page. Longer grids are grouped into ranges of six pages. For an instant jump, tap a dot at the top of the grid or point at it on the TV and press **A**. Both methods select the first icon on the page without starting it.
-- **Search library** opens the software keyboard for the controller in use. For a Wii Remote this leaves **− / +** available for turning pages.
+- **Search library** opens the [offline library](#offline-library). During a grid search it keeps the current query. The **+** shortcut on the GamePad still opens the original grid keyboard.
 
 ### Menu preferences
 
@@ -130,6 +130,26 @@ These GamePad captures come from Cemu with numbered test titles. The search stri
 - **ZR → Sort** offers **Best match**, **Name A-Z**, **Favorites first** and **Recent first** when history is on. Sorting lasts until you clear the search. Your folders and saved icon positions stay in place.
 - **ZR → Pin search at startup** saves one query of up to 64 UTF-8 bytes in the current library. In shared mode everyone using that library sees it. The pin stores the filter and words in plain text. It does not save the sort order. To remove it, reopen the same search via **Quick menu → Pinned search** and choose **ZR → Unpin startup search**.
 - **B** or **Clear** leaves the search and keeps any pin. If a USB game is missing, allow time for discovery. For zero results, try a shorter name or change the filter.
+
+## Offline library
+
+Open **ZR → Search library**. With a Wii Remote use **B → Quick menu → Search library**. Choose where to look, then choose **Search and filters → Enter search**. You can also open **Search library** from an active grid search to carry your words across.
+
+| Collection | What it includes |
+| --- | --- |
+| My Library | Games and homebrew in the current scan, including those inside folders. Storage and favorites come from the launcher. Use the main grid for system apps. |
+| Available to Install | Packages in the last installer inventory, including separate updates. Select **Check SD package** or **Check update package** to compare the selected folder’s metadata ID. A match does not establish completeness or playability. |
+| All Games | Indexed Wii U, Wii and GameCube editions plus unmatched installed titles and inventory entries. Different regions can produce several results for one game. |
+
+The last two collections and the wishlist require an optional [offline index built on a computer](docs/library-builder.md). The file belongs at `sd:/wiiu/launchiine/library-v1.tsv`. It is read on first use, so it adds no startup scan. If the file is damaged or absent, **My Library** remains available. In recovery mode the original keyboard opens directly.
+
+- Try a name, initials, product code or 16-digit title ID. Regional names can match the same edition. If there are no direct hits, the browser tries a single spelling correction and labels approximate matches.
+- Choose **Filter results** for platform, genre, minimum local players, release year or publisher. Filters combine. Unknown metadata will not satisfy a selected filter. **Clear search and filters** starts over.
+- Turn pages with left and right or **Previous** and **Next**. **Jump to results** narrows a large list by ranges. Select **Game information** for IDs, available aliases and **View cover**. The preview uses cached artwork first and may request one cover from GameTDB. Searching itself works offline.
+- **Start** requires a live title and follows the normal launch checks. **Show in My Library** can leave a filter and open a folder. If a USB drive appears late, choose **Refresh installed titles** to pick up new results from the launcher scan. This does not recompile the installer list.
+- **Add to wishlist** bookmarks a specific edition without installing it. The shared library and each personal library have their own `wishlist.txt` with room for 1,024 entries. Missing editions stay bookmarked across refreshes. Removing a wish leaves favorites and games alone.
+
+The browser never installs, deletes or modifies game packages. Rebuild the index on your computer when the catalog or installer inventory changes. Keep personalized indexes private.
 
 ## Organize and launch games
 
@@ -228,7 +248,9 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 | Preferences | `quick-settings.txt`, `profiles/<persistent-id>/quick-settings.txt`, `folders.txt`, `grid-order.txt`, `theme.txt`, `typeface.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
 | Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, `safe-mode.txt`, and any `.tmp` or `.prev` theme, typeface, quick-settings or grid-order files left during a save |
 | Rebuildable data | `names.txt`, `icons.bin`, `updates.txt`, `gamedb8.txt`, `covers/*.lcv`, `covers/missing.txt` |
-| Optional catalogs | `wiiutdb.zip`, `wiitdb.zip` |
+| Optional search index | [`library-v1.tsv`](docs/library-builder.md), built from local catalog and inventory snapshots |
+| Wishlist | `wishlist.txt` in the shared or personal folder. Preserve `wishlist.prev` if recovery is needed. |
+| Optional artwork and details catalogs | `wiiutdb.zip`, `wiitdb.zip` |
 | Custom font in Automatic | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |
 | Menu music | `music.ogg`, `music.mp3` or `music.wav`, up to 5 MiB |
 | Sound effects | Files under `sounds/` named `select`, `page`, `open`, `folder`, `back`, `launch`, `menu` or `error`, up to 2 MiB each. Prefer MP3 or Ogg. WAV and very short clips may play only once. |
@@ -256,13 +278,15 @@ CXX=clang++ tests/run.sh player_tools "$PWD/men.rpx" "$PWD/helper_plugin/launchi
 python3 -B tests/test_prepare_update.py
 python3 -B tests/test_prepare_rollback.py
 python3 -B tests/test_cemu.py
+python3 -B tests/test_build_library.py
+python3 -B tests/test_verify_library.py
 ```
 
 Use `CXX=clang++ tests/run.sh scaling` for [library benchmarks and tradeoffs](docs/performance.md). Compare the ordering checksums before interpreting timings.
 
 Run the [999-title menu stress test](docs/cemu.md#stress-the-live-menu) to exercise screen swaps, dialogs, search and cover churn with synthetic input. Its separate executable is for Cemu only. The [regression checklist](docs/architecture.md#stress-and-regression-checks) maps each failure to a repeatable check.
 
-The [Cemu USB simulation](docs/cemu.md#simulate-usb-discovery) replays a late external library, duplicate titles, a missing scan and recovery in the actual menu. Both simulator builds stay separate from the installable menu. The [ordinary Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Add [`--audio both`](docs/cemu.md#exercise-the-audio-callback) to check the mixer with host output muted. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
+The [Cemu USB simulation](docs/cemu.md#simulate-usb-discovery) replays a late external library, duplicate titles, a missing scan and recovery in the actual menu. The [offline library workload](docs/cemu.md#offline-library-workload) exercises a private index with synthetic installed games. Simulator builds stay separate from the installable menu. The [ordinary Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Add [`--audio both`](docs/cemu.md#exercise-the-audio-callback) to check the mixer with host output muted. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
 
 ## Report a problem
 

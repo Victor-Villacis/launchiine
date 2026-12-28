@@ -1,6 +1,7 @@
 #include "ListMenuFrame.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
+#include "gui/RawImage.h"
 #include "resources/Resources.h"
 #include "utils/logger.h"
 #include <algorithm>
@@ -79,9 +80,10 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
     if (missing) {
         detailText.setText("Preview unavailable");
     }
-    const bool showDetail = missing || !menu.detail.empty();
-    const int32_t notes   = (showDetail + !menu.hint.empty()) * NOTE_H;
-    contentHeight         = notes + (preview ? PREVIEW_H + ROW_GAP : 0);
+    const bool showDetail  = missing || !menu.detail.empty();
+    const int32_t notes    = (showDetail + !menu.hint.empty()) * NOTE_H;
+    const bool posterSpace = menu.coverPreview && menu.size() <= 2;
+    contentHeight          = notes + (preview || posterSpace ? PREVIEW_H + ROW_GAP : 0);
 
     //! panel: header, a middle stretched to the height, rounded bottom
     float height = (float) panelHeight(menu.size()) + contentHeight;
@@ -111,8 +113,9 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
     };
     if (showDetail) addLine(detailText);
     if (!menu.hint.empty()) addLine(hintText);
+    posterY = top - HEADER_H - PADDING - notes - PREVIEW_H * 0.5f;
     if (preview) {
-        preview->setPosition(0, top - HEADER_H - PADDING - notes - PREVIEW_H * 0.5f);
+        preview->setPosition(0, posterY);
         append(preview);
     }
 
@@ -166,10 +169,26 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
     append(&cancelButton);
 
     select(initialSelection);
-    Sounds::play(Sounds::Id::Menu);
+    if (!menu.silent) Sounds::play(Sounds::Id::Menu);
+}
+
+bool ListMenuFrame::setCover(uint32_t w, uint32_t h, const uint16_t *pixels) {
+    if (poster || !w || !h || !pixels) return false;
+    auto image = std::make_unique<RawImage>(w, h, pixels);
+    if (!image->isValid()) return false;
+    image->setScale(std::min(float(PREVIEW_W) / w, float(PREVIEW_H) / h));
+    image->setPosition(0, posterY);
+    poster = image.release();
+    append(poster);
+    return true;
 }
 
 ListMenuFrame::~ListMenuFrame() {
+    // The complete dialog is already retired through AsyncExecutor.
+    if (poster) {
+        remove(poster);
+        delete poster;
+    }
     if (illustration.image) {
         remove(illustration.image.get());
     }

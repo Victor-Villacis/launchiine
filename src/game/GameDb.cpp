@@ -644,6 +644,10 @@ namespace {
     using Metadata = std::map<std::string, GameDb::Info>;
 
     std::string coverSource(const Metadata &data, const std::string &key) {
+        // A specific catalog edition must bypass metadata attached to an
+        // installed title that reused its product code (such as an inject).
+        if (key.rfind("wiiu/", 0) == 0) return GameDbMatch::validId(key.substr(5)) ? key.substr(5) : "";
+        if (key.rfind("wii/", 0) == 0) return GameDbMatch::validId(key.substr(4)) ? key : "";
         auto it        = data.find(key);
         std::string id = it == data.end() ? key : it->second.tdbId;
         if (GameDbMatch::validId(id)) {
@@ -827,11 +831,15 @@ void GameDb::submit(const std::vector<std::pair<std::string, std::string>> &game
         forceRefresh |= force;
         if (!activeCover.empty()) interruptCover = true;
     }
+    startCoverWorker();
+    wake.notify_one();
+}
+
+void GameDb::startCoverWorker() {
     if (!worker.valid()) {
         stopRequested = false;
         worker        = std::async(std::launch::async, run);
     }
-    wake.notify_one();
 }
 
 bool GameDb::busy() {

@@ -87,6 +87,18 @@ BUILD := build-cemu-lifecycle
 CFLAGS += -DLAUNCHIINE_CEMU_STRESS -DLAUNCHIINE_CEMU_LIFECYCLE
 endif
 
+ifeq ($(CEMU_LIBRARY),1)
+ifneq ($(strip $(LAUNCHIINE_TAG)),)
+$(error CEMU_LIBRARY cannot be used for a release)
+endif
+ifneq ($(filter 1,$(CEMU_STRESS) $(CEMU_USB) $(CEMU_LIFECYCLE)),)
+$(error Choose one Cemu test profile)
+endif
+TARGET := cemu-library
+BUILD := build-cemu-library
+CFLAGS += -DLAUNCHIINE_CEMU_STRESS -DLAUNCHIINE_CEMU_LIBRARY
+endif
+
 CXXFLAGS	:= $(CFLAGS)
 
 ASFLAGS	:=	-g $(ARCH)

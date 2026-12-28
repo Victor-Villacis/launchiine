@@ -41,6 +41,7 @@
 #include <vector>
 
 class CVideo;
+class LibraryBrowser;
 
 class MainWindow : public sigslot::has_slots<> {
 public:
@@ -261,6 +262,11 @@ private:
     void openOriginalMenu();
 
     void search();
+    void openUniversal();
+    friend class LibraryBrowser;
+    std::unique_ptr<LibraryBrowser> browser;
+    std::function<void(bool, const std::string &)> libraryKeyboard;
+    std::string libraryPrefill;
 
     void OnGameTitleListChanged(GameList *list);
 

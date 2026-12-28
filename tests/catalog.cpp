@@ -571,6 +571,12 @@ namespace {
 } // namespace
 
 int main(int argc, char **argv) {
+    Metadata donor;
+    donor["ABCE01"].tdbId = "wii/GABE01";
+    assert(coverSource(donor, "ABCE01") == "wii/GABE01");
+    assert(coverSource(donor, "wiiu/ABCE01") == "ABCE01");
+    assert(coverSource(donor, "wii/GABE01") == "wii/GABE01");
+    assert(coverSource(donor, "wiiu/../file").empty());
     if (argc == 3) {
         return replay(argv[1], argv[2]);
     }

@@ -16,6 +16,8 @@
 #include "CemuUsb.h"
 #elif defined(LAUNCHIINE_CEMU_LIFECYCLE)
 #include "CemuLifecycle.h"
+#elif defined(LAUNCHIINE_CEMU_LIBRARY)
+#include "CemuLibrary.h"
 #else
 class CemuStress : private GuiController {
     static constexpr uint64_t FIRST  = 0x00050000FA000001ULL;
