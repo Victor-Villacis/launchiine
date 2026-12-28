@@ -1,6 +1,6 @@
 # Launchiine for Wii U
 
-[![Build](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml) · [Build downloads](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml) · [Console test plan](docs/usb-startup.md) · [Development guide](docs/architecture.md)
+[![Build](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml/badge.svg?branch=fix%2Fforeground-and-frame-pacing)](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml) · [Beta branch builds](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml?query=branch%3Afix%2Fforeground-and-frame-pacing) · [Console test plan](docs/usb-startup.md) · [Development guide](docs/architecture.md)
 
 Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is running. Browse a large library on the GamePad or TV, search across folders, and see the selected game's cover and details on the other screen. Its own 15-icon pages let you browse past the original menu's 300-icon cutoff. Switching back leaves the original menu and its limit in place.
 
@@ -42,9 +42,9 @@ These GamePad captures use synthetic titles in Cemu. Start with the [ordered roa
 Use a Wii U that already boots a current Aroma setup, a writable SD card and a computer that can read the card for recovery. Use a 2024 or newer Aroma environment for its external storage and Quick Start support. The [Homebrew on Menu plugin](https://github.com/wiiu-env/homebrew_on_menu_plugin) supplies compatible `.wuhb` and `.rpx` apps from `sd:/wiiu/apps/`.
 
 1. Check that your USB games appear in the original menu. Keep the drive attached and powered. Fully shut down the console before handling the SD card.
-2. Choose a successful **Build** for the commit you want in [GitHub Actions](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml). Download and extract **both** artifacts from the same run.
-3. Inspect the destinations below. Preserve any existing menu and helper on the computer first. If you find `men.rpx.launchiine-off` or `wiiu/launchiine/restore-men.txt`, stop and check [recovery](#return-to-the-original-menu) before replacing anything.
-4. Copy the extracted files to their exact destinations. Leave `sd:/wiiu/launchiine/` in place to retain your preferences and caches.
+2. Match the commit to your test plan. The hardware beta is on [the integration branch](https://github.com/Victor-Villacis/launchiine/tree/fix/foreground-and-frame-pacing). For [50d5f7d](https://github.com/Victor-Villacis/launchiine/commit/50d5f7d031372ea3837ac72396f8b85509854672), use the [successful push build](https://github.com/Victor-Villacis/launchiine/actions/runs/52403189091) while the artifacts are available. Download and extract **both** files from the same successful run or use a verified matched beta package.
+3. Inspect the destinations below. Preserve any existing menu and helper on the computer first. If you find `men.rpx.launchiine-off`, `wiiu/launchiine/restore-men.txt` or `wiiu/launchiine/safe-mode.txt`, stop and check [recovery](#return-to-the-original-menu) before replacing anything.
+4. Leave `sd:/wiiu/launchiine/` in place to retain your preferences and caches. Copy the helper first and the menu last. Compare both copies against the source files by SHA-256. If either differs, restore the previous pair or remove both test files before booting.
 5. Safely eject the card, insert it in the console and start Aroma as usual. Launchiine should open in place of the original menu.
 
 | Build artifact | File on the SD card |
@@ -53,6 +53,17 @@ Use a Wii U that already boots a current Aroma setup, a writable SD card and a c
 | `launchiine-helper-plugin` | `sd:/wiiu/environments/aroma/plugins/launchiine_helper.wps` |
 
 A packaged beta ZIP may already contain these paths under `wiiu/`. Check the contents first to avoid a nested `wiiu/wiiu/` folder. Keep the matching helper enabled for the original-menu shortcut.
+
+### Check an optional offline library
+
+A menu build can run by itself. These files have separate jobs and can be prepared on a computer. Add only the files you intend to change under `sd:/wiiu/launchiine/`.
+
+| Files | First check |
+| --- | --- |
+| [`library-v1.tsv`](#offline-library) | Open **ZR → Search library**. Compare a known installed title in **My Library**, an indexed package in **Available to Install** and a different edition in **All Games**. The installer list reflects the last export. |
+| [`gamedb8.txt` and `covers/*.lcv`](#covers-and-offline-use) | Select a game with known artwork and check the companion screen. A missing image can fall back to the icon. |
+
+Only the live scan can supply an installed game to launch. Leave optional scene packs, folder imports and updater files aside until the first launch and return succeed.
 
 ### Start Launchiine by default
 
@@ -64,10 +75,12 @@ Each start scans the installed titles reported by the console. USB games can arr
 
 ## First five minutes
 
-1. Press **ZL**. The heading counts games and demos, including how many are on USB. System apps, homebrew, updates and DLC are excluded. With a Wii Remote, press **B** on the main grid.
+1. Use console POWER for the first boot and choose your usual user. Press **ZL**. The heading counts games and demos, including how many are on USB. System apps, homebrew, updates and DLC are excluded. With a Wii Remote, press **B** on the main grid.
 2. Open **Library and layout → USB status**. The loader scans immediately and checks again for up to three minutes. **Show latest scan** updates the displayed numbers. Late arrivals appear while you browse.
-3. Find a known-working USB game. Press **X** to swap screens, check its cover, launch it, then use HOME to return. Repeat after the last scan. Keep your existing game count unchanged for this first check.
+3. Find a known-working USB game. Press **X** to swap screens and check its cover. Launch the game and verify the user, sound and existing progress. At a safe point, try **HOME → Resume**. Save, wait for writing to finish, then use **HOME → Close Software**. Check that the launcher returns with the same user and selection.
 4. Try **ZL → Themes** and **ZL → Original Wii U Menu**. Confirm Launchiine returns on the following menu start. Use the [full test plan](docs/usb-startup.md#console-checks-before-release) for cold starts, Wii-mode titles, larger libraries and recovery.
+
+If a drive is missing, a format prompt appears or a save is unexpectedly absent, stop the trial. Decline formatting and leave storage attached. Record the user, title, error and USB status before [returning to the original menu](#return-to-the-original-menu). Keep the library unchanged until you have compared three cold starts.
 
 ## Controls
 
