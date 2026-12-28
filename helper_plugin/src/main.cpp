@@ -7,8 +7,9 @@
  * original name. This plugin puts the file back as soon as any application starts - the
  * original menu has been loaded by then - so the next start of the menu is launchiine again.
  */
+#include "RestoreMenu.h"
+#include <cerrno>
 #include <cstdio>
-#include <cstring>
 #include <string>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -16,7 +17,7 @@
 
 WUPS_PLUGIN_NAME("launchiine helper");
 WUPS_PLUGIN_DESCRIPTION("Brings launchiine back after it opened the original Wii U Menu.");
-WUPS_PLUGIN_VERSION("v1.0");
+WUPS_PLUGIN_VERSION("v1.1");
 WUPS_PLUGIN_AUTHOR("vbarros22");
 WUPS_PLUGIN_LICENSE("GPL");
 
@@ -25,39 +26,25 @@ WUPS_USE_WUT_DEVOPTAB();
 namespace {
     constexpr const char *MARKER = "fs:/vol/external01/wiiu/launchiine/restore-men.txt";
 
-    bool exists(const std::string &path) {
+    RestoreMenu::State inspect(const char *path) {
         struct stat st {};
-        return stat(path.c_str(), &st) == 0;
-    }
-
-    std::string readLine(FILE *f) {
-        char buffer[512] = {};
-        if (fgets(buffer, sizeof(buffer), f) == nullptr) {
-            return "";
+        if (stat(path, &st) != 0) {
+            return errno == ENOENT ? RestoreMenu::State::Missing : RestoreMenu::State::Unknown;
         }
-        std::string line(buffer);
-        while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
-            line.pop_back();
-        }
-        return line;
+        return S_ISREG(st.st_mode) && st.st_size > 0 ? RestoreMenu::State::Regular : RestoreMenu::State::Unknown;
     }
 
     void restoreLaunchiine() {
-        FILE *f = fopen(MARKER, "r");
+        FILE *f = fopen(MARKER, "rb");
         if (f == nullptr) {
-            return; // nothing to do, the usual case
+            return;
         }
-        std::string renamed  = readLine(f);
-        std::string original = readLine(f);
-        fclose(f);
-
-        //! only files of an Aroma environment, nothing else is ever renamed
-        bool valid = renamed.rfind("fs:/vol/external01/wiiu/environments/", 0) == 0 &&
-                     original.rfind("fs:/vol/external01/wiiu/environments/", 0) == 0;
-        if (valid && exists(renamed) && !exists(original)) {
-            rename(renamed.c_str(), original.c_str());
+        char bytes[1024];
+        const size_t length = fread(bytes, 1, sizeof(bytes), f);
+        const bool complete = !ferror(f) && length > 0 && length < sizeof(bytes);
+        if (fclose(f) == 0 && complete && RestoreMenu::restore(std::string(bytes, length), inspect, std::rename)) {
+            remove(MARKER);
         }
-        remove(MARKER);
     }
 } // namespace
 

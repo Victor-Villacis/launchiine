@@ -14,6 +14,7 @@
 #include <string>
 
 #include "GameList.h"
+#include "StartupScan.h"
 #include "common/common.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/TgaUtils.h"
@@ -364,12 +365,16 @@ void GameList::pollEvents() {
         }
 
         switch (event.type) {
+            case PendingEvent::DETAILS_READY:
+                readyCount = event.count;
+                break;
             case PendingEvent::LIST_CHANGED:
                 titleListChanged(this);
                 break;
             case PendingEvent::TITLE_UPDATED: {
                 gameInfo *info = event.info;
                 if (event.hasName) {
+                    ++namesChanged;
                     info->name        = event.name;
                     info->longName    = event.longName;
                     info->productCode = event.productCode;
@@ -396,30 +401,34 @@ void GameList::pollEvents() {
     }
 }
 
-int32_t GameList::readGameList() {
+static std::vector<MCPTitleListType> readMenuTitles(GameList::SnapshotObserver observe) {
     MCPError mcp = MCP_Open();
     if (mcp < 0) {
         DEBUG_FUNCTION_LINE("MCP_Open failed");
-        return 0;
+        return {};
     }
 
-    MCPError titleCount = MCP_TitleCount(mcp);
+    int32_t titleCount = MCP_TitleCount(mcp);
     if (titleCount < 0) {
         MCP_Close(mcp);
-        return 0;
+        return {};
     }
 
     //! MCP_TitleList instead of MCP_TitleListByAppType: the Aroma homebrew_on_menu plugin
     //! appends the homebrew titles to MCP_TitleList only. It writes them after the real
     //! titles without checking the buffer size, so leave plenty of room.
     constexpr uint32_t HOMEBREW_RESERVE = 1024;
-    std::vector<struct MCPTitleListType> titles(titleCount + HOMEBREW_RESERVE);
+    if (static_cast<uint32_t>(titleCount) > UINT32_MAX / sizeof(MCPTitleListType) - HOMEBREW_RESERVE) {
+        MCP_Close(mcp);
+        return {};
+    }
+    std::vector<MCPTitleListType> titles(titleCount + HOMEBREW_RESERVE);
     uint32_t realTitleCount = 0;
     MCPError err            = MCP_TitleList(mcp, &realTitleCount, titles.data(), titles.size() * sizeof(decltype(titles)::value_type));
     MCP_Close(mcp);
     if (err < 0) {
         DEBUG_FUNCTION_LINE("MCP_TitleList failed: %08X", err);
-        return 0;
+        return {};
     }
 
     static const std::vector<MCPAppType> menuAppTypes{
@@ -435,8 +444,13 @@ int32_t GameList::readGameList() {
             MCP_APP_TYPE_ACCOUNT_APPS,
     };
     titles.resize(std::min<uint32_t>(realTitleCount, titles.size()));
+    if (observe) {
+        observe(titles.data(), titles.size());
+    }
     titles.erase(std::remove_if(titles.begin(), titles.end(), [](const MCPTitleListType &t) {
-                     return std::find(menuAppTypes.begin(), menuAppTypes.end(), t.appType) == menuAppTypes.end();
+                     // MCP records are packed. Don't bind a reference to an unaligned field.
+                     const MCPAppType type = t.appType;
+                     return std::find(menuAppTypes.begin(), menuAppTypes.end(), type) == menuAppTypes.end();
                  }),
                  titles.end());
     uint32_t homebrewCount = 0;
@@ -446,95 +460,84 @@ int32_t GameList::readGameList() {
         }
     }
     DEBUG_FUNCTION_LINE("MCP_TitleList: %u titles total, %u for the menu, %u homebrew", realTitleCount, (uint32_t) titles.size(), homebrewCount);
-
-
-    std::vector<gameInfo *> newList;
-    newList.reserve(titles.size());
-    for (auto &title_candidate : titles) {
-        // the same title can show up in more than one list, keep the first one
-        bool duplicate = false;
-        for (auto *existing : newList) {
-            if (existing->titleId == title_candidate.titleId) {
-                duplicate = true;
-                break;
-            }
-        }
-        if (duplicate) {
-            continue;
-        }
-
-        auto *newGameInfo      = new gameInfo;
-        newGameInfo->titleId   = title_candidate.titleId;
-        newGameInfo->appType   = title_candidate.appType;
-        newGameInfo->gamePath  = title_candidate.path;
-        newGameInfo->name      = "<unknown>";
-        newGameInfo->imageData = nullptr;
-        newGameInfo->mcpInfo   = title_candidate;
-        newList.push_back(newGameInfo);
-    }
-
-    //! names from the last run, so the menu and search have them right away
-    auto cache = loadNameCache();
-    for (auto *info : newList) {
-        auto it = cache.find(info->titleId);
-        if (it != cache.end()) {
-            info->name        = it->second.name;
-            info->longName    = it->second.longName;
-            info->productCode = it->second.productCode;
-        }
-    }
-
-    lock();
-    fullGameList.swap(newList);
-    int32_t cnt = fullGameList.size();
-    unlock();
-
-    // newList now holds the previous entries (normally none, load() only runs once)
-    for (auto *old : newList) {
-        delete old;
-    }
-
-    queueEvent(PendingEvent{PendingEvent::LIST_CHANGED});
-    return cnt;
+    return titles;
 }
 
-void GameList::loadTitleDetails(uint64_t priorityTitleId) {
-    //! Take a snapshot so we don't hold the list lock while doing slow IO.
-    //! The gameInfo pointers stay valid as long as the list is not cleared, which only
-    //! happens in the destructor after this loader has stopped.
+int32_t GameList::load(uint64_t priorityTitleId) {
+    if (stopAsyncLoading) {
+        return 0;
+    }
+    const OSTime start = OSGetTime();
+    StartupScan scan;
+    auto names = loadNameCache();
+
+    // Only the loader owns these jobs and caches. Once published, gameInfo fields
+    // such as name and imageData belong to the render thread.
     struct Job {
         gameInfo *info;
         uint64_t titleId;
         std::string metaDir;
-        std::string cachedName;
-        std::string cachedLongName;
-        std::string cachedProductCode;
+        bool refreshName;
+        bool refreshIcon = false;
+        bool loaded      = false;
     };
     std::vector<Job> jobs;
-    lock();
-    for (auto *info : fullGameList) {
-        jobs.push_back({info, info->titleId, metaDirectoryFor(info), info->name, info->longName, info->productCode});
-    }
-    unlock();
+    auto discover = [&]() {
+        std::vector<gameInfo *> added;
+        for (const auto &title : readMenuTitles(observeTitles)) {
+            const uint64_t id = title.titleId;
+            if (!scan.accept(id)) {
+                continue;
+            }
+            auto *info     = new gameInfo{};
+            info->titleId  = id;
+            info->appType  = title.appType;
+            info->gamePath = fixedString(title.path, sizeof(title.path));
+            info->mcpInfo  = title;
+            auto it        = names.find(id);
+            if (it != names.end()) {
+                info->name        = it->second.name;
+                info->longName    = it->second.longName;
+                info->productCode = it->second.productCode;
+            } else {
+                info->name = "<unknown>";
+            }
+            jobs.push_back({info, id, metaDirectoryFor(info), it != names.end()});
+            added.push_back(info);
+        }
+        if (!added.empty()) {
+            // Never replace entries: the grids and in-flight events hold pointers.
+            {
+                std::lock_guard<std::recursive_mutex> guard(_lock);
+                fullGameList.insert(fullGameList.end(), added.begin(), added.end());
+            }
+            queueEvent(PendingEvent{PendingEvent::LIST_CHANGED});
+            DEBUG_FUNCTION_LINE("Discovered %u new titles at %lld ms, %u on menu", (uint32_t) added.size(), OSTicksToMilliseconds(OSGetTime() - start), (uint32_t) jobs.size());
+        }
+    };
 
-    //! Load the page that is on screen first, then spread outwards (next page, previous
-    //! page, ...). The focus follows the selection and the order is the one on screen
-    //! (setDisplayOrder), so flipping pages while loading moves the loader along.
     constexpr int32_t ICONS_PER_PAGE = 15;
     if (getFocusTitle() == 0) {
         setFocusTitle(priorityTitleId);
     }
+    discover();
+    auto icons = loadIconCache();
     //! give the render thread a moment to sort the list and report the order
-    for (int i = 0; i < 50 && getDisplayOrder().empty() && !stopAsyncLoading; i++) {
+    for (int i = 0; i < 50 && !jobs.empty() && getDisplayOrder().empty() && !stopAsyncLoading; i++) {
         OSSleepTicks(OSMillisecondsToTicks(10));
     }
-    std::vector<bool> doneJob(jobs.size(), false);
+
+    std::map<uint64_t, int32_t> slotOf;
+    std::vector<uint64_t> order;
     auto pickNextJob = [&]() -> int32_t {
         uint64_t focus = getFocusTitle();
-        auto order     = getDisplayOrder();
-        std::map<uint64_t, int32_t> slotOf;
-        for (size_t i = 0; i < order.size(); i++) {
-            slotOf[order[i]] = (int32_t) i;
+        auto current   = getDisplayOrder();
+        if (current != order) {
+            order.swap(current);
+            slotOf.clear();
+            for (size_t i = 0; i < order.size(); i++) {
+                slotOf[order[i]] = (int32_t) i;
+            }
         }
         //! titles missing in the order (not sorted yet) go behind everything, in list order
         auto slotFor = [&](size_t jobIndex) {
@@ -546,7 +549,7 @@ void GameList::loadTitleDetails(uint64_t priorityTitleId) {
         int32_t best      = -1;
         int32_t bestScore = 0;
         for (size_t i = 0; i < jobs.size(); i++) {
-            if (doneJob[i]) {
+            if (jobs[i].loaded) {
                 continue;
             }
             int32_t slot = slotFor(i);
@@ -563,161 +566,120 @@ void GameList::loadTitleDetails(uint64_t priorityTitleId) {
         return best;
     };
 
-    std::map<uint64_t, CachedName> freshNames;
-    bool cacheChanged = false;
-
-    std::map<uint64_t, std::vector<uint8_t>> cachedIcons = loadIconCache();
-    std::map<uint64_t, std::vector<uint8_t>> freshIcons;
-    std::vector<bool> iconFromCache(jobs.size(), false);
-    uint32_t iconCacheHits = 0;
-
-    OSTime start     = OSGetTime();
-    OSTime nameTicks = 0;
-    OSTime iconTicks = 0;
-    uint32_t iconsOk = 0;
-    uint32_t cached  = 0;
-
-    //! Pass 1: icons, around the visible page first. Reading a name through ACP costs
-    //! ~130 ms (80% of the loading time), so titles with a cached name skip it here.
-    for (int32_t next = pickNextJob(); next >= 0; next = pickNextJob()) {
-        if (!waitWhilePaused()) {
-            DEBUG_FUNCTION_LINE("Stop async title loading");
-            return;
+    // A partial MCP snapshot must never evict names or icons from a previous
+    // boot. Update cache entries only on successful reads, never display a
+    // cached title that hasn't actually been returned by MCP.
+    bool namesDirty  = false;
+    bool iconsDirty  = false;
+    auto flushCaches = [&]() {
+        if (namesDirty && !stopAsyncLoading) {
+            saveNameCache(names);
+            namesDirty = false;
         }
-        doneJob[next] = true;
-        Job &job      = jobs[next];
-        PendingEvent event{PendingEvent::TITLE_UPDATED};
-        event.info = job.info;
+        if (iconsDirty && !stopAsyncLoading) {
+            saveIconCache(icons);
+            iconsDirty = false;
+        }
+    };
 
-        bool hasCachedName = job.cachedName != "<unknown>";
-        if (hasCachedName) {
-            cached++;
-        } else {
-            OSTime t0     = OSGetTime();
-            event.hasName = readTitleName(job.titleId, event.name, event.longName, event.productCode);
-            nameTicks += OSGetTime() - t0;
-            if (event.hasName) {
-                freshNames[job.titleId] = {event.name, event.longName, event.productCode};
-                cacheChanged            = true;
-            }
-        }
-
-        OSTime t1       = OSGetTime();
-        bool hasIcon    = false;
-        auto cachedIcon = cachedIcons.find(job.titleId);
-        if (cachedIcon != cachedIcons.end()) {
-            //! checked against the real file in the background (pass 3)
-            event.iconTga       = cachedIcon->second;
-            hasIcon             = true;
-            iconFromCache[next] = true;
-            iconCacheHits++;
-        } else {
-            hasIcon = readTitleIcon(job.titleId, job.metaDir, event.iconTga);
-            if (hasIcon) {
-                freshIcons[job.titleId] = event.iconTga;
-            }
-        }
-        iconTicks += OSGetTime() - t1;
-        if (hasIcon) {
-            iconsOk++;
-        }
-
-        if (event.hasName || hasIcon) {
-            queueEvent(std::move(event));
-        }
-    }
-
-    DEBUG_FUNCTION_LINE("Icons done: %d titles in %lld ms (names %lld ms, icons %lld ms), %u icons (%u from the cache), %u cached names", (int) jobs.size(),
-                        OSTicksToMilliseconds(OSGetTime() - start), OSTicksToMilliseconds(nameTicks),
-                        OSTicksToMilliseconds(iconTicks), iconsOk, iconCacheHits, cached);
-    firstPassDone = true;
-
-    //! first run or new titles: save right away, so the next boot is fast even if a game is
-    //! launched before the background checks below are done
-    if (iconCacheHits < iconsOk) {
-        //! (pass 3 replaces these copies with the real files)
-        for (size_t i = 0; i < jobs.size(); i++) {
-            auto it = cachedIcons.find(jobs[i].titleId);
-            if (iconFromCache[i] && it != cachedIcons.end()) {
-                freshIcons[jobs[i].titleId] = it->second;
-            }
-        }
-        saveIconCache(freshIcons);
-    }
-
-    //! Pass 2: in the background, check the cached names (updates, console language change)
-    for (auto &job : jobs) {
-        if (job.cachedName == "<unknown>") {
-            continue; // read in pass 1
-        }
-        if (!waitWhilePaused()) {
-            DEBUG_FUNCTION_LINE("Stop async name refresh");
-            return;
-        }
-        PendingEvent event{PendingEvent::TITLE_UPDATED};
-        event.info = job.info;
+    auto lookupName = [&](const Job &job, PendingEvent &event) {
         if (!readTitleName(job.titleId, event.name, event.longName, event.productCode)) {
-            //! keep the cached name, it is still the best we have
-            freshNames[job.titleId] = {job.cachedName, job.cachedLongName, job.cachedProductCode};
-            continue;
-        }
-        freshNames[job.titleId] = {event.name, event.longName, event.productCode};
-        DEBUG_FUNCTION_LINE_VERBOSE("%016llX %-12s appType %08X \"%s\"", job.titleId, event.productCode.c_str(), job.info->mcpInfo.appType, event.name.c_str());
-        if (event.name != job.cachedName || event.longName != job.cachedLongName || event.productCode != job.cachedProductCode) {
-            DEBUG_FUNCTION_LINE("%016llX renamed to \"%s\"", job.titleId, event.name.c_str());
-            cacheChanged  = true;
-            event.hasName = true;
-            queueEvent(std::move(event));
-        }
-    }
-    DEBUG_FUNCTION_LINE("Names refreshed after %lld ms", OSTicksToMilliseconds(OSGetTime() - start));
-
-    //! also rewrite when titles were removed
-    if (cacheChanged || freshNames.size() != jobs.size()) {
-        saveNameCache(freshNames);
-    }
-
-    //! Pass 3: in the background, compare the cached icons with the real files (a title or
-    //! homebrew update can change its icon). A changed icon shows up on the next start.
-    bool iconsChanged = cachedIcons.size() != (size_t) iconCacheHits;
-    for (size_t i = 0; i < jobs.size(); i++) {
-        if (!iconFromCache[i]) {
-            continue;
-        }
-        if (!waitWhilePaused()) {
-            DEBUG_FUNCTION_LINE("Stop async icon check");
             return;
         }
-        std::vector<uint8_t> tga;
-        if (!readTitleIcon(jobs[i].titleId, jobs[i].metaDir, tga)) {
-            iconsChanged = true; // icon is gone, drop it from the cache
+        // The on-disk format flattens line breaks in multi-line title names.
+        // Compare like with like so a warm boot doesn't rewrite the cache.
+        auto it = names.find(job.titleId);
+        if (it != names.end() && it->second.name == sanitizeCacheField(event.name) &&
+            it->second.longName == sanitizeCacheField(event.longName) && it->second.productCode == sanitizeCacheField(event.productCode)) {
+            return;
+        }
+        names[job.titleId] = {event.name, event.longName, event.productCode};
+        namesDirty         = true;
+        event.hasName      = true;
+    };
+
+    // Interleave discovery with the slow ACP and icon refresh passes. On a
+    // large USB library those checks alone can take more than a minute.
+    size_t loaded = 0, published = 0, nextName = 0, nextIcon = 0;
+    while (waitWhilePaused()) {
+        if (scan.due(OSTicksToMilliseconds(OSGetTime() - start))) {
+            discover();
+            // MCP can list a game before its metadata is readable. Revisit
+            // unfinished work on each scan, even if no new IDs were added.
+            nextName = nextIcon = 0;
             continue;
         }
-        if (tga != cachedIcons[jobs[i].titleId]) {
-            DEBUG_FUNCTION_LINE("%016llX: icon changed", jobs[i].titleId);
-            iconsChanged = true;
+        if (loaded < jobs.size()) {
+            // Prefer the page that is on screen, including any late arrivals.
+            Job &job   = jobs[pickNextJob()];
+            job.loaded = true;
+            ++loaded;
+            PendingEvent event{PendingEvent::TITLE_UPDATED};
+            event.info = job.info;
+            if (!job.refreshName) {
+                lookupName(job, event);
+            }
+            auto icon = icons.find(job.titleId);
+            if (icon != icons.end()) {
+                job.refreshIcon = true;
+                event.iconTga   = icon->second;
+            } else if (readTitleIcon(job.titleId, job.metaDir, event.iconTga)) {
+                icons[job.titleId] = event.iconTga;
+                iconsDirty         = true;
+            }
+            if (event.hasName || !event.iconTga.empty()) {
+                queueEvent(std::move(event));
+            }
+            continue;
         }
-        freshIcons[jobs[i].titleId] = std::move(tga);
-    }
-    DEBUG_FUNCTION_LINE("Icons checked after %lld ms", OSTicksToMilliseconds(OSGetTime() - start));
-    if (iconsChanged) {
-        saveIconCache(freshIcons);
-    }
-}
-
-int32_t GameList::load(uint64_t priorityTitleId) {
-    int32_t res = 0;
-    if (!stopAsyncLoading) {
-        lock();
-        bool empty = fullGameList.empty();
-        unlock();
-
-        if (empty) {
-            readGameList();
+        if (published < loaded) {
+            // This marker reaches the render thread only after all prior events,
+            // even when the three-textures-per-frame limit leaves a long backlog.
+            PendingEvent ready{PendingEvent::DETAILS_READY};
+            ready.count = loaded;
+            queueEvent(std::move(ready));
+            published = loaded;
+            flushCaches();
         }
-        res = size();
-        loadTitleDetails(priorityTitleId);
+        if (nextName < jobs.size()) {
+            Job &job = jobs[nextName++];
+            if (job.refreshName || names.count(job.titleId) == 0) {
+                job.refreshName = false; // refresh an existing name only once
+                PendingEvent event{PendingEvent::TITLE_UPDATED};
+                event.info = job.info;
+                lookupName(job, event);
+                if (event.hasName) {
+                    queueEvent(std::move(event));
+                }
+            }
+            continue;
+        }
+        if (nextIcon < jobs.size()) {
+            Job &job      = jobs[nextIcon++];
+            auto previous = icons.find(job.titleId);
+            if (job.refreshIcon || previous == icons.end()) {
+                job.refreshIcon = false;
+                std::vector<uint8_t> tga;
+                if (readTitleIcon(job.titleId, job.metaDir, tga) && (previous == icons.end() || tga != previous->second)) {
+                    if (previous == icons.end()) {
+                        PendingEvent event{PendingEvent::TITLE_UPDATED};
+                        event.info    = job.info;
+                        event.iconTga = tga;
+                        queueEvent(std::move(event));
+                    }
+                    icons[job.titleId] = std::move(tga);
+                    iconsDirty         = true;
+                }
+            }
+            continue;
+        }
+        flushCaches();
+        if (scan.finished()) {
+            break;
+        }
+        // Stay responsive to stopLoading() on a launch or exit.
+        OSSleepTicks(OSMillisecondsToTicks(50));
     }
-    DEBUG_FUNCTION_LINE("Title loader finished (%d titles, stopped=%d)", res, (int) stopAsyncLoading);
-    return res;
+    DEBUG_FUNCTION_LINE("Title loader finished (%u titles, stopped=%d)", (uint32_t) jobs.size(), (int) stopAsyncLoading);
+    return (int32_t) jobs.size();
 }

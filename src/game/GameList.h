@@ -5,6 +5,7 @@
 #include <coreinit/cache.h>
 #include <coreinit/mcp.h>
 #include <cstdio>
+#include <cstring>
 #include <deque>
 #include <gui/GuiImageData.h>
 #include <gui/sigslot.h>
@@ -35,6 +36,23 @@ static inline bool isSystemTitleId(uint64_t titleId) {
     return upper == 0x00050010 || upper == 0x00050030;
 }
 
+//! MCP can abbreviate the indexed device to "usb" or "mlc". Homebrew
+//! paths are virtual and must not be counted as installed games on NAND.
+static inline bool isUsbTitle(const gameInfo &info) {
+    return !isHomebrewTitle(info.titleId) &&
+           (info.gamePath.rfind("/vol/storage_usb", 0) == 0 || std::memcmp(info.mcpInfo.indexedDevice, "usb", 3) == 0);
+}
+
+static inline const char *storageLabel(const gameInfo &info) {
+    if (isHomebrewTitle(info.titleId)) {
+        return "SD";
+    }
+    if (isUsbTitle(info)) {
+        return "USB";
+    }
+    return info.gamePath.rfind("/vol/storage_mlc", 0) == 0 || std::memcmp(info.mcpInfo.indexedDevice, "mlc", 3) == 0 ? "Console" : "";
+}
+
 //! Directory with iconTex.tga, bootTvTex.tga, ... For homebrew this is a virtual path the
 //! plugin serves through FSOpenFile, read it with FSUtils::LoadFileRawFS.
 static inline std::string metaDirectoryFor(const gameInfo *info) {
@@ -57,9 +75,17 @@ static inline std::string metaDirectoryFor(const gameInfo *info) {
  */
 class GameList {
 public:
-    //! true once the first loading pass is through (names and icons from the caches)
-    bool isFirstPassDone() const {
-        return firstPassDone;
+    //! Render thread only. Number of titles whose initial details have been applied.
+    size_t readyTitleCount() const {
+        return readyCount;
+    }
+
+    // Optional observer, set before load(). Raw records include updates and DLC.
+    using SnapshotObserver         = void (*)(const MCPTitleListType *, size_t);
+    SnapshotObserver observeTitles = nullptr;
+
+    uint32_t nameRevision() const {
+        return namesChanged;
     }
 
     GameList();
@@ -157,6 +183,7 @@ protected:
     struct PendingEvent {
         enum Type {
             LIST_CHANGED,
+            DETAILS_READY,
             TITLE_UPDATED,
         } type;
         gameInfo *info          = nullptr;
@@ -168,11 +195,8 @@ protected:
         //! GuiImageData calls GX2Invalidate, which writes into the GX2 command buffer and must
         //! never run concurrently with rendering (that hung the GPU at random icons).
         std::vector<uint8_t> iconTga{};
+        size_t count = 0;
     };
-
-    int32_t readGameList();
-
-    void loadTitleDetails(uint64_t priorityTitleId);
 
     void queueEvent(PendingEvent &&event);
 
@@ -187,7 +211,8 @@ protected:
     std::deque<PendingEvent> renderQueue;
 
     std::atomic<bool> stopAsyncLoading{false};
-    std::atomic<bool> firstPassDone{false}; // every title has its (cached) name, product code and icon
+    size_t readyCount     = 0;
+    uint32_t namesChanged = 0;
     std::atomic<bool> pausedLoading{false};
 
     //! loader thread: wait while paused, returns false when stopped

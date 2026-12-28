@@ -10,12 +10,12 @@
  * Game information from GameTDB (https://www.gametdb.com) for the TV view: official
  * description, publisher, year, genre, players and the cover.
  *
- * A worker thread downloads the Wii U database once (wiiutdb.zip, in the console language)
+ * A worker thread downloads the Wii U database for missing games (wiiutdb.zip, in the console language)
  * and the Wii database with GameCube and WiiWare games (wiitdb.zip, for injects), keeps only
  * the installed games in sd:/wiiu/launchiine/gamedb8.txt and downloads covers on
- * demand to sd:/wiiu/launchiine/covers/<ID>.lcv (decoded and scaled once to raw RGB565, so
- * showing a cover is a plain copy). A wiiutdb.zip copied to
- * sd:/wiiu/launchiine/ by hand is used as well.
+ * demand to sd:/wiiu/launchiine/covers/<catalog-ID>.lcv (decoded and scaled once to raw RGB565, so
+ * showing a cover is a plain copy). Archives wiiutdb.zip and wiitdb.zip copied to
+ * sd:/wiiu/launchiine/ by hand are preferred when present.
  */
 namespace GameDb {
     struct Info {
@@ -32,10 +32,13 @@ namespace GameDb {
     //! "WUP-P-AMKE/0001" -> "AMKE01", empty when the product code has no GameTDB id
     std::string idFromProductCode(const std::string &productCode);
 
-    //! Starts the worker for these games: (key, name). The key is the GameTDB id from the
+    //! Submit the latest complete snapshot: (key, name). The key is the GameTDB id from the
     //! product code (or any unique key); games not found by it are looked up by name, in the
-    //! Wii U and then in the Wii / GameCube database (injects). Any thread.
-    void start(const std::vector<std::pair<std::string, std::string>> &games);
+    //! Wii U and then in the Wii / GameCube database (injects). Render thread only.
+    void submit(const std::vector<std::pair<std::string, std::string>> &games, bool force = false);
+    bool busy();
+    bool lookupIncomplete();
+    bool hasInfo(const std::string &id);
 
     //! Asks the worker to stop and waits for it.
     void stop();

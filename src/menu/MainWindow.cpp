@@ -19,11 +19,13 @@
 #include "utils/StringTools.h"
 #include "utils/logger.h"
 
+#include "../../helper_plugin/src/RestoreMenu.h"
 #include "GameSplashScreen.h"
 #include "TvInfoFrame.h"
 #include "fs/FSUtils.h"
 #include "game/Folders.h"
 #include "game/GameDb.h"
+#include "game/LaunchCheck.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
 #include "game/Updates.h"
@@ -34,6 +36,7 @@
 #include "resources/Resources.h"
 #include "utils/AsyncExecutor.h"
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cinttypes>
 #include <coreinit/time.h>
@@ -60,7 +63,8 @@ MainWindow::MainWindow(int32_t w, int32_t h)
     gameList.titleUpdated.connect(this, &MainWindow::OnGameTitleUpdated);
     gameList.titleAdded.connect(this, &MainWindow::OnGameTitleAdded);
     //! own thread (not the AsyncExecutor) so we can stop and join it before launching a title
-    titleLoader = std::async(std::launch::async, [this] { gameList.load(startTitle); });
+    gameList.observeTitles = Updates::observe;
+    titleLoader            = std::async(std::launch::async, [this] { gameList.load(startTitle); });
     Updates::start();
 
     setupUserButton();
@@ -158,20 +162,26 @@ void MainWindow::closeAccountSelect() {
 }
 
 void MainWindow::OnAccountChosen(AccountSelectFrame *frame, uint8_t slot) {
-    Accounts::rememberChosenThisBoot();
     if (slot == Accounts::currentSlot()) {
+        Accounts::rememberChosenThisBoot();
         closeAccountSelect();
         return;
     }
     DEBUG_FUNCTION_LINE("Switching to account slot %u", slot);
     launchInProgress = true;
     gameList.setPaused(true);
-    stopTitleLoader();
-    if (!Accounts::switchTo(slot)) {
+    if (!Accounts::load(slot)) {
         DEBUG_FUNCTION_LINE("Switching account failed");
-        closeAccountSelect();
+        Sounds::play(Sounds::Id::Error);
         launchInProgress = false;
+        gameList.setPaused(false);
+        inputCooldown = 15;
+        frame->allowRetry();
+        return;
     }
+    stopTitleLoader();
+    Accounts::rememberChosenThisBoot();
+    SYSLaunchMenu();
 }
 
 void MainWindow::OnAccountSelectCancelled(AccountSelectFrame *frame) {
@@ -274,57 +284,82 @@ void MainWindow::updateEffects() {
     }
 }
 
+// New titles may share product codes with earlier entries, so rebuild the
+// lookup keys from the entire ready prefix. The download worker starts once.
+void MainWindow::refreshGameDbKeys(bool force) {
+    gameDbKeys.clear();
+    gameDbNameRevision   = gameList.nameRevision();
+    metadataSettleFrames = 0;
+    gameDbTitleCount     = gameList.readyTitleCount();
+    prefetchKey          = -1;
+    //! games only (00050000, demos 00050002): homebrew and system apps never have GameTDB
+    //! data, the TV shows their icon right away. Titles sharing a product code (injects
+    //! built from the same base) get their own key and are found by name.
+    std::map<std::string, int> uses;
+    std::vector<std::pair<uint64_t, std::string>> candidates;
+    std::map<uint64_t, std::string> names;
+    gameList.lock();
+    for (size_t i = 0; i < gameDbTitleCount; ++i) {
+        const auto *info = gameList.getFullGameList()[i];
+        uint32_t type    = (uint32_t) (info->titleId >> 32);
+        if (type != 0x00050000 && type != 0x00050002) {
+            continue;
+        }
+        std::string id = GameDb::idFromProductCode(info->productCode);
+        candidates.emplace_back(info->titleId, id);
+        names[info->titleId] = info->longName.empty() ? info->name : info->longName;
+        if (!id.empty()) {
+            uses[id]++;
+        }
+    }
+    gameList.unlock();
+    std::vector<std::pair<std::string, std::string>> games;
+    char key[24];
+    for (auto &c : candidates) {
+        if (c.second.empty() || uses[c.second] > 1) {
+            snprintf(key, sizeof(key), "T%016llX", (unsigned long long) c.first);
+            c.second = key;
+        }
+        if (names[c.first].empty() || names[c.first] == "<unknown>") {
+            continue; // metadata will trigger a second pass once it becomes readable
+        }
+        gameDbKeys[c.first] = c.second;
+        games.emplace_back(c.second, names[c.first]);
+    }
+    DEBUG_FUNCTION_LINE("GameTDB: %d games", (int) games.size());
+    gameDbStarted = !games.empty();
+    if (gameDbStarted) {
+        GameDb::submit(games, force);
+    }
+}
+
 void MainWindow::process() {
     //! apply results of the background title loader on this (the render) thread
     gameList.pollEvents();
 
-    if (currentDrcFrame && currentDrcFrame->getDisplayOrderVersion() != displayOrderVersionSent) {
-        displayOrderVersionSent = currentDrcFrame->getDisplayOrderVersion();
-        gameList.setDisplayOrder(currentDrcFrame->getDisplayOrder());
+    auto *grid = gridOnTv ? currentTvFrame : currentDrcFrame;
+    if (grid && grid->getDisplayOrderVersion() != displayOrderVersionSent) {
+        displayOrderVersionSent = grid->getDisplayOrderVersion();
+        displayedTitles         = grid->getDisplayOrder();
+        gameList.setDisplayOrder(displayedTitles);
+        prefetchKey = -1;
     }
 
     if (inputCooldown > 0) {
         inputCooldown--;
     }
 
-    //! GameTDB info for the TV once all titles (and their product codes) are known: after the
-    //! first loading pass, not after the whole loader (its background checks take ~30 s)
-    if (!gameDbStarted && gameList.isFirstPassDone()) {
-        if (++loaderDoneFrames > 10) { // let the events of the first pass reach the list
-            gameDbStarted = true;
-            //! games only (00050000, demos 00050002): homebrew and system apps never have GameTDB
-            //! data, the TV shows their icon right away. Titles sharing a product code (injects
-            //! built from the same base) get their own key and are found by name.
-            std::map<std::string, int> uses;
-            std::vector<std::pair<uint64_t, std::string>> candidates;
-            std::map<uint64_t, std::string> names;
-            gameList.lock();
-            for (auto *info : gameList.getFullGameList()) {
-                uint32_t type = (uint32_t) (info->titleId >> 32);
-                if (type != 0x00050000 && type != 0x00050002) {
-                    continue;
-                }
-                std::string id = GameDb::idFromProductCode(info->productCode);
-                candidates.emplace_back(info->titleId, id);
-                names[info->titleId] = info->longName.empty() ? info->name : info->longName;
-                if (!id.empty()) {
-                    uses[id]++;
-                }
-            }
-            gameList.unlock();
-            std::vector<std::pair<std::string, std::string>> games;
-            char key[24];
-            for (auto &c : candidates) {
-                if (c.second.empty() || uses[c.second] > 1) {
-                    snprintf(key, sizeof(key), "T%016llX", (unsigned long long) c.first);
-                    c.second = key;
-                }
-                gameDbKeys[c.first] = c.second;
-                games.emplace_back(c.second, names[c.first]);
-            }
-            DEBUG_FUNCTION_LINE("GameTDB: %d games", (int) games.size());
-            GameDb::start(games);
+    if (!launchInProgress && gameList.readyTitleCount() > 0) {
+        if (gameList.readyTitleCount() > gameDbTitleCount) {
+            refreshGameDbKeys();
+        } else if (gameList.nameRevision() != gameDbNameRevision && ++metadataSettleFrames >= 60) {
+            // A failed name or product code read may succeed without growing the list.
+            refreshGameDbKeys();
         }
+    }
+    if (reportRefresh && !launchInProgress && !GameDb::busy()) {
+        reportRefresh = false;
+        showNotice(GameDb::lookupIncomplete() ? "GameTDB incomplete. Kept cached details." : "GameTDB matched " + std::to_string(matchedGames()) + " of " + std::to_string(gameDbKeys.size()));
     }
     if (tvInfo != nullptr && currentTvFrame != nullptr) {
         //! grid on the TV: the info is on the GamePad
@@ -338,8 +373,8 @@ void MainWindow::process() {
         if (tvInfo->isVisible() != infoVisible) {
             tvInfo->setVisible(infoVisible);
         }
-        if (currentDrcFrame != nullptr) {
-            updateTvInfo(currentDrcFrame->getSelectedGame());
+        if (grid != nullptr && infoVisible) {
+            updateTvInfo(grid->getSelectedGame());
         }
     }
 
@@ -385,6 +420,7 @@ void MainWindow::process() {
                     if (currentDrcFrame != currentTvFrame) {
                         currentDrcFrame->setFilter(result);
                     }
+                    gameList.setFocusTitle((gridOnTv ? currentTvFrame : currentDrcFrame)->getSelectedGame());
                 }
             } else {
                 //! folder names: one line, no surrounding spaces
@@ -733,7 +769,10 @@ void MainWindow::setGridOnTv(bool onTv) {
     if (tvInfo == nullptr || currentTvFrame == nullptr || currentDrcFrame == nullptr) {
         return;
     }
-    gridOnTv = onTv;
+    auto selected           = (gridOnTv ? currentTvFrame : currentDrcFrame)->getSelectedGame();
+    gridOnTv                = onTv;
+    displayOrderVersionSent = 0xFFFFFFFF;
+    prefetchKey             = -1;
     if (onTv) {
         //! TV: the grid and the corner hint. GamePad: the game info under its buttons
         removeTv(tvInfo);
@@ -747,7 +786,7 @@ void MainWindow::setGridOnTv(bool onTv) {
         appendTv(tvInfo);
     }
     //! the same selection on both grids
-    currentTvFrame->setSelectedGame(currentDrcFrame->getSelectedGame());
+    (onTv ? currentTvFrame : currentDrcFrame)->setSelectedGame(selected);
     DEBUG_FUNCTION_LINE("Icon grid on the %s", onTv ? "TV" : "GamePad");
     saveScreenSettings();
 }
@@ -776,7 +815,8 @@ void MainWindow::saveScreenSettings() {
 void MainWindow::updateTvInfo(uint64_t titleId) {
     std::string name;
     std::string dbId;
-    GuiImageData *icon = nullptr;
+    const char *storage = "";
+    GuiImageData *icon  = nullptr;
     if (Folders::isFolder(titleId)) {
         name = Folders::folderName(titleId);
     } else {
@@ -786,17 +826,19 @@ void MainWindow::updateTvInfo(uint64_t titleId) {
             auto key = gameDbKeys.find(titleId);
             dbId     = key != gameDbKeys.end() ? key->second : "";
             icon     = info->imageData;
+            storage  = storageLabel(*info);
         }
     }
-    tvInfo->showTitle(titleId, name, dbId, icon); // cheap when nothing changed
+    tvInfo->showTitle(titleId, name, dbId, icon, storage); // cheap when nothing changed
 
     //! load the covers of this page and the ones next to it, so paging with L/R shows them at once
-    if (gameDbStarted && currentDrcFrame != nullptr) {
-        constexpr int32_t PER_PAGE  = 15;
-        std::vector<uint64_t> order = currentDrcFrame->getDisplayOrder();
-        auto it                     = std::find(order.begin(), order.end(), titleId);
-        int32_t page                = it == order.end() ? 0 : (int32_t) (it - order.begin()) / PER_PAGE;
-        int64_t key                 = ((int64_t) currentDrcFrame->getDisplayOrderVersion() << 16) | page;
+    if (gameDbStarted && (prefetchKey < 0 || titleId != lastPrefetchTitle)) {
+        lastPrefetchTitle          = titleId;
+        constexpr int32_t PER_PAGE = GamePicker::PER_PAGE;
+        const auto &order          = displayedTitles;
+        auto it                    = std::find(order.begin(), order.end(), titleId);
+        int32_t page               = it == order.end() ? 0 : (int32_t) (it - order.begin()) / PER_PAGE;
+        int64_t key                = ((int64_t) displayOrderVersionSent << 16) | page;
         if (key != prefetchKey) {
             prefetchKey = key;
             std::vector<std::string> ids;
@@ -846,7 +888,7 @@ void MainWindow::OnGameListFilterButtonClicked(GuiElement *element) {
         return;
     }
 
-    if (listMenu != nullptr || pendingKeyboardFrames > 0) {
+    if (listMenu != nullptr || accountFrame != nullptr || isInputBlocked() || pendingKeyboardFrames > 0) {
         return;
     }
     keyboardPurpose = KeyboardPurpose::Search;
@@ -922,6 +964,10 @@ void MainWindow::OnCloseEffectFinish(GuiElement *element) {
     AsyncExecutor::pushForDelete(element);
 }
 
+size_t MainWindow::matchedGames() const {
+    return std::count_if(gameDbKeys.begin(), gameDbKeys.end(), [](const auto &item) { return GameDb::hasInfo(item.second); });
+}
+
 void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     if (listMenu != nullptr || accountFrame != nullptr || launchInProgress || isKeyboardOpen() || pendingKeyboardFrames > 0) {
         return;
@@ -931,11 +977,24 @@ void MainWindow::OnSettingsButtonClicked(GuiElement *element) {
     GuiTitleBrowser *grid = gridOnTv ? currentTvFrame : currentDrcFrame;
     menuFolder            = grid != nullptr ? grid->getCurrentFolder() : 0;
     std::string theme     = Theme::isDark() ? "Light theme" : "Dark theme";
-    if (menuFolder != 0) {
-        openListMenu("launchiine", {"Folder settings", "System Settings", "Original Wii U Menu", theme});
-    } else {
-        openListMenu("launchiine", {"System Settings", "Original Wii U Menu", theme});
+    size_t games = 0, usb = 0;
+    gameList.lock();
+    for (const auto *info : gameList.getFullGameList()) {
+        uint32_t type = info->titleId >> 32;
+        if (type == 0x00050000 || type == 0x00050002) {
+            ++games;
+            usb += isUsbTitle(*info);
+        }
     }
+    gameList.unlock();
+    std::string header = std::to_string(games) + " games   ·   " + std::to_string(usb) + " USB";
+    std::string db     = GameDb::busy() ? "Checking GameTDB" : "Refresh GameTDB";
+    db += "  (" + std::to_string(matchedGames()) + "/" + std::to_string(games) + ")";
+    std::vector<std::string> options = {"System Settings", "Original Wii U Menu", theme, db};
+    if (menuFolder != 0) {
+        options.insert(options.begin(), "Folder settings");
+    }
+    openListMenu(header, options);
 }
 
 namespace {
@@ -945,7 +1004,12 @@ namespace {
 
     bool fileExists(const std::string &path) {
         struct stat st {};
-        return stat(path.c_str(), &st) == 0;
+        return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
+    }
+
+    bool pathAvailable(const std::string &path) {
+        struct stat st {};
+        return stat(path.c_str(), &st) != 0 && errno == ENOENT;
     }
 
     //! the environment launchiine runs from: aroma, or the only one with a men.rpx
@@ -960,9 +1024,12 @@ namespace {
             struct dirent *entry;
             while ((entry = readdir(dir)) != nullptr) {
                 std::string path = std::string(ENVIRONMENTS_DIR) + "/" + entry->d_name;
-                if (entry->d_name[0] != '.' && fileExists(path + "/men.rpx")) {
+                if (RestoreMenu::validEnvironment(entry->d_name) && fileExists(path + "/men.rpx")) {
+                    if (!found.empty()) {
+                        found.clear(); // ambiguous environment, leave all files alone
+                        break;
+                    }
                     found = path;
-                    break;
                 }
             }
             closedir(dir);
@@ -985,10 +1052,15 @@ void MainWindow::openOriginalMenu() {
     }
     std::string men      = environment + "/men.rpx";
     std::string disabled = environment + "/men.rpx.launchiine-off";
-    std::string marker   = disabled + "\n" + men + "\n";
+    if (!pathAvailable(disabled) || !pathAvailable(RESTORE_MARKER)) {
+        showNotice("Check the previous menu restore on the SD card");
+        return;
+    }
+    std::string marker = disabled + "\n" + men + "\n";
     FSUtils::CreateSubfolder("fs:/vol/external01/wiiu/launchiine");
     if (FSUtils::saveBufferToFile(RESTORE_MARKER, (void *) marker.data(), marker.size()) != (int32_t) marker.size()) {
-        refreshFolderViews({}, "Could not write to the SD card");
+        ::remove(RESTORE_MARKER);
+        showNotice("Could not write to the SD card");
         return;
     }
     if (rename(men.c_str(), disabled.c_str()) != 0) {
@@ -1191,9 +1263,11 @@ void MainWindow::OnListMenuChosen(ListMenuFrame *menu, int32_t index) {
             }
             auto option = (WiiDisplay::Option) wiiDisplayOptions[index];
             if (!WiiDisplay::apply(option)) {
-                DEBUG_FUNCTION_LINE("Could not set the display option, launching anyway");
+                DEBUG_FUNCTION_LINE("Could not apply the Wii display option");
+                showNotice("Display setting unavailable. Using the system default.");
+            } else {
+                WiiDisplay::saveChoice(menuTarget, option);
             }
-            WiiDisplay::saveChoice(menuTarget, option);
             startLaunch(menuTarget);
             break;
         }
@@ -1211,6 +1285,14 @@ void MainWindow::OnListMenuChosen(ListMenuFrame *menu, int32_t index) {
                 openOriginalMenu();
             } else if (index == 2) {
                 switchTheme();
+            } else if (index == 3) {
+                if (GameDb::busy()) {
+                    showNotice("GameTDB lookup in progress");
+                } else {
+                    refreshGameDbKeys(true);
+                    reportRefresh = gameDbStarted;
+                    showNotice(gameDbStarted ? "Refreshing game details and missing covers" : "Waiting for game details");
+                }
             }
             break;
         case MenuKind::FolderColor: {
@@ -1238,22 +1320,6 @@ void MainWindow::moveTitle(uint64_t titleId, uint64_t folder) {
     uint64_t source = Folders::folderOf(titleId);
     Folders::moveTo(titleId, folder);
     DEBUG_FUNCTION_LINE("Moved %016llX from %016llX to %016llX", titleId, source, folder);
-
-    //! a user folder that is now empty is removed
-    if (Folders::isUserFolder(source)) {
-        bool empty = true;
-        gameList.lock();
-        for (int32_t i = 0; i < gameList.size() && empty; i++) {
-            gameInfo *info = gameList.at(i);
-            if (info != nullptr && Folders::folderOf(info->titleId) == source) {
-                empty = false;
-            }
-        }
-        gameList.unlock();
-        if (empty) {
-            Folders::deleteFolder(source);
-        }
-    }
 
     std::string message = folder == 0 ? "Moved to the main grid" : "Moved to \"" + Folders::folderName(folder) + "\"";
     //! still visible (e.g. search results): keep it selected; otherwise the title next to it,
@@ -1309,7 +1375,7 @@ void MainWindow::OnGameSelectionChange(GuiTitleBrowser *element, uint64_t select
 }
 
 void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t titleID) {
-    if (launchInProgress || listMenu != nullptr) {
+    if (launchInProgress || listMenu != nullptr || accountFrame != nullptr || isKeyboardOpen() || pendingKeyboardFrames > 0 || (element && isInputBlocked())) {
         //! A pressed twice, or touch + button in the same frame, or a menu is open
         DEBUG_FUNCTION_LINE("Launch already in progress, ignoring %016llX", titleID);
         return;
@@ -1371,7 +1437,6 @@ void MainWindow::startLaunch(uint64_t titleID) {
         if (!isHomebrewTitle(titleID)) {
             //! no splash screen of our own: the system shows the game's intro (ours in front
             //! of it made it appear twice, with a cut in between)
-            stopMusic();
             OnGameLaunchSplashScreenFinished(nullptr, info, true);
             return;
         }
@@ -1391,6 +1456,7 @@ void MainWindow::startLaunch(uint64_t titleID) {
         appendTv(splashScreenTV);
     } else {
         DEBUG_FUNCTION_LINE("Failed to find gameInfo for titleId %016llX", titleID);
+        showNotice("Title unavailable. Select it again when ready.");
     }
 }
 
@@ -1405,6 +1471,7 @@ void MainWindow::OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo 
             //! applets (eShop, browser, ...) come back to us, a failed launch too
             launchInProgress = false;
             gameList.setPaused(false);
+            inputCooldown = 15;
             DEBUG_FUNCTION_LINE("No full launch, loader resumed");
         }
     }
@@ -1415,10 +1482,16 @@ void MainWindow::OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo 
 }
 
 extern "C" int32_t SYSSwitchToBrowser(void *);
-extern "C" int32_t ACPCheckTitleLaunchByTitleListTypeEx(MCPTitleListType *title, uint32_t unk);
 extern "C" int32_t _SYSLaunchTitleByPathFromLauncher(const char *path, uint32_t pathLength);
 extern "C" int32_t SYSSwitchToEShop(void *);
 extern "C" int32_t _SYSSwitchTo(uint32_t pfid);
+
+void MainWindow::showNotice(const std::string &message) {
+    currentDrcFrame->showMessage(message);
+    if (currentTvFrame != currentDrcFrame) {
+        currentTvFrame->showMessage(message);
+    }
+}
 
 bool MainWindow::OnGameLaunch(uint64_t titleId) {
 
@@ -1477,54 +1550,35 @@ bool MainWindow::OnGameLaunch(uint64_t titleId) {
         //! Same calls as the Wii U Menu. The homebrew_on_menu plugin hooks both: the first
         //! prepares the RPX loader, the second starts it in place of Health & Safety.
         gameInfo *info = gameList.getGameInfo(titleId);
-        if (info == nullptr) {
-            DEBUG_FUNCTION_LINE("Unknown homebrew %016llX", titleId);
-            return false;
+        if (info && LaunchCheck::homebrew(titleId, info->mcpInfo, [&](const char *path, uint32_t length) {
+                stopMusic();
+                stopTitleLoader();
+                saveLastTitle(titleId);
+                _SYSLaunchTitleByPathFromLauncher(path, length);
+            })) {
+            return true;
         }
-        MCPTitleListType homebrewInfo = info->mcpInfo;
-        stopTitleLoader();
-        saveLastTitle(titleId);
-        int32_t check = ACPCheckTitleLaunchByTitleListTypeEx(&homebrewInfo, 0);
-        DEBUG_FUNCTION_LINE("Launching homebrew %016llX (%s), check %d", titleId, homebrewInfo.path, check);
-        if (check != 0) {
-            return false;
-        }
-        char path[sizeof(homebrewInfo.path) + 1] = {};
-        memcpy(path, homebrewInfo.path, sizeof(homebrewInfo.path));
-        _SYSLaunchTitleByPathFromLauncher(path, strlen(path));
+        showNotice("Could not start this app. Check its SD files.");
+    } else if (LaunchCheck::installed(titleId, [&](MCPTitleListType &titleInfo) {
+                   stopMusic();
+                   stopTitleLoader();
+                   if (!isSystemTitleId(titleId)) {
+                       saveLastTitle(titleId);
+                   }
+                   ACPAssignTitlePatch(&titleInfo);
+                   DEBUG_FUNCTION_LINE("Launching %016llX", titleId);
+                   char titlePath[sizeof(titleInfo.path) + 1] = {};
+                   memcpy(titlePath, titleInfo.path, sizeof(titleInfo.path));
+                   if (WiiDisplay::isWiiTitle(titleId, (uint32_t) titleInfo.appType, titlePath)) {
+                       _SYSLaunchTitleWithStdArgsInNoSplash(titleId, nullptr);
+                   } else {
+                       SYSLaunchTitle(titleId);
+                   }
+               })) {
         return true;
+    } else {
+        showNotice("Could not read the title. Check storage and retry.");
     }
-
-    MCPTitleListType titleInfo;
-    int32_t handle = MCP_Open();
-    auto err       = MCP_GetTitleInfo(handle, titleId, &titleInfo);
-    MCP_Close(handle);
-    if (err == 0) {
-        //! IPC from the loader thread while the system switches titles can hang the exit,
-        //! so stop it first. This takes at most the time to load one icon.
-        stopTitleLoader();
-        //! remember games, not system titles like System Settings
-        if (!isSystemTitleId(titleId)) {
-            saveLastTitle(titleId);
-        }
-        ACPAssignTitlePatch(&titleInfo);
-        DEBUG_FUNCTION_LINE("Launching %016llX", titleId);
-        //! NoSplash: our splash screen already shows the boot image and plays the boot sound
-        //! (SYSLaunchTitle showed the system's white loading screen and the intro a second time)
-        char titlePath[sizeof(titleInfo.path) + 1] = {};
-        memcpy(titlePath, titleInfo.path, sizeof(titleInfo.path));
-        if (WiiDisplay::isWiiTitle(titleId, (uint32_t) titleInfo.appType, titlePath)) {
-            //! Wii VC titles and injects (also GameCube via Nintendont) don't start this way
-            //! ("The software could not be started"): no system intro for them
-            _SYSLaunchTitleWithStdArgsInNoSplash(titleId, nullptr);
-        } else {
-            //! like the Wii U Menu: the system shows the game's boot image (with its
-            //! animation) and plays the whole boot sound while the game loads
-            SYSLaunchTitle(titleId);
-        }
-        return true;
-    }
-
     DEBUG_FUNCTION_LINE("Failed launch titleId %016llX", titleId);
     Sounds::play(Sounds::Id::Error);
     return false;

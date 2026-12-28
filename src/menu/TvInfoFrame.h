@@ -25,7 +25,7 @@ public:
     ~TvInfoFrame() override;
 
     //! render thread
-    void showTitle(uint64_t titleId, const std::string &name, const std::string &gameDbId, GuiImageData *icon);
+    void showTitle(uint64_t titleId, const std::string &name, const std::string &gameDbId, GuiImageData *icon, const char *storage);
 
     void process() override;
     //! GuiFrame::setVisible changes every child: keep the cover / icon / credit choice
@@ -51,6 +51,7 @@ private:
     uint64_t titleId = 0;
     std::string name;
     std::string gameDbId;
+    std::string coverSource, storageName;
     GuiImageData *icon       = nullptr;
     uint32_t seenGeneration  = 0;
     int32_t framesSinceShown = 0;

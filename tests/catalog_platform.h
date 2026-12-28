@@ -1,0 +1,144 @@
+#pragma once
+
+#include <atomic>
+#include <cassert>
+#include <chrono>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <utility>
+
+// Every file path and URL used by the production worker resolves in memory.
+// The optional local replay populates the same fixtures before the worker starts.
+namespace Fixture {
+    std::map<std::string, std::string> files;
+    std::mutex fileLock;
+    std::atomic<unsigned> requests{0};
+    std::atomic<bool> pause{false}, waiting{false};
+
+    std::string read(const std::string &path) {
+        std::lock_guard<std::mutex> guard(fileLock);
+        auto it = files.find(path);
+        return it == files.end() ? "" : it->second;
+    }
+
+    void write(const std::string &path, std::string data) {
+        std::lock_guard<std::mutex> guard(fileLock);
+        files[path] = std::move(data);
+    }
+} // namespace Fixture
+
+namespace FSUtils {
+    void CreateSubfolder(const char *) {}
+
+    int32_t LoadFileToMem(const char *path, uint8_t **out, uint32_t *size) {
+        auto data = Fixture::read(path);
+        if (data.empty()) {
+            return -1;
+        }
+        *size = data.size();
+        *out  = (uint8_t *) std::malloc(*size);
+        assert(*out);
+        std::memcpy(*out, data.data(), *size);
+        return *size;
+    }
+
+    int32_t saveBufferToFile(const char *path, const void *data, size_t size) {
+        Fixture::write(path, std::string((const char *) data, size));
+        return size;
+    }
+} // namespace FSUtils
+
+void DEBUG_FUNCTION_LINE(const char *, ...) {}
+constexpr int UC_DATATYPE_UNSIGNED_INT = 0;
+struct UCSysConfig {
+    char name[64];
+    int dataType, dataSize;
+    void *data;
+};
+int UCOpen() { return -1; } // English fallback
+int UCReadSysConfig(int, int, UCSysConfig *) { return -1; }
+void UCClose(int) {}
+struct NNResult {
+    unsigned value;
+};
+void ACInitialize() {}
+NNResult ACConnect() { return {0}; }
+bool NNResult_IsFailure(NNResult r) { return r.value != 0; }
+
+// Exercise curl's write and cancellation callbacks without making requests.
+enum {
+    CURL_GLOBAL_DEFAULT, CURLINFO_RESPONSE_CODE, CURLOPT_URL, CURLOPT_WRITEFUNCTION,
+    CURLOPT_WRITEDATA, CURLOPT_NOPROGRESS, CURLOPT_PROGRESSFUNCTION, CURLOPT_CONNECTTIMEOUT,
+    CURLOPT_TIMEOUT, CURLOPT_LOW_SPEED_LIMIT, CURLOPT_LOW_SPEED_TIME, CURLOPT_FOLLOWLOCATION,
+    CURLOPT_USERAGENT
+};
+enum CURLcode { CURLE_OK, CURLE_ABORTED_BY_CALLBACK };
+struct CURL {
+    std::string url;
+    long status = 0;
+    void *out = nullptr;
+    size_t (*write)(char *, size_t, size_t, void *) = nullptr;
+    int (*progress)(void *, double, double, double, double) = nullptr;
+};
+CURLcode curl_global_init(int) { return CURLE_OK; }
+CURL *curl_easy_init() { return new CURL; }
+void curl_easy_cleanup(CURL *c) { delete c; }
+void curl_easy_getinfo(CURL *c, int, long *status) { *status = c->status; }
+void curl_easy_setopt(CURL *, int, long) {}
+void curl_easy_setopt(CURL *c, int key, const char *value) {
+    if (key == CURLOPT_URL) {
+        c->url = value;
+    }
+}
+void curl_easy_setopt(CURL *c, int, std::string *out) { c->out = out; }
+void curl_easy_setopt(CURL *c, int, decltype(CURL::write) fn) { c->write = fn; }
+void curl_easy_setopt(CURL *c, int, decltype(CURL::progress) fn) { c->progress = fn; }
+CURLcode curl_easy_perform(CURL *c) {
+    Fixture::requests++;
+    assert(c->out && c->write && c->progress && !c->url.empty());
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (Fixture::pause) {
+        Fixture::waiting = true;
+        if (c->progress(nullptr, 0, 0, 0, 0)) {
+            Fixture::waiting = false;
+            return CURLE_ABORTED_BY_CALLBACK;
+        }
+        assert(std::chrono::steady_clock::now() < deadline);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    Fixture::waiting = false;
+    auto data = Fixture::read(c->url);
+    c->status = data.empty() ? 404 : 200;
+    if (!data.empty()) {
+        auto written = c->write(data.data(), 1, data.size(), c->out);
+        assert(written == data.size());
+    }
+    return CURLE_OK;
+}
+
+#ifndef USE_SYSTEM_GD
+// The pixel fixture only exercises post-decode handling. No real codec is used.
+struct FakeImage {};
+using gdImagePtr = FakeImage *;
+gdImagePtr gdImageCreateFromJpegPtr(int n, void *data) {
+    return std::string((char *) data, n) == "red" ? new FakeImage : nullptr;
+}
+gdImagePtr gdImageCreateFromPngPtr(int n, void *data) {
+    return std::string((char *) data, n) == "\x89PNGfixture" ? new FakeImage : nullptr;
+}
+int gdImageSX(gdImagePtr) { return 1; }
+int gdImageSY(gdImagePtr) { return 1; }
+void gdImageDestroy(gdImagePtr ptr) { delete ptr; }
+gdImagePtr gdImageCreateTrueColor(int, int) { return nullptr; }
+void gdImageCopy(gdImagePtr, gdImagePtr, int, int, int, int, int, int) { std::abort(); }
+void gdImageCopyResampled(gdImagePtr, gdImagePtr, int, int, int, int, int, int, int, int) { std::abort(); }
+int gdImageGetTrueColorPixel(gdImagePtr, int, int) { return 0xff0000; }
+int gdTrueColorGetRed(int c) { return c >> 16; }
+int gdTrueColorGetGreen(int c) { return (c >> 8) & 255; }
+int gdTrueColorGetBlue(int c) { return c & 255; }
+#endif

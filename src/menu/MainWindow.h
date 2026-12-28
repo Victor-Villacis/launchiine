@@ -121,7 +121,7 @@ public:
     bool isKeyboardOpen() const;
 
     bool isInputBlocked() const {
-        return inputCooldown > 0;
+        return launchInProgress || inputCooldown > 0;
     }
 
     void lockGUI() {
@@ -139,6 +139,7 @@ private:
 
     void OnCloseEffectFinish(GuiElement *element);
 
+    void showNotice(const std::string &message);
     bool OnGameLaunch(uint64_t titleId);
 
     //! stop the background title loader and wait for it, must happen before we leave the foreground for good
@@ -270,9 +271,16 @@ private:
     class TvInfoFrame *tvInfo = nullptr;
     bool tvInfoEnabled        = true;
     bool gameDbStarted        = false;
+    bool reportRefresh        = false;
+    size_t matchedGames() const;
     std::map<uint64_t, std::string> gameDbKeys; // title -> GameTDB key (games only)
-    int32_t loaderDoneFrames = 0;
-    int64_t prefetchKey      = -1; // display order version and page of the last cover prefetch
+    size_t gameDbTitleCount       = 0;
+    uint32_t gameDbNameRevision   = 0;
+    uint32_t metadataSettleFrames = 0;
+    std::vector<uint64_t> displayedTitles;
+    uint64_t lastPrefetchTitle = 0;
+    void refreshGameDbKeys(bool force = false);
+    int64_t prefetchKey = -1; // display order version and page of the last cover prefetch
     void updateTvInfo(uint64_t titleId);
     MenuKind menuKind     = MenuKind::None;
     uint64_t menuTarget   = 0; // the title or folder the menu is about
