@@ -22,8 +22,8 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(audio accounts system_apps controllers dashboard player_tools player_actions search_input quick_menu quick_actions quick_settings runtime startup library desktop picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
-    threaded) cases=(audio threaded updates updates_worker catalog); check=thread ;;
+    all) cases=(audio accounts system_apps controllers dashboard player_tools player_actions search_input quick_menu quick_actions quick_settings runtime startup library desktop picker order menu theme launch boundary restore updates updates_worker gamedb catalog universal library_worker wishlist package_check) ;;
+    threaded) cases=(audio threaded updates updates_worker catalog library_worker); check=thread ;;
     covers) cases=(covers theme_assets) ;;
     scaling)
         # Informational host timings, never a wall-clock gate for CI.
@@ -39,8 +39,8 @@ case "${1:-all}" in
         "$tmp/bench"
         exit 0
         ;;
-    audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers|scaling|cache_benchmark]" >&2; exit 2 ;;
+    audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|universal|library_worker|wishlist|package_check) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|universal|library_worker|wishlist|package_check|covers|scaling|cache_benchmark]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"
@@ -49,7 +49,8 @@ for test_name in "${cases[@]}"; do
         boundary) "${CXX:-c++}" "${flags[@]}" -include boundary_platform.h -fsanitize="$check" boundary.cpp ../src/game/{GameList,TitleLauncher,WiiDisplay}.cpp -o "$tmp/test" ;;
         covers|theme_assets) "${CXX:-c++}" "${flags[@]}" -DUSE_SYSTEM_GD -fsanitize="$check" "$test_name.cpp" -lgd -lz -o "$tmp/test" ;;
         player_tools) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" player_tools.cpp -lz -o "$tmp/test" ;;
-        catalog) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" catalog.cpp -lz -o "$tmp/test" ;;
+        universal) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" universal.cpp ../src/game/OfflineLibrary.cpp -lz -o "$tmp/test" ;;
+        catalog) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -lz -o "$tmp/test" ;;
         *) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
     esac
     if [[ "$test_name" == player_tools ]]; then

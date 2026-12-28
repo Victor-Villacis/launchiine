@@ -47,6 +47,7 @@ void MainWindow::openSearchTools(int32_t focus) {
     if (QuickSettings::personal() || QuickSettings::usesSharedStore()) {
         menu.add(prefs.pinnedSearch == filter ? "Unpin startup search" : "Pin search at startup", [this] { confirmPinnedSearch(); });
     }
+    menu.add("Search library", [this] { openUniversal(); });
     menu.add("Quick menu", [this] { openQuickMenu(false); });
     menu.add("Clear search", [this] { applySearch(""); });
     openListMenu("Refine results", std::move(menu), focus);

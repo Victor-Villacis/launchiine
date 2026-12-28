@@ -36,6 +36,8 @@ namespace GameDb {
     //! product code (or any unique key); games not found by it are looked up by name, in the
     //! Wii U and then in the Wii / GameCube database (injects). Render thread only.
     void submit(const std::vector<std::pair<std::string, std::string>> &games, bool force = false);
+    // Explicit cover preview also works on a console with no installed games.
+    void startCoverWorker();
     bool busy();
     bool lookupIncomplete();
     bool hasInfo(const std::string &id);

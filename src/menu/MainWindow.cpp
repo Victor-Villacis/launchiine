@@ -20,6 +20,7 @@
 
 #include "../../helper_plugin/src/RestoreMenu.h"
 #include "GameSplashScreen.h"
+#include "LibraryBrowser.h"
 #include "ScreenElements.h"
 #include "ThemeMenu.h"
 #include "TvInfoFrame.h"
@@ -252,6 +253,7 @@ void MainWindow::stopTitleLoader() {
     gameList.stopLoading();
     GameDb::requestStop();
     flushScreenSettings(true);
+    if (browser) browser->stop();
     Updates::stop();
     GameDb::stop();
     titleLoader.wait();
@@ -332,9 +334,11 @@ void MainWindow::process(CVideo *video) {
         detailsDirty = false;
     }
     if (!launchInProgress) catalog.prefetch(grid->resultPosition());
-    tvInfo->process();
+    // Keep the TV cover queue from replacing the requested edition.
+    if (!menuActions.coverPreview) tvInfo->process();
     tvInfo->prepareLayer(video);
     processKeyboard();
+    if (browser && !launchInProgress) browser->poll();
 }
 
 void MainWindow::requestFolderName(FolderNameAction action) {
@@ -344,7 +348,8 @@ void MainWindow::requestFolderName(FolderNameAction action) {
 
 void MainWindow::processKeyboard() {
     if (pendingKeyboardFrames > 0 && --pendingKeyboardFrames == 0) {
-        openTextKeyboard(onFolderName ? 32 : -1);
+        openTextKeyboard(onFolderName ? 32 : libraryKeyboard ? 64
+                                                             : -1);
     }
     // The keyboard still needs checkResult during its fade-out.
     if (!keyboardInstance || !keyboardInstance->isReady() || !keyboardInstance->checkResult()) {
@@ -352,7 +357,14 @@ void MainWindow::processKeyboard() {
     }
 
     libraryGrid->clearState(GuiElement::STATE_DISABLED);
-    inputCooldown   = 15;
+    inputCooldown = 15;
+    if (libraryKeyboard) {
+        auto submit = std::exchange(libraryKeyboard, {});
+        libraryPrefill.clear();
+        const bool confirmed = keyboardInstance->wasConfirmed();
+        submit(confirmed, confirmed ? keyboardInstance->getResult() : std::string{});
+        return;
+    }
     auto submitName = std::exchange(onFolderName, {});
     if (!keyboardInstance->wasConfirmed()) {
         return;
@@ -729,6 +741,16 @@ void MainWindow::updateTvInfo(uint64_t titleId) {
     tvInfo->showTitle(titleId, name, dbId, icon, storage); // cheap when nothing changed
 }
 
+void MainWindow::openUniversal() {
+    if (StartupHealth::session().recovering()) {
+        onFolderName          = {};
+        pendingKeyboardFrames = 10;
+        return;
+    }
+    if (!browser || browser->needsReset()) browser = std::make_unique<LibraryBrowser>(*this);
+    browser->open(activeGrid()->filterText());
+}
+
 void MainWindow::search() {
     if (!libraryGrid) {
         return;
@@ -747,12 +769,18 @@ void MainWindow::openTextKeyboard(int32_t maxTextLength) {
         keyboardInstance = new KeyboardHelper();
     }
     if (keyboardInstance->isReady() && !keyboardInstance->isOpen()) {
-        if (keyboardInstance->openKeyboard(maxTextLength, lastWpadChannel, onFolderName ? std::string() : activeGrid()->filterText())) {
+        if (keyboardInstance->openKeyboard(maxTextLength, lastWpadChannel, libraryKeyboard ? libraryPrefill : onFolderName ? std::string()
+                                                                                                                           : activeGrid()->filterText())) {
             libraryGrid->setState(GuiElement::STATE_DISABLED);
             return;
         }
     }
     onFolderName = {};
+    if (libraryKeyboard) {
+        auto cancel = std::exchange(libraryKeyboard, {});
+        libraryPrefill.clear();
+        cancel(false, {});
+    }
     showNotice("Keyboard unavailable. Try Browse by platform.");
 }
 

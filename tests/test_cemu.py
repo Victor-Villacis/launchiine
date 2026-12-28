@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import struct
 import unittest
+import zlib
 
 import cemu
 
@@ -45,6 +46,72 @@ class EmulatorTest(unittest.TestCase):
             names.append(f"{tid:016X}\tFixture 00{i}\tFixture 00{i}\tWUP-P-Z00{i}\n")
         (self.prefs / "icons.bin").write_bytes(icons)
         (self.prefs / "names.txt").write_text("".join(names))
+
+    def library_profile(self):
+        # macOS /var may be a symlink. Use the same direct local paths required by the compiler.
+        self.args.root = self.root.parent.resolve() / "library"
+        self.args.rpx = self.args.rpx.resolve()
+        self.args.count = 30
+        self.args.library_index = self.args.root.parent / "library-v1.tsv"
+        body = b"".join(cemu.build_library.Record(f"U:XY0{i}", f"XY0{i}", f"Demo {i}", "Wii U",
+                                                 tid=f"000500001111000{i}", folder=f"Package {i}").row()
+                        for i in range(6))
+        data = f"LUI1\t6\t6\t{zlib.crc32(body):08X}\n".encode() + body
+        self.args.library_index.write_bytes(data)
+        return data
+
+    def test_library_profile_requires_opt_in_and_only_copies_metadata(self):
+        self.assertFalse((self.prefs / "cemu-library.test").exists())
+        self.assertFalse((self.prefs / "library-v1.tsv").exists())
+        data = self.library_profile()
+        self.args.fast = True
+        self.args.audio = "both"
+        (self.args.root.parent / "Package 1").mkdir()
+        (self.args.root.parent / "Package 1/title.tmd").write_bytes(b"never copy")
+        with redirect_stdout(io.StringIO()):
+            cemu.prepare(self.args)
+        profile = self.args.root / "portable"
+        prefs = profile / "sdcard/wiiu/launchiine"
+        self.assertTrue((prefs / "cemu-library.test").is_file())
+        self.assertEqual((prefs / "library-v1.tsv").read_bytes(), data)
+        self.assertEqual((prefs / "covers/AMKE01.lcv").read_bytes(), cemu.poster(1))
+        self.assertFalse(list(profile.rglob("*.tmd")))
+        self.assertFalse(list(profile.rglob("*.rpx")))
+        self.assertEqual(len(list(profile.rglob("iconTex.tga"))), 30)
+        with self.assertRaises(FileExistsError):
+            cemu.prepare(self.args)
+        self.assertEqual(self.args.library_index.read_bytes(), data)
+
+    def test_library_rejects_incompatible_profiles_before_creating_root(self):
+        data = self.library_profile()
+        for key, value in (("count", 29), ("count", 1001), ("layout", "rows"), ("recovery", True),
+                           ("stress", True), ("usb", True), ("lifecycle", True), ("warm", True),
+                           ("manual", True), ("pin", "Fixture")):
+            args = SimpleNamespace(**vars(self.args))
+            setattr(args, key, value)
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                cemu.prepare(args)
+            self.assertFalse(args.root.exists())
+        for bad in (b"wrong format", data[:-1], data.replace(b"Demo", b"Test"),
+                    data.replace(b"LUI1\t6\t6", b"LUI1\t6\t5")):
+            self.args.library_index.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                cemu.prepare(self.args)
+            self.assertFalse(self.args.root.exists())
+        self.args.library_index.write_bytes(data)
+        alias = self.args.root.parent / "linked.tsv"
+        alias.symlink_to(self.args.library_index)
+        self.args.library_index = alias
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            cemu.prepare(self.args)
+        self.assertFalse(self.args.root.exists())
+
+    def test_library_driver_logs_cannot_pass_standard_verification(self):
+        log = self.log.read_text()
+        for line in ("Universal test begin", "Universal test FAIL", "Universal test PASS"):
+            self.log.write_text(log + line)
+            with self.assertRaisesRegex(ValueError, "verify_library"):
+                cemu.verify(self.args)
 
     def test_lifecycle_requires_ordered_returns_and_clean_exit(self):
         log = self.log.read_text() + "PROCUI_STATUS_IN_FOREGROUND\nCemu lifecycle build, titles=30\n"

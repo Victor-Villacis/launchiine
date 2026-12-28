@@ -268,7 +268,7 @@ void Application::executeThread() {
 #ifdef LAUNCHIINE_CEMU_STRESS
         static CemuStress workload;
         workload.step(*mainWindow);
-#ifdef LAUNCHIINE_CEMU_LIFECYCLE
+#if defined(LAUNCHIINE_CEMU_LIFECYCLE) || defined(LAUNCHIINE_CEMU_LIBRARY)
         if (workload.finished()) exitApplication = true;
 #endif
 #else
@@ -353,6 +353,10 @@ void Application::executeThread() {
         }
 
         video->waitForVSync();
+#ifdef LAUNCHIINE_CEMU_LIBRARY
+        const auto waited = OSTicksToMilliseconds(OSGetTime() - frameEnd);
+        if (waited >= 50) DEBUG_FUNCTION_LINE("Search VSync ms=%lld", waited);
+#endif
         // Keep decoder startup off the critical path to the first usable
         // frame. Empty libraries and the account picker still get audio.
         if (audioPending && (interactive || renderedFrames >= 119) && mainWindow->canStartAudio()) {

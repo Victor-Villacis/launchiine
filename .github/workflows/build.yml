@@ -18,6 +18,8 @@ jobs:
       - name: Check Cemu test profiles and log validation
         run: |
           python3 -B tests/test_cemu.py
+          python3 -B tests/test_build_library.py
+          python3 -B tests/test_verify_library.py
           python3 -B tests/test_prepare_update.py
           python3 -B tests/test_prepare_rollback.py
       - name: Test discovery, menu actions, picker, catalog, launches and menu restoration

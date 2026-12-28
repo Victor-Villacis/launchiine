@@ -9,6 +9,10 @@ import re
 import shutil
 import struct
 import sys
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import build_library
 
 MENU = 0x00050000FB000001
 FIRST = 0x00050000FA000001
@@ -144,11 +148,31 @@ def posters_for(args):
     return cover_indices(args.count)
 
 
+def library_fixture(args):
+    """Opt in to the isolated library driver without visiting installer paths."""
+    if (not 30 <= args.count <= 1000 or args.layout == "rows" or
+            any(getattr(args, key, False) for key in
+                ("recovery", "manual", "pin", "lifecycle", "stress", "usb", "warm"))):
+        raise ValueError("Library testing needs 30–1000 classic or cover tiles without another test mode or pin")
+    # Apply the compiler's local-only checks to the destination and both
+    # inputs before creating anything. Never follow paths embedded in the TSV.
+    args.root = build_library.local(args.root.parent, directory=True) / args.root.name
+    args.rpx = build_library.local(args.rpx)
+    data = build_library.local(args.library_index, limit=build_library.MAX_BYTES).read_bytes()
+    header, _, body = data.partition(b"\n")
+    match = re.fullmatch(rb"LUI1\t([0-9]{1,5})\t([0-9]{1,5})\t([0-9A-F]{8})", header)
+    if (not match or not 6 <= int(match[2]) <= int(match[1]) <= build_library.MAX_ENTRIES or
+            body.count(b"\n") != int(match[1]) or zlib.crc32(body) != int(match[3], 16)):
+        raise ValueError("Expected an intact library-v1.tsv with at least six installers for pagination")
+    return data
+
+
 def prepare(args):
+    index_data = library_fixture(args) if getattr(args, "library_index", None) else None
     if not args.rpx.is_file() or args.rpx.suffix.lower() != ".rpx":
         raise ValueError("Expected a built men.rpx")
     # Never write to an existing emulator profile, MLC, or SD directory.
-    args.root.mkdir(exist_ok=False)
+    args.root.mkdir(mode=0o700, exist_ok=False)
     portable = args.root / "portable"
     title(args.root / "launch", MENU)
     shutil.copyfile(args.rpx, args.root / "launch/code/men.rpx")
@@ -188,6 +212,11 @@ def prepare(args):
         (prefs / "covers").mkdir()
         for i in posters_for(args):
             (prefs / "covers" / f"{product_code(i)}.lcv").write_bytes(poster(i))
+    if index_data is not None:
+        (prefs / "library-v1.tsv").write_bytes(index_data)
+        (prefs / "covers").mkdir(exist_ok=True)
+        (prefs / "covers/AMKE01.lcv").write_bytes(poster(1))
+        (prefs / "cemu-library.test").touch()
     print(f"Prepared {args.count} display-only fixtures in {args.root}")
     print("RPX SHA-256", hashlib.sha256(args.rpx.read_bytes()).hexdigest())
 
@@ -333,6 +362,8 @@ def verify(args):
     log = (portable / "log.txt").read_text(errors="replace")
     if re.search(r"Error: signal|Crashlog|Unhandled exception", log, re.I):
         raise ValueError("Cemu reported a crash")
+    if "Universal test " in log:
+        raise ValueError("Use tests/verify_library.py for the isolated library test")
     expected = (
         "Loaded module 'men'", "CPU-Mode: 1 (gameprofile)", "Starting launchiine",
     )
@@ -476,6 +507,8 @@ if __name__ == "__main__":
     parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")
     parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
     parser.add_argument("--typeface", choices=("automatic", "classic", "atkinson"))
+    parser.add_argument("--library-index", type=Path,
+                        help="Prepare only, copy a local library-v1.tsv for cemu-library.rpx and tests/verify_library.py")
     parser.add_argument("--lifecycle", action="store_true",
                         help="Cemu-only grid, dialogs, two foreground cycles and clean test exit")
     parser.add_argument("--stress", action="store_true",
@@ -487,6 +520,8 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
     options.recovery = options.recovery or options.manual
+    if options.library_index and options.action != "prepare":
+        parser.error("Use --library-index only for preparation and tests/verify_library.py for verification")
     if options.lifecycle and (options.count < 30 or options.usb or options.stress or options.recovery or
                               options.pin or options.layout == "rows"):
         parser.error("Lifecycle needs 30–1000 classic or cover tiles without recovery, stress, USB or pins")

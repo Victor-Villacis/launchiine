@@ -14,6 +14,8 @@ The loader discovers installed titles. The render thread owns visible state. A s
 | Folder membership, sort order and search | [PickerIndex](../src/gui/PickerIndex.h), [GamePicker](../src/gui/GamePicker.h), [GridOrder](../src/game/GridOrder.cpp) | `picker`, `order` |
 | Search field, scope, order and startup pins | [Search bar](../src/gui/SearchBar.cpp), [Search controls](../src/gui/SearchUi.h), [Search actions](../src/menu/SearchMenus.cpp), [Keyboard conversion](../src/menu/SearchInput.h) | `player_actions`, `search_input`, `picker`, `quick_settings` |
 | Installed title IDs, catalog keys and adjacent pages | [TitleId](../src/game/TitleId.h), [TitleCatalog](../src/menu/TitleCatalog.cpp) | `library` |
+| Offline collections, matching and metadata | [Index compiler](../tools/build_library.py), [OfflineLibrary](../src/game/OfflineLibrary.cpp), [LibraryBrowser](../src/menu/LibraryBrowser.cpp) | `universal`, [Cemu workload](cemu.md#offline-library-workload) |
+| Search work, inventory checks and saved editions | [LibraryWorker](../src/game/LibraryWorker.h), [PackageCheck](../src/game/PackageCheck.h), [Wishlist](../src/game/Wishlist.cpp) | `library_worker`, `package_check`, `wishlist` |
 | GameTDB matches, disk cache and worker | [GameDbMatch](../src/game/GameDbMatch.h), [GameDb](../src/game/GameDb.cpp) | `gamedb`, `catalog`, `threaded` |
 | Cover priority, eviction, decoding | [CoverQueue](../src/game/CoverQueue.h), [GameDb](../src/game/GameDb.cpp) | `catalog`, `covers` |
 | Dialog actions, GamePad and TV updates | [MenuActions](../src/menu/MenuActions.h), [ScreenElements](../src/menu/ScreenElements.h), [MainWindow](../src/menu/MainWindow.cpp), [LibraryMenus](../src/menu/LibraryMenus.cpp) | `menu` |
@@ -43,6 +45,16 @@ Only the UI thread mutates quick settings. The reader limits each file to 2 KiB 
 - **Keyboard and privacy.** Search prefill is limited to 256 UTF-16 units and never splits a surrogate pair. Folder prompts start blank. Ordinary searches stay in memory. An explicit pin writes one line with up to 64 UTF-8 bytes to the current library's `quick-v3` record. Clearing the pin writes the older compatible format. A new personal profile starts without a pin. Recovery suppresses pins.
 - **TV readability.** Check both bundled fonts from a normal seating distance, especially thin strokes, numbers and button labels. See [Android TV typography](https://developer.android.com/design/ui/tv/guides/styles/typography). Only the selected face is initialized. Automatic checks an optional custom font with a bounded read. The original font remains the fallback. A typeface change uses the same verified preference replacement and restart flow as a theme change.
 - **Cover cost.** Cache each poster's title ID, lookup key and weak source reference. Recompute keys on visible ID or catalog key changes. Resume after a single successful upload and revisit misses on a new cache generation. In the `dashboard` test, 600 unchanged frames with 15 posters perform zero additional catalog key lookups, cover probes or uploads. The old per-frame loop would request 9,000 keys. Measure actual frame times separately on hardware.
+
+### Offline search boundaries
+
+The grid and its keyboard keep working independently. Opening the browser for the first time reads a bounded [versioned index](library-builder.md). Parsing checks length, CRC, field count, unique identities, UTF-8 and installer paths before replacing the snapshot. The parser keeps string views into the owned bytes. Rebinding drops previous live views before replacing the installed names. No row index or string view survives a rebind in the UI.
+
+The render thread snapshots ready titles, resolves the active profile and owns dialog changes. A single worker sleeps between jobs. An occupied slot stays busy until the render thread consumes completion. Back discards the callback, so an old result cannot reopen over another screen. A confirmed wishlist write finishes for the profile that requested it. Shutdown drains accepted work before destroying the catalog. Only aggregate counts and timings enter the search log.
+
+Scope selection narrows the input to installed or installer row numbers when possible. A letter mask rejects impossible matches before scanning aliases. Rank buckets keep direct matches ahead of partial and publisher matches. A second pass for a single typo only runs when direct matching returns nothing. One page creates up to three result buttons. Range selection bounds the number of controls in a publisher list, and requesting a cover sends only the chosen edition to the existing artwork worker.
+
+The index never supplies a launch ID. Exact live IDs take priority. A product-only candidate requires a unique code, a matching normalized name and no conflicting known catalog ID. Ambiguous live games keep a separate searchable row. **Start** resolves the live entry again and uses the normal preflight. A package check reads only the selected metadata ID and cannot establish authorization or file integrity.
 
 ## Rules that keep the menu responsive
 

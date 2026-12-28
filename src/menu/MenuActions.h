@@ -24,6 +24,8 @@ public:
     // Optional 16:9 preview above at most two buttons. Resource names only,
     // so building menu commands never decodes an image.
     std::string illustration;
+    bool silent       = false; // ephemeral progress, play feedback on the result only
+    bool coverPreview = false; // reserve space for a worker-loaded poster
 
     // Up to two lines above the buttons. Status text never acts like a button.
     std::string detail, hint;
@@ -51,6 +53,7 @@ public:
         }
         auto all = std::make_shared<MenuActions>(std::move(*this));
         MenuActions view;
+        view.silent      = all->silent;
         view.detail      = all->detail;
         view.hint        = all->hint;
         view.back        = all->back;

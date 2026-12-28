@@ -18,12 +18,15 @@
  * glossy option buttons, cyan corner brackets on the selection and a dark Back button.
  * D-pad / touch to choose, A to confirm, B (or Back) to cancel.
  */
+class RawImage;
 class ListMenuFrame : public GuiFrame, public sigslot::has_slots<> {
 public:
     ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel);
 
     ~ListMenuFrame() override;
 
+    bool hasCover() const { return poster != nullptr; }
+    bool setCover(uint32_t width, uint32_t height, const uint16_t *pixels);
     void setDetail(const char *text) { detailText.setText(text); }
     void setBackKey(const char *key) { backText.setText((std::string(key) + "   Back").c_str()); }
 
@@ -63,6 +66,8 @@ private:
     GuiImage selectImage;
     GuiText titleText, detailText, hintText;
     Artwork illustration;
+    RawImage *poster      = nullptr;
+    float posterY         = 0;
     int32_t contentHeight = 0;
     GuiImage backImage;
     GuiText backText;

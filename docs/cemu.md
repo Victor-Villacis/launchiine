@@ -22,6 +22,28 @@ trial="$HOME/Launchiine-test-317"
 
 The wrapper gives the original RPX a synthetic title ID and a [Cemu profile](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/GameProfile/GameProfile.cpp) with the single-core recompiler. The wrapper is excluded from the grid. The test also enables the hint strip and seeds the last selection. The default test starts without the audio engine. Normal Wii U builds start with menu music and effects on.
 
+## Offline library workload
+
+Use a separate fresh profile for this opt-in test. Only the instrumented build has a driver. It requires the synthetic wrapper ID and `cemu-library.test` marker. Keep it off consoles and out of release packages.
+
+Build a [private index](library-builder.md) with at least six installer entries for paging. The edition test uses the US Wii U record `AMKE01` with its 2014 release year, four local players, racing genre and Nintendo publisher. The script copies only the index and adds a generated numbered test cover. The fixture contains no installer directories. If the index includes private inventory names, keep the entire profile local.
+
+```sh
+make -j4 CEMU_LIBRARY=1
+trial="$HOME/Launchiine-library-300"
+python3 -B tests/cemu.py prepare "$trial" --rpx ./cemu-library.rpx \
+    --library-index "$HOME/Downloads/library-v1.tsv" --count 300 --fast --audio both
+# Add a separate portable Cemu copy and block network access as described above.
+"$trial/Cemu.app/Contents/MacOS/Cemu" -m "$trial/portable/mlc01" -g "$trial/launch/code/men.rpx"
+python3 -B tests/verify_library.py "$trial/portable/log.txt"
+```
+
+Use `--full --count 300` on the verifier for the reference snapshot with 13,039 rows, 139 installers and 300 additional synthetic games. Adjust `--count` for the target library size. Repeat in fresh folders with 500 and 1,000 synthetic titles. To compare repeat opens, relaunch the same portable profile after the first successful run and preserve each log separately. A run must begin with an empty wishlist. A successful run removes the wish it added.
+
+The test drives bound menu actions and supplies deterministic queries directly. It exercises all three scopes, paging, package absence, wishlist edits, a filtered jump, spelling correction, five combined facets, a local cover upload and cancellation. It checks that a live fixture offers Start and that offline entries cannot start. It never invokes a title launch or automates the software keyboard. The driver requests a clean RPX exit.
+
+`Offline index` measures reading, parsing and binding on the worker. `Universal results` measures each worker search in microseconds. Neither includes waiting for the next display frame. `Search frames` reports the most recent 300 frame intervals and the 95th percentile of CPU work. Include outliers and distinguish initial JIT compilation, later runs and console testing. For the ordinary build, continue using `tests/cemu.py verify`, which rejects this workload.
+
 ## Search and typefaces
 
 Pass the same options to prepare and verify. This example starts a filtered Covers view with a set of numbered posters. Use the separate Cemu copy and launch steps above in the new directory.
