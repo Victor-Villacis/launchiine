@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Test delayed USB discovery and large libraries
+      - name: Test discovery, picker, catalog, launches and menu restoration
         run: CXX=clang++ tests/run.sh
   clang-format:
     runs-on: ubuntu-latest

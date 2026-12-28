@@ -1,5 +1,7 @@
 #pragma once
 
+#include <coreinit/mcp.h>
+#include <cstddef>
 #include <cstdint>
 
 /**
@@ -17,6 +19,10 @@
 namespace Updates {
     //! Starts the worker thread, call once. Any thread.
     void start();
+
+    //! Feed each successful MCP snapshot before filtering out update titles.
+    //! Accepts observations before start(), including update records seen first.
+    void observe(const MCPTitleListType *records, size_t count);
 
     //! Asks the worker to stop and waits for it (before launching a title / exiting).
     void stop();

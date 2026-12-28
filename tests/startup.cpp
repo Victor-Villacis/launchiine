@@ -27,6 +27,7 @@ namespace {
     void check(bool pass, const std::string &what) {
         if (!pass) throw std::runtime_error(what + " at " + std::to_string(ms) + "ms");
     }
+    size_t observed = 0;
     Result run(const Boot &b) {
         Result result;
         ms     = 0;
@@ -41,6 +42,17 @@ namespace {
             return ms < b.readyAt ? b.first : b.last;
         };
         GameList loader;
+        gameInfo probe{};
+        assert(!*storageLabel(probe));
+        std::memcpy(probe.mcpInfo.indexedDevice, "usb", 3);
+        assert(isUsbTitle(probe) && std::strcmp(storageLabel(probe), "USB") == 0);
+        probe.titleId = sim::hbId(0);
+        assert(!isUsbTitle(probe) && std::strcmp(storageLabel(probe), "SD") == 0);
+        observed = 0;
+        loader.observeTitles = [](const MCPTitleListType *records, size_t count) {
+            assert((records || !count) && count == static_cast<size_t>(scanLog.back().second.raw));
+            ++observed;
+        };
         std::map<uint64_t, gameInfo *> pointers;
         std::vector<int> visible;
         auto observe = [&](GameList *list) {
@@ -87,6 +99,7 @@ namespace {
         step          = {};
         active        = {};
         for (int i = 0; i < 400; ++i) loader.pollEvents();
+        check(observed == scanLog.size(), "missing update snapshot");
         result.count      = loader.size();
         result.elapsed    = ms;
         result.callCount  = lists;

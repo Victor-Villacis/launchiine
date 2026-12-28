@@ -1,21 +1,21 @@
 #include "Updates.h"
+#include "UpdateBadges.h"
 #include "fs/FSUtils.h"
 #include "utils/logger.h"
 
+#include "CurlInit.h"
 #include <atomic>
 #include <coreinit/mcp.h>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <curl/curl.h>
 #include <future>
 #include <map>
 #include <mutex>
 #include <nn/ac.h>
 #include <nsysnet/nssl.h>
-#include <set>
 #include <string>
-#include <vector>
+#include <utility>
 
 namespace {
     constexpr const char *SETTINGS_DIR = "fs:/vol/external01/wiiu/launchiine";
@@ -24,62 +24,15 @@ namespace {
     //! the version list changes rarely, do not download it every time the menu comes back
     constexpr int64_t RECHECK_SECONDS = 6 * 60 * 60;
 
-    constexpr uint32_t GAME_UPPER   = 0x00050000;
-    constexpr uint32_t UPDATE_UPPER = 0x0005000E;
-
-    std::mutex resultLock;
-    std::set<uint64_t> withUpdate;
-    std::atomic<uint32_t> resultGeneration{0};
-
+    UpdateBadges badges;
+    std::mutex workerLock;
     std::future<void> worker;
     std::atomic<bool> stopRequested{false};
 
-    struct Installed {
-        std::set<uint32_t> games;                   // lower title id of installed games
-        std::map<uint32_t, uint16_t> updateVersion; // lower title id -> installed update version
-    };
-
     struct Cache {
         int64_t checkedAt = 0;
-        std::map<uint32_t, uint16_t> latest; // lower title id -> latest update version
+        UpdateBadges::Versions latest;
     };
-
-    Installed readInstalled() {
-        Installed result;
-        int32_t mcp = MCP_Open();
-        if (mcp < 0) {
-            DEBUG_FUNCTION_LINE("MCP_Open failed");
-            return result;
-        }
-        int32_t count = MCP_TitleCount(mcp);
-        if (count < 0) {
-            MCP_Close(mcp);
-            return result;
-        }
-        //! the Aroma homebrew_on_menu plugin appends its titles without checking the size
-        std::vector<MCPTitleListType> titles(count + 1024);
-        uint32_t listed = 0;
-        MCPError err    = MCP_TitleList(mcp, &listed, titles.data(), titles.size() * sizeof(MCPTitleListType));
-        MCP_Close(mcp);
-        if (err < 0) {
-            DEBUG_FUNCTION_LINE("MCP_TitleList failed: %08X", err);
-            return result;
-        }
-        for (uint32_t i = 0; i < listed && i < titles.size(); i++) {
-            uint32_t upper = titles[i].titleId >> 32;
-            uint32_t lower = (uint32_t) titles[i].titleId;
-            if (upper == GAME_UPPER) {
-                result.games.insert(lower);
-            } else if (upper == UPDATE_UPPER) {
-                //! the same update can be on MLC and USB, keep the newest
-                uint16_t &v = result.updateVersion[lower];
-                if (titles[i].titleVersion > v) {
-                    v = titles[i].titleVersion;
-                }
-            }
-        }
-        return result;
-    }
 
     Cache loadCache() {
         Cache cache;
@@ -124,33 +77,6 @@ namespace {
         if (FSUtils::saveBufferToFile(CACHE_FILE, (void *) text.data(), text.size()) != (int32_t) text.size()) {
             DEBUG_FUNCTION_LINE("Failed to write %s", CACHE_FILE);
         }
-    }
-
-    void publish(const Installed &installed, const Cache &cache) {
-        std::set<uint64_t> found;
-        for (uint32_t lower : installed.games) {
-            auto latest = cache.latest.find(lower);
-            if (latest == cache.latest.end()) {
-                continue;
-            }
-            auto have           = installed.updateVersion.find(lower);
-            uint16_t installedV = have != installed.updateVersion.end() ? have->second : 0;
-            if (latest->second > installedV) {
-                found.insert(((uint64_t) GAME_UPPER << 32) | lower);
-                DEBUG_FUNCTION_LINE_VERBOSE("Update for %08X: v%u installed, v%u available", lower, installedV, latest->second);
-            }
-        }
-        int listed = 0;
-        for (auto const &x : installed.updateVersion) {
-            listed += cache.latest.count(x.first);
-        }
-        //! tells whether the version list covers everything or only part of the titles
-        DEBUG_FUNCTION_LINE("%d games have an update (%d of %d installed updates are in the list)", (int) found.size(), listed, (int) installed.updateVersion.size());
-        {
-            std::lock_guard<std::mutex> guard(resultLock);
-            withUpdate.swap(found);
-        }
-        resultGeneration++;
     }
 
     //! value of the first <tag>...</tag> at or after pos
@@ -271,7 +197,7 @@ namespace {
                             std::string version = xmlValue(xml, "version", pos);
                             pos += 7;
                             uint64_t titleId = strtoull(id.c_str(), nullptr, 16);
-                            if ((uint32_t) (titleId >> 32) == UPDATE_UPPER && !version.empty()) {
+                            if ((uint32_t) (titleId >> 32) == UpdateBadges::UPDATE_UPPER && !version.empty()) {
                                 latest[(uint32_t) titleId] = (uint16_t) strtoul(version.c_str(), nullptr, 10);
                             }
                         }
@@ -291,15 +217,14 @@ namespace {
     }
 
     void run() {
-        Installed installed = readInstalled();
-        Cache cache         = loadCache();
-        DEBUG_FUNCTION_LINE("%d games, %d updates installed, %d cached versions", (int) installed.games.size(), (int) installed.updateVersion.size(), (int) cache.latest.size());
-        if (!cache.latest.empty()) {
-            publish(installed, cache);
+        Cache cache       = loadCache();
+        const bool cached = !cache.latest.empty();
+        if (cached) {
+            badges.publish(std::move(cache.latest));
         }
 
         int64_t now = (int64_t) time(nullptr);
-        if (cache.checkedAt > 0 && now >= cache.checkedAt && now - cache.checkedAt < RECHECK_SECONDS) {
+        if (cached && cache.checkedAt > 0 && now >= cache.checkedAt && now - cache.checkedAt < RECHECK_SECONDS) {
             DEBUG_FUNCTION_LINE("Version list checked %lld s ago, skipping", (long long) (now - cache.checkedAt));
             return;
         }
@@ -307,28 +232,32 @@ namespace {
             return;
         }
 
-        static bool curlReady = false;
-        if (!curlReady) {
-            curl_global_init(CURL_GLOBAL_DEFAULT);
-            curlReady = true;
+        if (!curlInitialized()) {
+            return;
         }
         if (fetchLatest(cache) && !stopRequested) {
             cache.checkedAt = now;
             saveCache(cache);
-            publish(installed, cache);
+            badges.publish(std::move(cache.latest));
         }
     }
 } // namespace
 
 void Updates::start() {
-    if (worker.valid()) {
-        return;
+    std::lock_guard<std::mutex> guard(workerLock);
+    if (!worker.valid() && !stopRequested) {
+        worker = std::async(std::launch::async, run);
     }
-    stopRequested = false;
-    worker        = std::async(std::launch::async, run);
+}
+
+void Updates::observe(const MCPTitleListType *records, size_t count) {
+    if (!stopRequested) {
+        badges.observe(records, count);
+    }
 }
 
 void Updates::stop() {
+    std::lock_guard<std::mutex> guard(workerLock);
     stopRequested = true;
     if (worker.valid()) {
         DEBUG_FUNCTION_LINE("Waiting for the update check to stop");
@@ -337,10 +266,9 @@ void Updates::stop() {
 }
 
 bool Updates::hasUpdate(uint64_t titleId) {
-    std::lock_guard<std::mutex> guard(resultLock);
-    return withUpdate.count(titleId) != 0;
+    return badges.hasUpdate(titleId);
 }
 
 uint32_t Updates::generation() {
-    return resultGeneration;
+    return badges.generation();
 }

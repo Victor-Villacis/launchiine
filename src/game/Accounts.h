@@ -32,6 +32,6 @@ namespace Accounts {
     //! remember that a user was picked during this boot
     void rememberChosenThisBoot();
 
-    //! load another account and restart the menu with it; false if loading failed
-    bool switchTo(uint8_t slot);
+    //! On success the caller must restart the menu to use the new account.
+    bool load(uint8_t slot);
 } // namespace Accounts

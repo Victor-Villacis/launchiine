@@ -9,7 +9,6 @@
 #include <cstring>
 #include <malloc.h>
 #include <nn/act.h>
-#include <sysapp/launch.h>
 
 namespace {
     constexpr const char *SETTINGS_DIR = "fs:/vol/external01/wiiu/launchiine";
@@ -151,14 +150,9 @@ void Accounts::rememberChosenThisBoot() {
     FSUtils::saveBufferToFile(BOOT_FILE, text, len);
 }
 
-bool Accounts::switchTo(uint8_t slot) {
+bool Accounts::load(uint8_t slot) {
     ActSession act;
     auto res = nn::act::LoadConsoleAccount(slot, 0, nullptr, false);
     DEBUG_FUNCTION_LINE("LoadConsoleAccount(%u): %s (%08X)", slot, res.IsSuccess() ? "ok" : "failed", (unsigned) ((NNResult) res).value);
-    if (!res.IsSuccess()) {
-        return false;
-    }
-    //! restart the menu so everything (save data, friends, ...) uses the new account
-    SYSLaunchMenu();
-    return true;
+    return res.IsSuccess();
 }

@@ -374,6 +374,7 @@ void GameList::pollEvents() {
             case PendingEvent::TITLE_UPDATED: {
                 gameInfo *info = event.info;
                 if (event.hasName) {
+                    ++namesChanged;
                     info->name        = event.name;
                     info->longName    = event.longName;
                     info->productCode = event.productCode;
@@ -400,7 +401,7 @@ void GameList::pollEvents() {
     }
 }
 
-static std::vector<MCPTitleListType> readMenuTitles() {
+static std::vector<MCPTitleListType> readMenuTitles(GameList::SnapshotObserver observe) {
     MCPError mcp = MCP_Open();
     if (mcp < 0) {
         DEBUG_FUNCTION_LINE("MCP_Open failed");
@@ -443,6 +444,9 @@ static std::vector<MCPTitleListType> readMenuTitles() {
             MCP_APP_TYPE_ACCOUNT_APPS,
     };
     titles.resize(std::min<uint32_t>(realTitleCount, titles.size()));
+    if (observe) {
+        observe(titles.data(), titles.size());
+    }
     titles.erase(std::remove_if(titles.begin(), titles.end(), [](const MCPTitleListType &t) {
                      // MCP records are packed. Don't bind a reference to an unaligned field.
                      const MCPAppType type = t.appType;
@@ -480,7 +484,7 @@ int32_t GameList::load(uint64_t priorityTitleId) {
     std::vector<Job> jobs;
     auto discover = [&]() {
         std::vector<gameInfo *> added;
-        for (const auto &title : readMenuTitles()) {
+        for (const auto &title : readMenuTitles(observeTitles)) {
             const uint64_t id = title.titleId;
             if (!scan.accept(id)) {
                 continue;

@@ -183,6 +183,9 @@ void ListMenuFrame::OnMove(GuiButton *button, const GuiController *controller, G
 }
 
 void ListMenuFrame::OnConfirm(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
+    if (trigger == &aTrigger && controller->data.validPointer && !(controller->chan & GuiTrigger::CHANNEL_1)) {
+        return; // A pointed at the TV is handled only by the row under the cursor.
+    }
     if (selected >= (int32_t) options.size()) {
         OnCancel(button, controller, trigger); // Back
         return;

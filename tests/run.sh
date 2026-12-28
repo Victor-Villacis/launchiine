@@ -1,27 +1,39 @@
 #!/usr/bin/env bash
-# Compile the real GameList implementation against an in-memory Wii U API.
+# Compile production code with in-memory Wii U services. No console or network required.
 set -euo pipefail
 cd "$(dirname "$0")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-# Keep the fake SDK out of the production include path. platform.h provides
-# definitions for these headers in both tests.
 for header in coreinit/{cache,mcp,memexpheap,memheap,thread,time,userconfig}.h \
     nn/acp/{nn_acp_types,title}.h malloc.h gui/{GuiImageData,sigslot}.h \
-    common/common.h utils/{AsyncExecutor,TgaUtils,logger}.h fs/FSUtils.h; do
+    common/common.h utils/{AsyncExecutor,TgaUtils,logger}.h fs/FSUtils.h \
+    nn/ac.h curl/curl.h; do
     mkdir -p "$tmp/$(dirname "$header")"
     touch "$tmp/$header"
 done
 
-flags=(-std=c++17 -O1 -g -pthread -fno-omit-frame-pointer -fno-sanitize-recover=all -I"$tmp" -I../src -include platform.h)
+if [[ "${1:-}" != covers ]]; then
+    touch "$tmp/gd.h"
+fi
+flags=(-std=c++17 -O1 -g -pthread -fno-omit-frame-pointer -fno-sanitize-recover=all -I"$tmp" -I../src)
 if [[ "$(uname)" == Darwin ]]; then
     flags+=(-nostdinc++ -isystem "$(xcrun --show-sdk-path)/usr/include/c++/v1")
 fi
-case "${1:-startup}" in
-    startup) test_name=startup; check=address,undefined ;;
-    threaded) test_name=threaded; check=thread ;;
-    *) echo "Usage: $0 [startup|threaded]" >&2; exit 2 ;;
+check=address,undefined
+case "${1:-all}" in
+    all) cases=(startup picker launch restore updates gamedb catalog) ;;
+    threaded) cases=(threaded updates catalog); check=thread ;;
+    startup|picker|launch|restore|updates|gamedb|catalog|covers) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|startup|picker|launch|restore|updates|gamedb|catalog|covers]" >&2; exit 2 ;;
 esac
-"${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -o "$tmp/test"
-"$tmp/test"
+for test_name in "${cases[@]}"; do
+    echo "Checking $test_name ($check)"
+    case "$test_name" in
+        startup|threaded) "${CXX:-c++}" "${flags[@]}" -include platform.h -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
+        covers) "${CXX:-c++}" "${flags[@]}" -DUSE_SYSTEM_GD -fsanitize="$check" covers.cpp -lgd -lz -o "$tmp/test" ;;
+        catalog) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" catalog.cpp -lz -o "$tmp/test" ;;
+        *) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
+    esac
+    "$tmp/test" "${@:2}"
+done

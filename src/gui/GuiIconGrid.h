@@ -17,6 +17,7 @@
 #pragma once
 
 #include "gui/GameIcon.h"
+#include "gui/GamePicker.h"
 #include "gui/GuiDragListener.h"
 #include "gui/GuiTitleBrowser.h"
 #include "utils/AsyncExecutor.h"
@@ -56,7 +57,7 @@ public:
     void setFilter(const std::string &filter) override;
 
     bool isSearching() override {
-        return !filterText.empty();
+        return !query.text.empty();
     }
 
     void openFolder(uint64_t folder) override;
@@ -70,7 +71,7 @@ public:
     }
 
     std::vector<uint64_t> getDisplayOrder() override {
-        return currentLayout();
+        return layout.ids();
     }
 
     uint32_t getDisplayOrderVersion() override {
@@ -78,15 +79,10 @@ public:
     }
 
 private:
-    //! titles in display order; the user's order, or only the matches while a filter is active
-    std::vector<uint64_t> currentLayout();
-
-    uint64_t firstTitleInLayout();
-
-    //! scroll by whole pages and take the selection along
-    void changePage(int32_t delta);
-
-    uint64_t titleNearSlot(const std::vector<uint64_t> &layout, int32_t target);
+    //! Compact view shared by rendering, navigation, activation and icon prefetch.
+    GamePicker::Layout layout;
+    bool rebuildLayout();
+    void navigate(GamePicker::Move direction);
 
     //! alphabetical order (system apps first), recomputed when names change
     void resortPositions();
@@ -107,20 +103,18 @@ private:
     bool folderHasTitles(uint64_t folder);
 
     //! after the folder content changed: valid selection, page and redraw
-    void afterFolderChange(uint64_t preferredSelection);
+    void afterFolderChange(uint64_t preferredSelection, const std::vector<uint64_t> &alternatives = {});
 
     void OnBackClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
 
     void OnFolderMenuClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
 
-    bool matchesFilter(const gameInfo *info) const;
-
-    std::string filterText;
-    std::vector<std::string> filterWords;
+    GamePicker::Query query;
     std::string filterLabel;
+    uint64_t beforeSearch = 0;
 
-    static const int32_t MAX_ROWS = 3;
-    static const int32_t MAX_COLS = 5;
+    static const int32_t MAX_ROWS = GamePicker::ROWS;
+    static const int32_t MAX_COLS = GamePicker::COLS;
     //! distance between two pages: a bit more than 5 columns, so the neighbouring pages
     //! peek in at the screen edges like in the Wii U Menu
     static const int32_t PAGE_STRIDE = MAX_COLS * 192 + 30;
@@ -190,9 +184,6 @@ private:
 
     void updateButtonPositions();
 
-    int32_t offsetForTitleId(uint64_t titleId);
-
-
     int32_t curPage                 = 0;
     uint32_t pageCount              = 1;
     GuiImageData *pageDotData       = nullptr;
@@ -200,11 +191,10 @@ private:
     GuiImage *pageDot               = nullptr;
     GuiImage *pageDotActive         = nullptr;
     void drawPageDots(CVideo *pVideo);
-    int32_t listOffset;
-    uint64_t selectedGame;
+    uint64_t selectedGame = 0;
+    int32_t selectedSlot  = -1;
     int32_t currentLeftPosition;
     int32_t targetLeftPosition;
-    uint32_t gameLaunchTimer;
     bool bUpdatePositions = false;
 
     class GameInfoContainer {
@@ -236,6 +226,8 @@ private:
         GameIcon *image;
         gameInfo *info;
         GuiButton *button;
+        std::string searchName;
+        std::string sortName;
         GuiImage *badge = nullptr; // "update available", drawn as the button icon
     };
 
@@ -283,7 +275,7 @@ private:
     std::recursive_mutex containerMutex;
     std::map<uint64_t, GameInfoContainer *> gameInfoContainers;
     std::vector<uint64_t> position;
-    std::vector<GuiButton *> positionButtons;
+    std::vector<uint64_t> visibleTitles;
 
     std::vector<GuiImage *> emptyIcons;
     std::vector<GuiButton *> emptyButtons;

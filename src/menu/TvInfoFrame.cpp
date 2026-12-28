@@ -144,13 +144,14 @@ void TvInfoFrame::setVisible(bool v) {
     }
 }
 
-void TvInfoFrame::showTitle(uint64_t id, const std::string &titleName, const std::string &dbId, GuiImageData *titleIcon) {
-    if (id == titleId && dbId == gameDbId && titleIcon == icon && titleName == name) {
+void TvInfoFrame::showTitle(uint64_t id, const std::string &titleName, const std::string &dbId, GuiImageData *titleIcon, const char *storage) {
+    if (id == titleId && dbId == gameDbId && titleIcon == icon && titleName == name && storageName == storage) {
         return;
     }
     bool sameTitle = id == titleId && dbId == gameDbId;
     titleId        = id;
     name           = titleName;
+    storageName    = storage;
     gameDbId       = dbId;
     icon           = titleIcon;
     if (!sameTitle) {
@@ -182,9 +183,19 @@ void TvInfoFrame::refreshText() {
     GameDb::Info info;
     hasInfo = !gameDbId.empty() && GameDb::get(gameDbId, info);
 
+    const std::string source = hasInfo ? info.tdbId : gameDbId;
+    if (coverSource != source) {
+        coverSource = source;
+        if (coverLoaded) {
+            coverLoaded = false;
+            setCover(nullptr);
+            showIcon(true);
+            framesSinceShown = 0;
+        }
+    }
     std::string title = hasInfo && !info.title.empty() ? info.title : name;
 
-    std::string meta;
+    std::string meta = storageName;
     if (hasInfo) {
         auto add = [&meta](const std::string &part) {
             if (!part.empty()) {

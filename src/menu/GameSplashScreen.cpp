@@ -41,7 +41,7 @@ GameSplashScreen::GameSplashScreen(int32_t w, int32_t h, gameInfo *info, bool on
     }
     if (iResult > 0) {
         splashScreenData = new GuiImageData(buffer, bufferSize, GX2_TEX_CLAMP_MODE_MIRROR);
-        if (splashScreenData) {
+        if (splashScreenData && splashScreenData->getTexture() && splashScreenData->getHeight() > 0) {
             bgImageColor.setImageData(splashScreenData);
             bgImageColor.setScale(((float) h) / splashScreenData->getHeight());
         }

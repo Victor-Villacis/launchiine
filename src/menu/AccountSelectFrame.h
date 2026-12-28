@@ -22,6 +22,11 @@ public:
 
     void process() override;
 
+    void allowRetry() {
+        done = false;
+        hintText.setText("Could not switch users. Choose a user and try again.");
+    }
+
     sigslot::signal2<AccountSelectFrame *, uint8_t> accountChosen;
     sigslot::signal1<AccountSelectFrame *> cancelled;
 

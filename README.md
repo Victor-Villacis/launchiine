@@ -1,19 +1,19 @@
 ## Launchiine (community continuation, v0.4 beta)
 
 A Wii U Menu replacement for [Aroma](https://aroma.foryour.cafe/), based on [launchiine by Maschell](https://github.com/wiiu-env/launchiine).
-The original was published as an unfinished work in progress; this fork picks it up and makes it usable day to day.
+This branch builds on the community continuation by vbarros22, who directed the upstream work with Claude by Anthropic.
 
-> **Made with AI, tested on real hardware.** The new code in this fork was written with AI (Claude by Anthropic), directed by vbarros22.
-> Every release is tested on a real Wii U before it is published – not only in an emulator.
+> **Unreleased test branch.** The [upstream v0.4 beta](https://github.com/vbarros22/launchiine) was tested on hardware. This fork's USB, picker, catalog and launch changes have passed host tests and still need physical console testing. Read the [test and recovery plan](docs/usb-startup.md) before a trial.
 
-> **Beta.** It has been tested on one console with ~190 titles (Wii U games, Virtual Console, Wii and GameCube injects and 30+ homebrew apps).
-> Nothing is written to the NAND: deleting `men.rpx` from the SD card brings back the original Wii U Menu.
+### What's new in this branch
 
-> **Unreleased USB discovery changes.** The hardware results above refer to the upstream release.
-> This branch has host-side regression tests. It still needs a cold boot on a physical Wii U.
-> See the [USB test plan](docs/usb-startup.md).
+- **See where a game lives.** The information panel shows USB, Console or SD when known. Open ZL for the current game and USB counts. Games and demos count toward this total. System apps, Aroma homebrew, updates and DLC are excluded.
+- **Find a game from anywhere.** Press + to search across folders by short or long name, four-character product code or a full 16-digit title ID. The search bar shows your position and the number of matches. Press B to return to the previous view.
+- **Catch late USB titles.** New arrivals get their own metadata pass. Installed updates from later scans also refresh the badges. The grid keeps the selected title in view as search results change.
+- **Refresh details.** ZL shows the GameTDB match count. Choose **Refresh GameTDB** to recheck the current library and retry missing covers. Covers load on demand as you browse. A match counts a catalog entry even when no cover exists.
+- **Recover from launch errors.** A failed title lookup or homebrew check leaves browsing and background loading available. A failed user switch lets you choose again. The original menu helper preserves a pending restore if the rename fails.
 
-### Screenshots
+### Upstream screenshots
 | | |
 |:---:|:---:|
 | ![Icon grid, light theme](docs/screenshots/grid-light.png)<br>Icon grid on the GamePad (light theme) | ![Icon grid, dark theme](docs/screenshots/grid-dark.png)<br>Dark theme, grid on the TV |
@@ -58,7 +58,7 @@ The original was published as an unfinished work in progress; this fork picks it
   so the next time the menu starts it is launchiine again.
 
 ### Installation
-1. Download the latest release from the [Releases page](https://github.com/vbarros22/launchiine/releases).
+1. For this branch, use the paired menu and helper artifacts from the same successful Build run. The upstream Releases page contains earlier code.
 2. Extract `launchiine-<version>.zip` to the root of the SD card, or copy `men.rpx` to `sd:/wiiu/environments/aroma/men.rpx`
    and `launchiine_helper.wps` to `sd:/wiiu/environments/aroma/plugins/`.
 3. Start the console as usual; launchiine shows up instead of the Wii U Menu.
@@ -70,7 +70,7 @@ Development builds of every commit are available as the `men-rpx` artifact in th
 
 To go back to the original menu, delete (or rename) `men.rpx`.
 
-### Tested on
+### Upstream hardware testing
 - Wii U with the latest system update, latest Aroma (November 2026), games on internal memory and USB.
 - Up to three user accounts, and by testers with more than 300 titles.
 - Works together with [Pretendo Network](https://pretendo.network) / Inkay.
@@ -88,7 +88,7 @@ There are no button hints on screen, like in the Wii U Menu – only the switch 
 | L / R | - / + | Previous / next page |
 | + | – | Search (empty search shows everything again) |
 | - (or tap the Mii) | – | Choose the user |
-| ZL | B (on the main grid) | Menu: System Settings / original Wii U Menu; inside a folder also its settings (like the wrench) |
+| ZL | B (on the main grid) | Library counts, GameTDB refresh, theme, System Settings, original Wii U Menu and folder settings |
 | HOME | HOME | Wii U HOME Menu (from the system, e.g. to pair controllers) |
 
 **Pairing new controllers** (Wii Remote, Pro Controller): press HOME to open the Wii U HOME Menu, choose *Controller Settings* → *Pair* and press the SYNC button on the controller, like on the original menu. Launchiine has no pairing screen of its own.
@@ -116,7 +116,7 @@ Wii games (Wii Virtual Console and injects) ask for the display option before th
 Put a `font.ttf` (or `font.otf` / `font.ttc`) in `sd:/wiiu/launchiine/` and restart the menu. It must have at least the Latin letters and digits, otherwise (or if the file is broken) the built-in font is used. Letters missing in your font are left out of names, so use a font that covers the languages of your game names. At most 32 MB. The font's kerning is not used (the GUI library wraps long texts wrongly with it), so letters are spaced a little wider than in other programs.
 
 ### Files on the SD card
-Everything lives in `sd:/wiiu/launchiine/` and can be deleted at any time:
+Launchiine stores settings and cached data in `sd:/wiiu/launchiine/`. Preserve folder preferences and any pending restore marker.
 - `names.txt` – cached title names (rebuilt automatically)
 - `icons.bin` – cached icons (rebuilt automatically)
 - `updates.txt` – latest update versions from the last check
@@ -127,10 +127,10 @@ Everything lives in `sd:/wiiu/launchiine/` and can be deleted at any time:
 - `accountChosen.txt` – remembers that the user was already chosen since the console was turned on
 - `theme.txt` – light or dark theme
 - `font.ttf` / `font.otf` / `font.ttc` – optional: your own font
-- `restore-men.txt` – only exists for a moment while the original Wii U Menu starts
+- `restore-men.txt` – tracks a pending return from the original Wii U Menu and is kept if restoration fails
 - `gamedb8.txt` – GameTDB info of your games (rebuilt automatically)
 - `covers/` – downloaded covers (about 600 KB each); `covers/missing.txt` lists the games GameTDB has no cover for, asked again after a week
-- `wiiutdb.zip` – optional: the GameTDB database copied by hand, if the console cannot download it
+- `wiiutdb.zip` and `wiitdb.zip` – optional local GameTDB archives for Wii U and Wii/GameCube. Local copies take priority, including during manual refresh. Replace or remove them to get newer records. These databases contain metadata. Cover images download separately.
 
 ### USB titles at startup
 The first list is displayed immediately. During the first three minutes, the loader checks
