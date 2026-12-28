@@ -22,6 +22,7 @@
 
 // forward declaration
 class FreeTypeGX;
+class GuiSound;
 
 class Application {
 public:

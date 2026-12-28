@@ -33,6 +33,7 @@
 #include <coreinit/title.h>
 #include <cstdlib>
 #include <gui/FreeTypeGX.h>
+#include <gui/GuiSound.h>
 #include <gui/VPadController.h>
 #include <gui/memory.h>
 #include <gx2/event.h>
@@ -134,6 +135,7 @@ Application::~Application() {
     DEBUG_FUNCTION_LINE("Stop sound handler");
     MenuAudio::shutdown([this] {
         delete bgMusic;
+        Sounds::shutdown();
         Resources::Clear();
     });
     AsyncExecutor::abandonDeletes();
@@ -389,7 +391,7 @@ void Application::executeThread() {
     delete mainWindow;
     mainWindow = nullptr;
 
-    //! the queued icons, buttons, textures and sounds go away with the process
+    //! the queued icons, buttons and textures go away with the process
     AsyncExecutor::abandonDeletes();
 
     DEBUG_FUNCTION_LINE("delete fontSystem");

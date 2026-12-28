@@ -13,6 +13,8 @@ namespace {
     //! a sound effect is short; a big file would only eat memory (it is loaded completely)
     constexpr off_t MAX_USER_SIZE = 2 * 1024 * 1024;
 
+    // A single owner for user and built-in effects. Explicit lifetime is
+    // required: a stalled mixer must keep both its handler and these objects.
     GuiSound *sounds[(int) Sounds::Id::Count] = {};
     bool loaded                               = false;
 } // namespace
@@ -43,13 +45,31 @@ namespace Sounds {
             }
             if (sounds[i] == nullptr) {
                 std::string builtIn = std::string("sfx_") + NAMES[i] + ".mp3";
-                sounds[i]           = Resources::GetSound(builtIn.c_str());
+                const auto *bytes   = Resources::GetFile(builtIn.c_str());
+                if (bytes) sounds[i] = new GuiSound(bytes, Resources::GetFileSize(builtIn.c_str()));
             }
         }
         DEBUG_FUNCTION_LINE("Sounds: %d of %d from the SD card", users, (int) Id::Count);
     }
 
+    void shutdown() {
+        for (auto &sound : sounds) {
+            delete sound;
+            sound = nullptr;
+        }
+        loaded = false;
+    }
+
+#ifdef LAUNCHIINE_CEMU_STRESS
+    unsigned activeCount() {
+        unsigned count = 0;
+        for (auto *sound : sounds) count += sound != nullptr;
+        return count;
+    }
+#endif
+
     void play(Id id) {
+        if (id < Id::Select || id >= Id::Count) return;
         if (!QuickSettings::get().effects) return;
         if (!loaded) {
             init();
