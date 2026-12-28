@@ -16,7 +16,7 @@ class EmulatorTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name) / "trial"
         self.args = SimpleNamespace(root=self.root, rpx=self.root.parent / "men.rpx",
-                                    count=3, theme="midnight")
+                                    count=3, theme="midnight", audio="off")
         self.args.rpx.write_bytes(b"placeholder")
         with redirect_stdout(io.StringIO()):
             cemu.prepare(self.args)
@@ -49,6 +49,43 @@ class EmulatorTest(unittest.TestCase):
         self.assertEqual((self.root / "launch/code/men.rpx").read_bytes(), b"placeholder")
         with redirect_stdout(io.StringIO()):
             cemu.verify(self.args)
+
+    def test_audio_profiles_always_mute_host_output(self):
+        for mode, music, effects in (("off", 0, 0), ("music", 1, 0), ("effects", 0, 1), ("both", 1, 1)):
+            with self.subTest(mode=mode), redirect_stdout(io.StringIO()):
+                self.args.root = self.root.parent / mode
+                self.args.audio = mode
+                cemu.prepare(self.args)
+                profile = self.args.root / "portable"
+                ini = (profile / f"gameProfiles/{cemu.MENU:016x}.ini").read_text()
+                self.assertIn("disableAudio = " + ("true" if mode == "off" else "false"), ini)
+                settings = (profile / "settings.xml").read_text()
+                self.assertIn("<TVVolume>0</TVVolume><PadVolume>0</PadVolume>", settings)
+                prefs = (profile / "sdcard/wiiu/launchiine/quick-settings.txt").read_text()
+                self.assertIn(f"music={music}\neffects={effects}\n", prefs)
+
+    def test_audio_evidence_must_match_requested_mode(self):
+        original = self.log.read_text()
+        off, active = "Audio disabled at startup", "Audio callback active"
+        music = "\nMusic: built-in bgMusic.ogg (198557 bytes)"
+        effects = "\nSounds: 0 of 8 from the SD card"
+        for mode, markers in (("off", off), ("music", active + music), ("effects", active + effects),
+                              ("both", active + music + effects)):
+            self.log.write_text(original.replace(off, markers))
+            for requested in cemu.AUDIO_MODES:
+                with self.subTest(mode=mode, requested=requested), redirect_stdout(io.StringIO()):
+                    self.args.audio = requested
+                    if mode == requested:
+                        cemu.verify(self.args)
+                    else:
+                        with self.assertRaises(ValueError):
+                            cemu.verify(self.args)
+        self.args.audio = "both"
+        for bad in (music + effects, active + music + effects + "\n" + off,
+                    active + music + effects + "\nError: signal 10:"):
+            self.log.write_text(original.replace(off, bad))
+            with self.assertRaises(ValueError):
+                cemu.verify(self.args)
 
     def test_no_false_pass_for_crash_duplicate_or_short_scan(self):
         original = self.log.read_text()

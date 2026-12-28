@@ -4,6 +4,7 @@
 
 - Use **ZR** or **ZL → Quick menu** for favorites, recent launches, page jumps and search. Game update checks now live under **Library and layout**.
 - Switch controller hints, music, effects, grid motion and recent history in **Menu preferences**. Tap a visible hint or a page dot on the active grid.
+- Prevent early audio callbacks from using the sound handler before it is ready. Both menu sound options remain on by default.
 - Browse large libraries, search by product code or title ID, save positions and group by storage.
 - Track delayed USB games and inspect scan timing, recent frame times and cover activity under **ZL → Library and layout**.
 - Use **ZL → Themes** to preview and switch between Light, Dark, Midnight and Retro 90s.

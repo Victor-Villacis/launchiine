@@ -62,7 +62,8 @@ These tests cannot verify drive electronics, GPU memory, controller events, real
 2. Alternate GamePad, Pro or Classic Controller and Wii Remote. Swap the screens with **X** or **1**. Verify the labels, tap targets and TV pointer. A tap after the strip fades should only wake it. Test **B → Quick menu → Search library** with the Remote. Keep **− / +** for paging.
 3. Use the top dots and **ZR → Jump to page** on the first and last pages and in a folder or search. Compare page labels and selection while USB titles arrive. A changed target should require another selection. A page jump should never launch anything.
 4. Favorite a known working title and a homebrew app. Launch through their detail screens and check recent order on return. Verify delayed favorites can be rechecked. Cancel a clear request, then clear or disable history and check that favorites and last focus survive a reboot.
-5. Switch music, sound effects and grid animation independently. Check persistence, page snapping, input response and the recent-frame diagnostics before and after. Record the controller, screen, preference and title count if behavior differs.
+5. With the built-in sounds, listen for the menu loop and a page change on TV and GamePad. In **ZR → Menu preferences**, disable each channel separately. Start again with both off, then re-enable each from the menu. Confirm that the sounds return. Launch a known-working USB game and compare its sound to a launch from the original menu on the same output. Return with HOME and listen for the menu loop again.
+6. Switch music, sound effects and grid animation independently. Check persistence, page snapping, input response and the recent-frame diagnostics before and after. Record the controller, screen, preference and title count if behavior differs.
 
 ### Theme checks on the console
 

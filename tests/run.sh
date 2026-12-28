@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
-for header in coreinit/{cache,dynload,mcp,memexpheap,memheap,thread,time,userconfig}.h \
+for header in gui/sounds/SoundHandler.hpp sndcore2/core.h coreinit/{cache,dynload,mcp,memexpheap,memheap,thread,time,userconfig}.h \
     nn/acp/{nn_acp_types,title}.h malloc.h glm/glm.hpp gui/{GuiController,GuiElement,GuiImageData,sigslot}.h \
     common/common.h utils/{AsyncExecutor,TgaUtils,logger}.h fs/FSUtils.h \
     coreinit/title.h sysapp/{launch,switch}.h nn/ac.h nsysnet/nssl.h curl/curl.h; do
@@ -22,11 +22,11 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
-    threaded) cases=(threaded updates updates_worker catalog); check=thread ;;
+    all) cases=(audio quick_menu quick_actions quick_settings runtime startup library picker order menu theme launch boundary restore updates updates_worker gamedb catalog) ;;
+    threaded) cases=(audio threaded updates updates_worker catalog); check=thread ;;
     covers) cases=(covers theme_assets) ;;
-    quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
+    audio|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|audio|quick_menu|quick_actions|quick_settings|runtime|startup|library|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|covers]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"

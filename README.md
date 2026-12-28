@@ -86,7 +86,7 @@ Open **Quick menu → Menu preferences**. Changes apply immediately and are shar
 | Setting | Behavior |
 | --- | --- |
 | Button hints | **Auto** shows shortcuts for about four seconds after input at 60 fps. Press again in preferences to cycle through **Always**, **Off** and **Auto**. The row follows the active grid and the last controller. Tap a visible action on the GamePad or point and press A on the TV. Tapping **Pages** opens the page chooser. |
-| Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on. Starting with both off skips loading the audio files. Turning either back on loads it on demand. |
+| Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on and affect only Launchiine. Starting with both off skips audio initialization. Turning either back on loads it on demand. |
 | Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles. Theme previews and system animations are unchanged. |
 | Recent launches | **Clear recent launches** empties the list. Turning it off clears the list and stops recording new entries. Both ask for confirmation. Last selection for startup, system activity and favorites remain separate. |
 
@@ -177,7 +177,7 @@ CXX=clang++ tests/run.sh threaded
 CXX=clang++ tests/run.sh covers
 ```
 
-The [optional Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
+The [optional Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Add [`--audio both`](docs/cemu.md#exercise-the-audio-callback) to check the mixer with host output muted. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
 
 ## Report a problem
 

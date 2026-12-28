@@ -12,6 +12,7 @@ import sys
 
 MENU = 0x00050000FB000001
 FIRST = 0x00050000FA000001
+AUDIO_MODES = {"off": (0, 0), "music": (1, 0), "effects": (0, 1), "both": (1, 1)}
 # Each decimal digit is five rows of three bits. Keep the number legible
 # even if the font system or title metadata is not available yet.
 DIGITS = ("75557", "26227", "71747", "71717", "55711",
@@ -74,7 +75,9 @@ def prepare(args):
     # Cemu reads the game profile when the RPX has a title wrapper.
     profiles = portable / "gameProfiles"
     profiles.mkdir()
-    (profiles / f"{MENU:016x}.ini").write_text("[Audio]\ndisableAudio = true\n[CPU]\ncpuMode = 1\n")
+    music, effects = AUDIO_MODES[args.audio]
+    disabled = "false" if music or effects else "true"
+    (profiles / f"{MENU:016x}.ini").write_text(f"[Audio]\ndisableAudio = {disabled}\n[CPU]\ncpuMode = 1\n")
     # OSConsole and unsupported API messages, dual screens, Vulkan, silent output.
     (portable / "settings.xml").write_text(
         "<content><logflag>131076</logflag><open_pad>true</open_pad>"
@@ -87,7 +90,7 @@ def prepare(args):
     (prefs / "theme.txt").write_text(args.theme + "\n")
     (prefs / "lastTitle.txt").write_text(f"{FIRST + args.count - 1:016X}\n")
     (prefs / "quick-settings.txt").write_bytes(
-        b"quick-v1\nhints=always\nmusic=0\neffects=0\nmotion=0\nhistory=0\nend\n")
+        f"quick-v1\nhints=always\nmusic={music}\neffects={effects}\nmotion=0\nhistory=0\nend\n".encode("ascii"))
     print(f"Prepared {args.count} display-only fixtures in {args.root}")
     print("RPX SHA-256", hashlib.sha256(args.rpx.read_bytes()).hexdigest())
 
@@ -99,12 +102,18 @@ def verify(args):
         raise ValueError("Cemu reported a crash")
     expected = (
         "Loaded module 'men'", "CPU-Mode: 1 (gameprofile)", "Starting launchiine",
-        "Audio disabled at startup",
         f"Theme: {args.theme}", f"Last title: {FIRST + args.count - 1:016X}",
     )
     for message in expected:
         if message not in log:
             raise ValueError("Missing startup evidence for " + message)
+    music, effects = AUDIO_MODES[args.audio]
+    for message, enabled in (("Audio disabled at startup", not (music or effects)),
+                             ("Audio callback active", music or effects),
+                             ("Music: built-in bgMusic.ogg", music),
+                             ("Sounds: 0 of 8 from the SD card", effects)):
+        if (message in log) != enabled:
+            raise ValueError(f"Audio mode {args.audio} disagrees with log evidence for {message}")
     scans = re.findall(r"Scan (\d+) at \d+ ms: .*? (\d+) new menu entries, failed=(\d+)", log)
     if len(scans) < 3 or any(int(number) != i or int(error) or int(new) != (args.count if i == 1 else 0)
                             for i, (number, new, error) in enumerate(scans, 1)):
@@ -135,6 +144,7 @@ def verify(args):
         if cache.read(1):
             raise ValueError("Unexpected data after final icon")
     print(f"Discovery PASS for {args.count} fixture IDs, names and icons in {len(scans)} scans.")
+    print(f"Launchiine audio startup matched {args.audio}. Audible output was not measured.")
     print(f"Confirm Fixture {args.count:03d} on page {(args.count + 14) // 15} and on the TV view.")
 
 
@@ -144,6 +154,8 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path, help="New directory for an isolated Cemu test")
     parser.add_argument("--rpx", type=Path, default=Path("men.rpx"))
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
+    parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
+                        help="Exercise launcher audio at startup with host output muted (default off)")
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
     if not 1 <= options.count <= 999:

@@ -20,7 +20,22 @@ trial="$HOME/Launchiine-test-317"
 "$trial/Cemu.app/Contents/MacOS/Cemu" -m "$trial/portable/mlc01" -g "$trial/launch/code/men.rpx"
 ```
 
-The wrapper gives the original RPX a synthetic title ID and a [Cemu profile](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/GameProfile/GameProfile.cpp) with the single-core recompiler. The wrapper is excluded from the grid. Standalone RPX launches on an Apple silicon Mac showed intermittent emulator crashes in the audio callback. Keep launcher music and effects off for the test. The test also enables the hint strip and seeds the last selection. No production defaults change.
+The wrapper gives the original RPX a synthetic title ID and a [Cemu profile](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/GameProfile/GameProfile.cpp) with the single-core recompiler. The wrapper is excluded from the grid. The test also enables the hint strip and seeds the last selection. The default test starts without the audio engine. Normal Wii U builds start with menu music and effects on.
+
+## Exercise the audio callback
+
+Use a fresh folder for each mode. Pass the same `--audio` option to both commands. Use `both` for the standard launcher settings, `music` or `effects` to isolate one path, or `off` to skip audio initialization.
+
+```sh
+trial="$HOME/Launchiine-audio-both"
+python3 tests/cemu.py prepare "$trial" --rpx ./men.rpx --audio both
+# Copy the portable Cemu app as above, run the wrapped title, then close it after three or more scans.
+python3 tests/cemu.py verify "$trial" --audio both
+```
+
+Repeat the launch and verification at least twice to check for intermittent failures. Before the fix, Cemu on Apple silicon could run the AX callback during construction of libgui's sound handler and crash on a null pointer. The enabled tests require evidence of the requested assets and a completed mixer callback. A successful check with both channels off cannot substitute for an enabled run.
+
+The test keeps Cemu's TV and GamePad volume at zero in every mode. It checks startup and callback execution. It cannot establish that the mix is audible, that a button produced the right effect or that a particular game outputs sound. For a listening check on Wii U, use [the console audio steps](usb-startup.md#quick-menu-checks-on-the-console).
 
 ## Check results
 

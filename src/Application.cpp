@@ -20,6 +20,7 @@
 #include "game/Theme.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
+#include "system/MenuAudio.h"
 #include "system/RenderThread.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/CustomFont.h"
@@ -32,7 +33,6 @@
 #include <gui/FreeTypeGX.h>
 #include <gui/VPadController.h>
 #include <gui/memory.h>
-#include <gui/sounds/SoundHandler.hpp>
 #include <gx2/event.h>
 #include <proc_ui/procui.h>
 #include <sys/stat.h>
@@ -71,6 +71,7 @@ Application::Application()
 }
 
 void Application::loadMusic() {
+    if (!MenuAudio::start()) return;
     //! menu music: your own file on the SD card if there is one, otherwise the built-in loop
     const char *userMusic[] = {"fs:/vol/external01/wiiu/launchiine/music.ogg", "fs:/vol/external01/wiiu/launchiine/music.mp3", "fs:/vol/external01/wiiu/launchiine/music.wav"};
     for (auto *path : userMusic) {
@@ -113,7 +114,7 @@ Application::~Application() {
     AsyncExecutor::abandonDeletes();
 
     DEBUG_FUNCTION_LINE("Stop sound handler");
-    SoundHandler::DestroyInstance();
+    MenuAudio::shutdown();
 
     ProcUIShutdown();
 }
@@ -190,7 +191,7 @@ bool Application::procUI() {
                             bgMusic->SetVolume(enabled ? 50 : 0);
                         } else if (enabled) {
                             loadMusic();
-                            bgMusic->Play();
+                            if (bgMusic) bgMusic->Play();
                         }
                     };
                 }
@@ -276,6 +277,7 @@ void Application::executeThread() {
 
         //! heartbeat: tells a frozen render thread apart from a stuck loader in the logs
         if (++renderedFrames % 30 == 0) {
+            MenuAudio::reportActivity();
             DEBUG_FUNCTION_LINE_VERBOSE("render thread alive, frame %u", renderedFrames);
         }
     }
