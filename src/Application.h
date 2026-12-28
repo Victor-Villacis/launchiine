@@ -32,6 +32,7 @@ public:
     int exec();
 
 private:
+    void loadMusic();
     bool procUI();
     void executeThread();
     bool exitApplication = false;

@@ -59,6 +59,18 @@ Application::Application()
     controller[3] = new WPadInput(GuiTrigger::CHANNEL_4);
     controller[4] = new WPadInput(GuiTrigger::CHANNEL_5);
 
+    // A muted start should never create a decoder or register an audio
+    // callback. Each channel can still be enabled later from Quick menu.
+    const auto &prefs = QuickSettings::get();
+    if (prefs.music) loadMusic();
+    if (prefs.effects) Sounds::init();
+    if (bgMusic) bgMusic->Play();
+    if (!prefs.music && !prefs.effects) DEBUG_FUNCTION_LINE("Audio disabled at startup");
+
+    ProcUIInit(OSSavesDone_ReadyToRelease);
+}
+
+void Application::loadMusic() {
     //! menu music: your own file on the SD card if there is one, otherwise the built-in loop
     const char *userMusic[] = {"fs:/vol/external01/wiiu/launchiine/music.ogg", "fs:/vol/external01/wiiu/launchiine/music.mp3", "fs:/vol/external01/wiiu/launchiine/music.wav"};
     for (auto *path : userMusic) {
@@ -80,12 +92,8 @@ Application::Application()
         bgMusic = new GuiSound(Resources::GetFile("bgMusic.ogg"), Resources::GetFileSize("bgMusic.ogg"));
         DEBUG_FUNCTION_LINE("Music: built-in bgMusic.ogg (%d bytes)", (int) Resources::GetFileSize("bgMusic.ogg"));
     }
-    Sounds::init();
     bgMusic->SetLoop(true);
-    bgMusic->SetVolume(QuickSettings::get().music ? 50 : 0);
-    bgMusic->Play();
-
-    ProcUIInit(OSSavesDone_ReadyToRelease);
+    bgMusic->SetVolume(50);
 }
 
 Application::~Application() {
@@ -180,6 +188,9 @@ bool Application::procUI() {
                     mainWindow->setMusicEnabled = [this](bool enabled) {
                         if (bgMusic) {
                             bgMusic->SetVolume(enabled ? 50 : 0);
+                        } else if (enabled) {
+                            loadMusic();
+                            bgMusic->Play();
                         }
                     };
                 }

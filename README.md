@@ -32,6 +32,14 @@ Use a Wii U that already boots a current Aroma setup, a writable SD card and a c
 
 A packaged beta ZIP may already contain these paths under `wiiu/`. Check the contents first to avoid a nested `wiiu/wiiu/` folder. Keep the matching helper enabled for the original-menu shortcut.
 
+### Start Launchiine by default
+
+If the console already autoboots Aroma and opens the Wii U Menu, keep those defaults. The menu replacement loads whenever that environment requests the Wii U Menu, including normal startup and the usual return after closing a game. There is no Launchiine icon to install. Keep the prepared card in the console.
+
+If the selectors still appear, use the [Aroma autoboot guide](https://wiiu.hacks.guide/aroma/autobooting.html). Choose **Aroma** as the environment and **Wii U Menu** in the [Aroma Boot Selector](https://github.com/wiiu-env/AutobootModule#usage). GamePad Quick Start can open a title directly. [Original Wii U Menu](#return-to-the-original-menu) deliberately changes the next menu start.
+
+Each start scans the installed titles reported by the console. USB games can arrive after the first page. Games in folders remain in their folders. Installer packages, loose disc images, individual emulator ROMs, patches and DLC do not get their own game icons. Launchiine's larger grid applies only while it is running.
+
 ## First five minutes
 
 1. Press **ZL**. The heading counts games and demos, including how many are on USB. System apps, homebrew, updates and DLC are excluded. With a Wii Remote, press **B** on the main grid.
@@ -78,7 +86,7 @@ Open **Quick menu → Menu preferences**. Changes apply immediately and are shar
 | Setting | Behavior |
 | --- | --- |
 | Button hints | **Auto** shows shortcuts for about four seconds after input at 60 fps. Press again in preferences to cycle through **Always**, **Off** and **Auto**. The row follows the active grid and the last controller. Tap a visible action on the GamePad or point and press A on the TV. Tapping **Pages** opens the page chooser. |
-| Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on. |
+| Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on. Starting with both off skips loading the audio files. Turning either back on loads it on demand. |
 | Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles. Theme previews and system animations are unchanged. |
 | Recent launches | **Clear recent launches** empties the list. Turning it off clears the list and stops recording new entries. Both ask for confirmation. Last selection for startup, system activity and favorites remain separate. |
 
@@ -169,7 +177,7 @@ CXX=clang++ tests/run.sh threaded
 CXX=clang++ tests/run.sh covers
 ```
 
-See the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
+The [optional Cemu test](docs/cemu.md) runs the built RPX against 317 numbered entries and checks discovery and cached icons. Use the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
 
 ## Report a problem
 
