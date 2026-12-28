@@ -57,7 +57,9 @@ Only the UI thread mutates quick settings. The reader limits each file to 2 KiB 
 
 Call `MenuAudio::start()` before creating the first `GuiSound`, including a channel enabled from the Quick menu. The pinned libgui worker registers its AX callback before the singleton constructor returns. The linker wraps `AXRegisterAppFrameCallback` in this RPX, substituting a guarded function only for libgui's mixer. Other callbacks pass through unchanged. If registration fails, the library stays usable with silent menus.
 
-The guard admits one frame at a time after the singleton is published. The render thread logs the first completed callback. When the menu exits, it closes admission, deregisters the callback and waits for a running frame before destroying the handler. If the frame stalls for 100 one-millisecond sleeps, the menu leaves the handler allocated until the process exits. When changing libgui or the linker, repeat both the host race tests and an audio-enabled Cemu run.
+The guard admits one frame at a time after the singleton is published. The render thread logs the first completed callback. On exit, the menu closes admission, deregisters the callback and waits for a running mixer before freeing its music decoder. If a mixer is still active after 100 one-millisecond waits, the process keeps the sounds and handler alive until exit. An outstanding mixer prevents an immediate restart.
+
+The [pinned sound worker](https://github.com/wiiu-env/libgui/blob/7895e052647f80bac355e1e45598df9a148615ea/source/sounds/SoundHandler.cpp#L256-L266) calls `AXQuit` before its [voice destructors](https://github.com/wiiu-env/libgui/blob/7895e052647f80bac355e1e45598df9a148615ea/include/gui/sounds/Voice.h#L64-L68) free the voices. The RPX wrapper defers that request only for this worker during `DestroyInstance`. The main thread calls the real `AXQuit` after the worker joins. Unrelated calls pass through. Recheck this ordering, join semantics and whether the wrapper is still needed when updating libgui. Repeat the host race tests, an audio-enabled Cemu lifecycle run and a console sound check.
 
 ## Runtime and diagnostics
 

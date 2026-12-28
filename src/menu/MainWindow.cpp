@@ -281,6 +281,11 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::releaseVideo() {
+    // Drain buffered confirm/touch input while the first restored frames
+    // are drawn. Preserve any longer block and any outstanding handoff.
+    inputCooldown = std::max(inputCooldown, 3u);
+    frameIntervals.reset();
+    frameMetrics.reset();
     tvInfo->releaseLayer();
 }
 

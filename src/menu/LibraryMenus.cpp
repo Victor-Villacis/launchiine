@@ -210,7 +210,10 @@ void MainWindow::openDiagnostics() {
         detail.detail = "Mean " + ms(gaps.meanUs) + " · P95 " + ms(gaps.p95Us) + " · peak " + ms(gaps.peakUs);
         detail.hint   = std::to_string(uploadedIcons()) + " icons uploaded · " + std::to_string(deferredIcons()) + " waiting for view";
         detail.add("Back to diagnostics", detail.back);
-        openListMenu("Frame intervals including VSync", std::move(detail));
+        const auto rate    = gaps.fpsTenths();
+        const auto heading = gaps.elapsedUs ? std::to_string(rate / 10) + "." + std::to_string(rate % 10) + " FPS · " + std::to_string(gaps.count) + " intervals"
+                                            : "Frame rate pending";
+        openListMenu(heading, std::move(detail));
     });
     menu.add("Cover activity", [this] { openCoverActivity(); });
     menu.add("USB status", [this] { openUsbStatus([this] { openDiagnostics(); }); });

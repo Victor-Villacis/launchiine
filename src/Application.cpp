@@ -125,23 +125,18 @@ void Application::loadMusic() {
 }
 
 Application::~Application() {
-    DEBUG_FUNCTION_LINE("Destroy music");
-    delete bgMusic;
-
     DEBUG_FUNCTION_LINE("Destroy controller");
 
     for (auto &i : controller) {
         delete i;
     }
 
-    DEBUG_FUNCTION_LINE("Clear resources");
-    Resources::Clear();
-
-    // Discard queued resources before shutdown. A sound destructor can block here.
-    AsyncExecutor::abandonDeletes();
-
     DEBUG_FUNCTION_LINE("Stop sound handler");
-    MenuAudio::shutdown();
+    MenuAudio::shutdown([this] {
+        delete bgMusic;
+        Resources::Clear();
+    });
+    AsyncExecutor::abandonDeletes();
 
     ProcUIShutdown();
 }
@@ -158,7 +153,7 @@ int32_t Application::exec() {
     return EXIT_SUCCESS;
 }
 
-bool Application::procUI() {
+bool Application::procUI(int64_t &acquiredAt) {
     bool executeProcess = false;
 
     switch (ProcUIProcessMessages(true)) {
@@ -189,6 +184,7 @@ bool Application::procUI() {
         }
         case PROCUI_STATUS_IN_FOREGROUND: {
             if (video == nullptr) {
+                acquiredAt = OSGetTime();
                 DEBUG_FUNCTION_LINE("PROCUI_STATUS_IN_FOREGROUND");
                 DEBUG_FUNCTION_LINE("initialize memory");
                 libgui_memoryInitialize();
@@ -257,7 +253,8 @@ void Application::executeThread() {
 
     //! main GX2 loop (60 Hz cycle with max priority on core 1)
     while (!exitApplication) {
-        if (!procUI()) {
+        int64_t restoreStart = 0;
+        if (!procUI(restoreStart)) {
             previousStart = 0;
             continue;
         }
@@ -271,6 +268,9 @@ void Application::executeThread() {
 #ifdef LAUNCHIINE_CEMU_STRESS
         static CemuStress workload;
         workload.step(*mainWindow);
+#ifdef LAUNCHIINE_CEMU_LIFECYCLE
+        if (workload.finished()) exitApplication = true;
+#endif
 #else
         //! Read out inputs. While the software keyboard is open it reads the GamePad itself;
         //! a second VPADRead per frame would steal button presses from one of the two.
@@ -319,6 +319,9 @@ void Application::executeThread() {
         OSTime frameEnd = OSGetTime();
         if (!renderedFrames) {
             DEBUG_FUNCTION_LINE("Menu first frame at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
+        }
+        if (restoreStart && renderedFrames) {
+            DEBUG_FUNCTION_LINE("Menu first restored frame in %lld ms", OSTicksToMilliseconds(frameEnd - restoreStart));
         }
         if (!reportedLibrary && mainWindow->hasScannedLibrary()) {
             reportedLibrary = true;

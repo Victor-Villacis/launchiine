@@ -179,6 +179,8 @@ These two Cemu captures show the same selection on both screens in a 315-title t
 
 **Starting from power off.** If [GamePad Quick Start](https://www.nintendo.com/en-gb/Support/Legacy-system/Quick-Start-screen-890388.html) is already enabled, GamePad power can start a recent game directly. Use the console power button when you want the launcher. [Aroma AutobootModule](https://github.com/wiiu-env/AutobootModule#usage) supports the GamePad Quick Start screen.
 
+**Orange power light.** The [standby indicator](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1336/~/standby-functions-overview) means the powered-off console is doing background work and can still power USB storage. Leave the drive connected. Save before closing software or powering off. Only **HOME → Resume** can continue a suspended, still-open game where supported.
+
 ## Covers and offline use
 
 Launchiine reads cached details first. The GameTDB worker prioritizes the selected cover, then the current and adjacent pages. It keeps up to 48 decoded covers in memory. Missing artwork falls back to the title icon. Name matching for injects can be approximate. [Game details example](docs/screenshots/tv-info.png)
@@ -196,12 +198,12 @@ Open **ZL → Library and layout → Diagnostics**. Each view is a snapshot. Cho
 | View | How to read it |
 | --- | --- |
 | Recent frames | Mean, peak and count above 20 ms for the last 300 rendered frames or fewer during startup. Measures work before the VSync wait. Compare scrolling with an idle grid. This measurement excludes the VSync wait and cannot establish display FPS. |
-| Frame pacing and icons | Recent frame-start intervals including VSync and post-frame work, plus uploaded and deferred game icons. A newly visible page can increase uploads. |
+| Frame pacing and icons | Average render-loop FPS across up to 300 frame-start intervals, including VSync and post-frame work. The window restarts on foreground release. Inspect P95 and peak intervals for stalls, then compare uploaded and deferred icon counts. This measures the menu loop, not display refresh or in-game FPS. |
 | Frame timing and CPU | Shows the core count, active render core and the number of frames above 16.67 ms. P95 and P99 are the times within which 95% and 99% of the sample finished. A high P99 with a low mean can indicate short stalls. |
 | Cover activity | RAM hits count ready cover requests. SD hits and downloads count successful cover loads, including prefetch. The same image can contribute to several counters. Requests include catalog and artwork transfers. Errors can include connection, parsing, decoding and write failures. Expected missing-cover HTTP 404s are excluded. Counters restart with the menu. |
 | USB status | Shows the device or mount reported by the system, successful queries, the most recent query duration and time to the first USB game. A failed query shows the stage that failed. The latest count can fall below the distinct titles seen so far. A listed device alone does not confirm readable games. |
 
-The log records the first frame, interactive grid, first successful scan and first applied details batch separately, in milliseconds since menu startup. Later USB batches can still add games. **Details ready** reports the number of textures created and their input bytes. A successful scan alone can precede the artwork by many frames.
+The log records the first frame, interactive grid, first successful scan and first applied details batch separately, in milliseconds since menu startup. On foreground return the log measures the first redrawn frame from reacquiring the foreground, excluding the time in another application. See [menu and game lifecycle checks](docs/cemu.md#measure-frame-pacing-and-foreground-returns) for the difference between an applet return, a new menu process and a hardware power cycle. Later USB batches can still add games. **Details ready** reports the number of textures created and their input bytes. A successful scan alone can precede the artwork by many frames.
 
 If titles are missing, compare the final scan with the original menu. The first record for each title ID stays on the grid for the session. Cached files cannot create installed titles. The loader reads the system’s list of titles from already connected drives. It cannot mount a drive or handle hot removal. Power off before checking cables. **Never format a drive containing your library.**
 

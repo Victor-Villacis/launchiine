@@ -42,6 +42,27 @@ Use the Covers example above with a fresh directory and add `--grid-on-tv` to bo
 
 Cold and warm describe the generated menu cache. Cemu's own shader cache, host scheduling and startup time are independent. Never infer real USB startup time from these measurements. Use the [console checklist](usb-startup.md#system-shortcuts-and-switching) for physical controls and game launches.
 
+## Measure frame pacing and foreground returns
+
+Build with `make CEMU_LIFECYCLE=1` in the development toolchain. This produces `cemu-lifecycle.rpx` with its own object directory. It cannot be built with a release tag or another workload. Keep it in an isolated emulator profile. Never distribute it as the menu. For a fresh test directory, run the following from the repository root.
+
+```sh
+trial="$HOME/Launchiine-lifecycle-181"
+options=(--lifecycle --count 181 --layout classic --fast --audio both)
+python3 -B tests/cemu.py prepare "$trial" --rpx ./cemu-lifecycle.rpx "${options[@]}"
+# Add a separate portable Cemu copy and use the offline launch procedure above.
+# Wait for the test RPX to exit before stopping the emulator.
+python3 -B tests/cemu.py verify "$trial" "${options[@]}"
+# Run the same RPX again with the same profile, then verify the warm cache.
+python3 -B tests/cemu.py verify "$trial" "${options[@]}" --warm
+```
+
+Use 30–1,000 Classic or Covers entries. The driver samples 60 idle intervals, 60 while navigating and 80 while opening and closing Quick menu and Settings. Each phase reports elapsed-time FPS, P95, peak, intervals over 20 ms and pre-VSync work. Compare repeated cold and warm runs on the same host. Short samples are sensitive to a single stall. The longer 999-title stress test also requires ten 300-interval samples.
+
+[Cemu 2.6's manual switch](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/OS/libs/sysapp/sysapp.cpp#L627-L655) queues a simulated foreground transition. It exercises the menu's actual ProcUI handling twice, once on the grid and once with Quick menu open. The test checks that the selection, dialog and input guard survive. It then injects one missing-title refusal, checks Retry, presses Back and requests a normal exit from the render loop. The verifier requires both display enables after each release, stopped workers, completed application destruction and a zero process exit. It rejects duplicate voice frees, stalled audio shutdown and any unexpected launch preparation. It does not measure audible output, physical input latency, native HOME or the OS decision after a real launch request.
+
+The macOS Cemu 2.6 build can abort during a direct switch from a second test RPX before the menu executes. If the stack shows `OSLauncherThread → gui_notifyGameLoaded → MainWindow::RecreateMenu` with an AppKit main-thread exception, keep that result as a failed cross-title test. A separate process reopening the same profile checks persistence only. It cannot establish a smooth game-to-menu handoff.
+
 ## Exercise the audio callback
 
 Use a fresh folder for each mode. Pass the same `--audio` option to both commands. Use `both` for the standard launcher settings, `music` or `effects` to isolate one path, or `off` to skip audio initialization.

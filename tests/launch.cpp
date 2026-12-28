@@ -246,6 +246,61 @@ static void testRoutes() {
     assert(std::strcmp(app.path, "original") == 0);
 }
 
+// Each successful dispatch stops at a stubbed SYS boundary. The next cycle
+// simulates a fresh selection, not the OS closing a running game.
+static void testMixedRequests() {
+    using namespace TitleLauncher;
+    constexpr auto browser   = 0x000500301001210AULL;
+    constexpr auto downloads = 0x000500301001810AULL;
+    device                   = "/vol/storage_usb01/title/";
+    xml                      = "<menu></menu>";
+    cmptReady                = true;
+    const auto initialSaves  = saved;
+    int prepared             = 0;
+    auto prepare             = [&] {
+        assert(lookups == closed && calls == "assign ");
+        ++prepared;
+        calls += "prepare ";
+    };
+    auto request = [&](uint64_t id, Result expected, const char *sequence) {
+        calls.clear();
+        const auto before = prepared;
+        const auto plan   = inspect(id, {});
+        std::optional<WiiDisplay::Option> display;
+        if (plan.route == Route::Wii) display = WiiDisplay::Option::TvOnly;
+        const auto result = launch(plan, prepare, display);
+        assert(result == expected && calls == sequence && lookups == closed);
+        assert(prepared == before + (result == Result::HandoffRequested));
+        const bool failure = result != Result::HandoffRequested && result != Result::ResumeMenu;
+        assert(bool(*failureReason(result)) == failure);
+    };
+
+    for (int i = 0; i < 128; ++i) {
+        const auto id = 0x0005000010007000ULL + i;
+        wii           = i % 2;
+        // A response left over from the previous selection, then a lookup
+        // error returning a plausible record. Neither may reach ACP.
+        returned = id - 1;
+        request(id, Result::Unavailable, "");
+        returned = id;
+        status   = -1;
+        request(id, Result::Unavailable, "");
+        status = 0;
+        for (const auto readiness : {ACP_RESULT_USB_STORAGE_NOT_READY, ACP_RESULT_USB_MEDIA_NOT_READY, ACP_RESULT_BUSY}) {
+            patchStatus = readiness;
+            request(id, readiness == ACP_RESULT_BUSY ? Result::Busy : Result::StorageNotReady, "assign ");
+        }
+        // Applets can still return to the same menu while the drive is busy.
+        const auto before = lookups;
+        request(browser, Result::ResumeMenu, "browser");
+        request(downloads, Result::ResumeMenu, "applet");
+        assert(applet == 12 && lookups == before && prepared == i && saved == initialSaves + i / 2);
+        patchStatus = 0;
+        request(id, Result::HandoffRequested, wii ? "assign prepare wii" : "assign prepare game");
+    }
+    assert(prepared == 128 && saved == initialSaves + 64);
+}
+
 int main() {
     constexpr uint64_t game = 0x0005000010007000ULL;
     auto start              = [&](const MCPTitleListType &t) {
@@ -281,5 +336,6 @@ int main() {
     assert(LaunchCheck::homebrew(app, rec, run) && launches == 2 && checks == 3);
     assert(strcmp(rec.path, "original") == 0);
     testRoutes();
-    puts("PASS launch preflight, regional applets, installed and homebrew handoffs, failures and retry");
+    testMixedRequests();
+    puts("PASS launch preflight, regional applets, homebrew, 128 mixed native/Wii handoffs with storage failures and retry");
 }

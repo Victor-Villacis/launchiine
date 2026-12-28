@@ -1,0 +1,126 @@
+#pragma once
+
+#include <sysapp/switch.h>
+
+// A disposable Cemu profile only. EManual queues Cemu's simulated foreground
+// transition. Never issue a confirm button, launch a title or write a save.
+class CemuStress : private GuiController {
+    static constexpr uint64_t FIRST = 0x00050000FA000001ULL;
+    unsigned frame = 0, returns = 0, changes = 0, waiting = 0;
+    uint64_t selected = 0;
+    bool done = false, dialog = false;
+    bool update(int32_t, int32_t) override { return true; }
+
+    void check(bool ok, const char *reason) {
+        if (ok || done) return;
+        DEBUG_FUNCTION_LINE("Lifecycle FAIL frame=%u reason=%s", frame, reason);
+        done = true;
+    }
+
+    void measure(MainWindow &window, const char *phase, unsigned expected) {
+        const auto gaps = window.frameIntervals.snapshot();
+        const auto work = window.frameMetrics.snapshot();
+        check(gaps.count == expected && gaps.elapsedUs && work.count == expected, "frame count");
+        DEBUG_FUNCTION_LINE("Lifecycle phase=%s intervals=%u fps_x10=%u p95_us=%u peak_us=%u slow=%u work_p95_us=%u work_peak_us=%u", phase, gaps.count,
+                            gaps.fpsTenths(), gaps.p95Us, gaps.peakUs, gaps.slow, work.p95Us, work.peakUs);
+        window.frameIntervals.reset();
+        window.frameMetrics.reset();
+    }
+
+    void press(MainWindow &window, uint32_t key) {
+        lastData       = data;
+        data           = {};
+        data.buttons_h = data.buttons_d = key;
+        data.buttons_r                  = lastData.buttons_h;
+        if (!window.isInputBlocked()) window.update(this);
+    }
+
+public:
+    CemuStress() : GuiController(GuiTrigger::CHANNEL_1) {}
+    bool finished() const { return done; }
+
+    void step(MainWindow &window) {
+        auto &grid = *window.libraryGrid;
+        if (!frame) {
+            if (!window.gridInteractive() || !window.gameList.readyTitleCount() || static_cast<size_t>(window.gameList.size()) != window.gameList.readyTitleCount()) return;
+            const auto count = window.gameList.size();
+            check(OSGetTitleID() == 0x00050000FB000001ULL && count >= 30 && count <= 1000 &&
+                          grid.getSelectedGame() == FIRST + count - 1,
+                  "fixture");
+            if (done) return;
+            DEBUG_FUNCTION_LINE("Cemu lifecycle build, titles=%u", (unsigned) count);
+        }
+        if (waiting) {
+            if (!window.isInputBlocked()) {
+                check(++waiting < 90, "foreground not released");
+                return;
+            }
+            check(!window.frameIntervals.snapshot().count && !window.frameMetrics.snapshot().count, "stale timing");
+            check(grid.getSelectedGame() == selected && (window.listMenu != nullptr) == dialog, "restore");
+            // A buffered Back would dismiss the restored menu if it leaked.
+            press(window, GuiTrigger::BUTTON_B);
+            check((window.listMenu != nullptr) == dialog, "input leaked on resume");
+            waiting = 0;
+            ++returns;
+            DEBUG_FUNCTION_LINE("Lifecycle restored=%u dialog=%u", returns, (unsigned) dialog);
+        }
+        const unsigned slot = frame++;
+        if (slot == 30) {
+            window.frameIntervals.reset();
+            window.frameMetrics.reset();
+        }
+        if (slot == 90) {
+            measure(window, "idle", 60);
+            // Start inside a full row even if the last page is a singleton.
+            window.jumpToId(FIRST + 1);
+        }
+        if (slot >= 90 && slot < 150 && (slot % 5) == 0) {
+            const auto before = grid.getSelectedGame();
+            press(window, slot % 10 ? GuiTrigger::BUTTON_RIGHT : GuiTrigger::BUTTON_LEFT);
+            if (grid.getSelectedGame() != before) ++changes;
+        } else if (slot >= 150 && slot < 230) {
+            if (slot == 150) {
+                measure(window, "navigation", 60);
+                check(changes == 12 && grid.getSelectedGame() == FIRST + 1, "D-pad selection");
+                window.jumpToId(FIRST + window.gameList.size() - 1);
+            }
+            const auto offset = (slot - 150) % 20;
+            if (offset == 0) {
+                press(window, (slot - 150) % 40 ? GuiTrigger::BUTTON_ZL : GuiTrigger::BUTTON_ZR);
+                check(window.listMenu, "open menu");
+            } else if (offset == 4) {
+                press(window, GuiTrigger::BUTTON_B);
+                check(!window.dialogActive(), "dismiss menu");
+            } else
+                press(window, 0);
+        } else if (slot == 230 || slot == 260) {
+            if (slot == 230) measure(window, "dialogs", 80);
+            dialog = slot == 260;
+            if (dialog) press(window, GuiTrigger::BUTTON_ZR);
+            selected = grid.getSelectedGame();
+            check(!window.isInputBlocked() && (window.listMenu != nullptr) == dialog, "before release");
+            if (done) return;
+            waiting = 1;
+            SYSSwitchToEManual();
+        } else if (slot == 280) {
+            press(window, GuiTrigger::BUTTON_B);
+            check(!window.dialogActive(), "dismiss after restore");
+        } else if (slot == 300) {
+            check(window.gridInteractive() && !window.dialogActive() && returns == 2 && grid.getSelectedGame() == selected, "grid resumed");
+            if (done) return;
+            // Exercise refusal before handoff. No fake game is runnable.
+            window.dispatch({selected, {}, TitleLauncher::Route::Missing});
+            check(window.isInputBlocked() && !window.launchInProgress, "launch refusal");
+        } else if (slot == 320) {
+            check(window.listMenu && !window.isInputBlocked() && window.menuActions.label(0) == "Retry", "retry after refusal");
+            press(window, GuiTrigger::BUTTON_B);
+            check(!window.dialogActive(), "cancel after refusal");
+        } else if (slot == 340) {
+            check(window.gridInteractive() && grid.getSelectedGame() == selected, "grid after refusal");
+            if (done) return;
+            DEBUG_FUNCTION_LINE("Lifecycle PASS restores=%u moves=%u dialogs=5 refusals=1", returns, changes);
+            done = true;
+        } else
+            press(window, 0);
+    }
+};

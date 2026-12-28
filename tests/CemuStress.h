@@ -14,6 +14,8 @@
 
 #ifdef LAUNCHIINE_CEMU_USB
 #include "CemuUsb.h"
+#elif defined(LAUNCHIINE_CEMU_LIFECYCLE)
+#include "CemuLifecycle.h"
 #else
 class CemuStress : private GuiController {
     static constexpr uint64_t FIRST  = 0x00050000FA000001ULL;
@@ -109,6 +111,8 @@ class CemuStress : private GuiController {
         }
         DEBUG_FUNCTION_LINE("Stress round=%u frames=%u mean_us=%u peak_us=%u slow=%u images=%u sounds=%u disk=%u p95_us=%u p99_us=%u over=%u",
                             rounds, stats.count, stats.meanUs, stats.peakUs, stats.slow, images, sounds, art.diskHits, stats.p95Us, stats.p99Us, stats.overBudget);
+        const auto gaps = window.frameIntervals.snapshot();
+        DEBUG_FUNCTION_LINE("Stress cadence round=%u intervals=%u fps_x10=%u p95_us=%u p99_us=%u slow=%u", rounds, gaps.count, gaps.fpsTenths(), gaps.p95Us, gaps.p99Us, gaps.slow);
         if (rounds == 1) {
             imageRefs = images;
             soundRefs = sounds;

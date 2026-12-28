@@ -4,6 +4,7 @@
 #include "game/TitleLauncher.h"
 #include "gui/GamePicker.h"
 #include "gui/PickerIndex.h"
+#include "gui/StartupFocus.h"
 
 namespace {
     using TitleLauncher::Result;
@@ -18,6 +19,19 @@ namespace {
         boundary::calls += "prepare ";
     }
 
+    GamePicker::Layout grid(const GameList &games) {
+        using namespace GamePicker;
+        Index index;
+        std::vector<Index::Entry> entries;
+        for (auto *item : games.snapshot()) {
+            entries.push_back({item->titleId, 0, false, item->name});
+        }
+        index.rebuild(std::move(entries));
+        Layout view;
+        assert(view.replace(index.browse(0)));
+        return view;
+    }
+
     const gameInfo &selectLast(GameList &games, int total) {
         using namespace GamePicker;
         sim::ms = sim::counts = 0;
@@ -30,16 +44,9 @@ namespace {
         assert(games.readyTitleCount() == (size_t) total);
         assert(games.usbStatus().latestGames == (size_t) total - 7);
 
-        Index index;
-        std::vector<Index::Entry> entries;
-        for (auto *item : games.snapshot()) {
-            entries.push_back({item->titleId, 0, false, item->name});
-        }
-        index.rebuild(std::move(entries));
-        Layout view;
-        assert(view.replace(index.browse(0)));
-        const int last = total - 1;
-        auto selected  = view.choose(0);
+        const auto view = grid(games);
+        const int last  = total - 1;
+        auto selected   = view.choose(0);
         for (int i = 0; i < last / PER_PAGE; ++i) selected = view.move(selected, Move::NextPage);
         for (int i = 0; i < (last % PER_PAGE) / COLS; ++i) selected = view.move(selected, Move::Down);
         for (int i = 0; i < last % COLS; ++i) selected = view.move(selected, Move::Right);
@@ -138,13 +145,61 @@ namespace {
         assert(TitleLauncher::launch(pending, prepare, Option::TvOnly) == Result::TitleChanged);
         assert(!dispatched && !sim::opens && calls.empty() && sim::writes.empty());
     }
+
+    // Recreate the library after a mock SYS handoff, retaining the in-memory
+    // name/icon caches. A remembered title is only a navigation hint.
+    void checkReturn(int total, const MCPTitleListType &previous, bool usb) {
+        boundary::reset(previous);
+        const auto id = StartupFocus::parse(titleIdText(previous.titleId) + "\n");
+        assert(id == sim::gameId(total - 1));
+        sim::ms = sim::counts = 0;
+        sim::scanLog.clear();
+        sim::active = [=] { return usb && sim::ms >= 4000 ? Scenario{total, total, 0} : Scenario{7, 7, 0}; };
+
+        GameList games;
+        games.deferIcons();
+        const int count = usb ? total : 7;
+        assert(games.load(id) == count);
+        sim::active = {};
+        for (int i = 0; i < count; ++i) games.pollEvents();
+        assert(games.readyTitleCount() == size_t(count) && games.uploadedIcons() == 0);
+        const auto view     = grid(games);
+        const auto selected = view.choose(id);
+        const auto *item    = games.getGameInfo(selected);
+        assert(item && !boundary::dispatched && boundary::calls.empty());
+        if (usb) {
+            assert(selected == id && item->discoveredLate && isUsbTitle(*item));
+            assert(view.onPage(selected, (total - 1) / GamePicker::PER_PAGE));
+        } else {
+            assert(selected == sim::gameId(0) && !games.getGameInfo(id) && !isUsbTitle(*item));
+        }
+
+        // Lose MCP between choosing the game and trying to launch. Even
+        // the warm cache plus an old record cannot authorize a handoff.
+        sim::badOpen      = 1;
+        const auto failed = TitleLauncher::inspect(id, previous);
+        assert(TitleLauncher::launch(failed, prepare) == Result::Unavailable);
+        assert(!sim::badOpen && !sim::opens && !boundary::dispatched && boundary::calls.empty());
+        assert(sim::writes.empty());
+        games.uploadVisible(selected, {selected});
+        assert(item->imageData && games.uploadedIcons() == 1);
+    }
 } // namespace
 
 int main() {
-    for (int total : {299, 300, 301, 317}) {
-        GameList games;
-        checkLaunches(selectLast(games, total));
-        std::cout << total << " titles PASS, last USB selection, native/Wii launch plans and safe retry\n";
+    for (int total : {299, 300, 301, 317, 500, 1000}) {
+        MCPTitleListType previous;
+        {
+            GameList games;
+            const auto &last = selectLast(games, total);
+            previous         = last.mcpInfo;
+            checkLaunches(last);
+        }
+        assert(GuiImageData::live == 0);
+        for (bool usb : {false, true}) {
+            checkReturn(total, previous, usb);
+            assert(GuiImageData::live == 0);
+        }
+        std::cout << total << " titles PASS, native/Wii handoffs, warm menu selection with missing and late USB\n";
     }
-    assert(GuiImageData::live == 0);
 }

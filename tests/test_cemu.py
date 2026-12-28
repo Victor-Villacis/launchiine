@@ -46,6 +46,30 @@ class EmulatorTest(unittest.TestCase):
         (self.prefs / "icons.bin").write_bytes(icons)
         (self.prefs / "names.txt").write_text("".join(names))
 
+    def test_lifecycle_requires_ordered_returns_and_clean_exit(self):
+        log = self.log.read_text() + "PROCUI_STATUS_IN_FOREGROUND\nCemu lifecycle build, titles=30\n"
+        for phase, samples in (("idle", 60), ("navigation", 60), ("dialogs", 80)):
+            log += (f"Lifecycle phase={phase} intervals={samples} fps_x10=598 p95_us=16990 peak_us=21445 "
+                    "slow=1 work_p95_us=8200 work_peak_us=10100\n")
+        for index in (1, 2):
+            log += ("SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
+                    f"Lifecycle restored={index} dialog={index - 1}\nEnabled TV and GamePad on first frame\n"
+                    "Menu first restored frame in 12 ms\n")
+        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
+                "Menu workers stopped in 20 ms\nStop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
+        with redirect_stdout(io.StringIO()):
+            cemu.check_lifecycle(log, 30)
+        for bad in (log.replace("restored=2", "restored=1"), log.replace("dialog=1", "dialog=0"),
+                    log.replace("fps_x10=598", "fps_x10=0"), log.replace("intervals=80", "intervals=79"),
+                    log.replace("coreinit.exit(0)", ""), log.replace("stopped (0)", "stopped (1)"),
+                    log.replace("Launch failed", "Lifecycle FAIL"), log + "AXFreeVoice() called on free voice",
+                    log + "Audio frame still running", log + "Launch preparation took 1 ms", log + log):
+            with self.assertRaises(ValueError):
+                cemu.check_lifecycle(bad, 30)
+        self.log.write_text(log)
+        with self.assertRaises(ValueError):
+            cemu.verify(self.args)
+
     def test_isolation_and_complete_evidence(self):
         with self.assertRaises(FileExistsError):
             cemu.prepare(self.args)
@@ -323,7 +347,8 @@ class EmulatorTest(unittest.TestCase):
         swaps = "Icon grid on the GamePad\nIcon grid on the TV\n" * 200
         final = "Stress PASS swaps=400 dialogs=40 queries=80 jumps=200\n"
         samples = "".join(f"Stress round={n} frames=300 mean_us=5012 peak_us=31001 slow=2 "
-                          f"images=77 sounds=8 disk={n * 20} p95_us=7200 p99_us=9210 over=3\n" for n in range(1, 11))
+                          f"images=77 sounds=8 disk={n * 20} p95_us=7200 p99_us=9210 over=3\n"
+                          f"Stress cadence round={n} intervals=300 fps_x10=598 p95_us=16800 p99_us=19000 slow=3\n" for n in range(1, 11))
         dialogs = "".join(f"Stress dialog {i} open_us=1601\n" for i in range(1, 41))
         trace = "Stress trace steps=192 sorts=24 mean_us=2010 p95_us=2450 peak_us=2520\n"
         log = "Cemu stress build, synthetic input only\nStress begin\nStress desktop carousel and dashboard complete\n" + trace + swaps + dialogs + samples + final
@@ -331,6 +356,8 @@ class EmulatorTest(unittest.TestCase):
             cemu.check_workload(log, True)
         for bad in (log[:-70], log + "Stress FAIL", log.replace("round=10", "round=9"),
                     log.replace("77", "88", 1), log.replace("GamePad", "TV", 1),
+                    log.replace("intervals=300", "intervals=299"), log.replace("fps_x10=598", "fps_x10=0"),
+                    log.replace("p99_us=19000", "p99_us=20001"), log.replace("Stress cadence", "missing"),
                     log.replace("frames=300", "frames=3", 1), log.replace("disk=200", "disk=1"),
                     log.replace("mean_us=5012", "mean_us=0"), log.replace("slow=2", "slow=0"),
                     log.replace("dialog 40 ", "dialog 41 "), log.replace("Cemu stress", "invalid"),

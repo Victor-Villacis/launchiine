@@ -209,6 +209,16 @@ def check_workload(log, tv):
         r"images=(\d+) sounds=(\d+) disk=(\d+) p95_us=(\d+) p99_us=(\d+) over=(\d+)", log)
     if len(results) != 10 or log.count("Stress PASS swaps=400 dialogs=40 queries=80 jumps=200") != 1:
         raise ValueError("Incomplete stress workload")
+    cadence = re.findall(r"Stress cadence round=(\d+) intervals=(\d+) fps_x10=(\d+) p95_us=(\d+) p99_us=(\d+) slow=(\d+)", log)
+    if len(cadence) != 10:
+        raise ValueError("Missing frame interval windows")
+    rates = []
+    for i, row in enumerate(cadence, 1):
+        index, samples, rate, p95, p99, slow = map(int, row)
+        if (index != i or samples != 300 or not rate or not 0 < p95 <= p99 or slow > samples or
+                (p95 > 20000) != (slow > 15) or (p99 > 20000) != (slow > 3)):
+            raise ValueError("Invalid frame intervals")
+        rates.append(rate / 10)
     refs = set()
     previous = 0
     misses = 0
@@ -235,6 +245,7 @@ def check_workload(log, tv):
     if [int(i) for i, _ in opens] != list(range(1, 41)):
         raise ValueError("Missing dialog opening measurements")
     times = [int(t) for _, t in opens]
+    print(f"Render cadence over ten windows of 300 intervals ranged from {min(rates):.1f} to {max(rates):.1f} FPS.")
     print(f"24 alphabetical sorts, mean {avg} us, P95 {tail} us, peak {worst} us.")
     print(f"{misses} of 3000 frames above 16667 us before VSync.")
     print(f"First dialog {times[0]} us, median repeat {sorted(times[1:])[19]} us.")
@@ -281,6 +292,42 @@ def check_fast(log, count, pin=""):
     print(f"Interactive grid at {interactive[0]} ms. Settled at {textures} textures and {deferred} deferred.")
 
 
+def check_lifecycle(log, count):
+    """Require two Cemu-driven foreground cycles and a completed RPX exit."""
+    if any(marker in log for marker in ("Lifecycle FAIL", "Audio frame still running", "Audio callback removal failed",
+                                        "AXFreeVoice() called on free voice", "Launch preparation took", "Cannot start or join")):
+        raise ValueError("Lifecycle failure, unsafe handoff or audio teardown error")
+    phases = re.findall(r"Lifecycle phase=(\w+) intervals=(\d+) fps_x10=(\d+) p95_us=(\d+) peak_us=(\d+) "
+                        r"slow=(\d+) work_p95_us=(\d+) work_peak_us=(\d+)", log)
+    if [(p, int(n)) for p, n, *_ in phases] != [("idle", 60), ("navigation", 60), ("dialogs", 80)]:
+        raise ValueError("Missing lifecycle frame windows")
+    for phase, n, *stats in phases:
+        rate, p95, peak, slow, work95, work_peak = map(int, stats)
+        if not (rate and 0 < p95 <= peak and slow <= int(n) and 0 < work95 <= work_peak):
+            raise ValueError("Inconsistent frame measurements")
+    markers = [f"Cemu lifecycle build, titles={count}", "Lifecycle phase=idle", "Lifecycle phase=navigation",
+               "Lifecycle phase=dialogs"]
+    for index in (1, 2):
+        markers += ["SYSSwitchToEManual called", "PROCUI_STATUS_RELEASE_FOREGROUND", "PROCUI_STATUS_IN_FOREGROUND",
+                    f"Lifecycle restored={index} dialog={index - 1}", "Enabled TV and GamePad on first frame",
+                    "Menu first restored frame in "]
+    markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle PASS restores=2 moves=12 dialogs=5 refusals=1",
+                "Menu workers stopped in ", "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
+    if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 2 or
+            log.count("PROCUI_STATUS_IN_FOREGROUND") != 3 or log.count("Launch failed ") != 1 or
+            log.count("Lifecycle PASS") != 1 or log.count("Main application stopped") != 1):
+        raise ValueError("Unexpected lifecycle activity")
+    cursor = 0
+    for marker in markers:
+        position = log.find(marker, cursor)
+        if position < 0:
+            raise ValueError("Missing or out-of-order lifecycle evidence for " + marker)
+        cursor = position + len(marker)
+    for phase, n, rate, p95, peak, slow, *_ in phases:
+        print(f"{phase} {int(rate) / 10:.1f} FPS over {n} intervals, P95 {p95} us, peak {peak} us, over 20 ms {slow}")
+    print("Lifecycle PASS for two simulated returns, refusal, cancellation and test-driven menu exit.")
+
+
 def verify(args):
     portable = args.root / "portable"
     log = (portable / "log.txt").read_text(errors="replace")
@@ -311,6 +358,10 @@ def verify(args):
         raise ValueError("Missing startup evidence for first ready details")
     if not re.search(r"Entering main loop, cores=3 render_core=1 budget_us=16667\b", log):
         raise ValueError("Missing startup evidence for CPU and render affinity")
+    if getattr(args, "lifecycle", False):
+        check_lifecycle(log, args.count)
+    elif "Cemu lifecycle build" in log or "Lifecycle " in log:
+        raise ValueError("Lifecycle executable used outside its test profile")
     if getattr(args, "stress", False):
         check_workload(log, getattr(args, "grid_on_tv", False))
     elif "Cemu stress build" in log or "Stress begin" in log or "Stress FAIL" in log:
@@ -425,6 +476,8 @@ if __name__ == "__main__":
     parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")
     parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
     parser.add_argument("--typeface", choices=("automatic", "classic", "atkinson"))
+    parser.add_argument("--lifecycle", action="store_true",
+                        help="Cemu-only grid, dialogs, two foreground cycles and clean test exit")
     parser.add_argument("--stress", action="store_true",
                         help="Use the isolated 999-title stress build, with every poster present")
     parser.add_argument("--usb", action="store_true",
@@ -434,6 +487,9 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
     options.recovery = options.recovery or options.manual
+    if options.lifecycle and (options.count < 30 or options.usb or options.stress or options.recovery or
+                              options.pin or options.layout == "rows"):
+        parser.error("Lifecycle needs 30–1000 classic or cover tiles without recovery, stress, USB or pins")
     if options.usb and (options.count not in (181, 317) or options.stress or options.recovery or
                         options.pin or options.layout != "classic"):
         parser.error("USB simulation needs 181 or 317 classic tiles without recovery, stress or pins")
