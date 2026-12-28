@@ -1,4 +1,5 @@
 #include "Sounds.h"
+#include "QuickSettings.h"
 #include "resources/Resources.h"
 #include "utils/logger.h"
 #include <gui/GuiSound.h>
@@ -47,6 +48,7 @@ namespace Sounds {
     }
 
     void play(Id id) {
+        if (!QuickSettings::get().effects) return;
         if (!loaded) {
             init();
         }

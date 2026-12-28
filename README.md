@@ -13,7 +13,7 @@ Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is
 
 These design previews use sample icons and a fictional game. Launchiine displays your installed icons and available covers. [Light](docs/screenshots/grid-light.png) and [Dark](docs/screenshots/grid-dark.png) are also included.
 
-[Install](#install-a-test-build) · [Controls](#controls) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
+[Install](#install-a-test-build) · [Controls](#controls) · [Quick menu](#quick-menu) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
 
 ## Install a test build
 
@@ -47,14 +47,42 @@ A packaged beta ZIP may already contain these paths under `wiiu/`. Check the con
 | Start game or open folder | A or tap the selected icon | A |
 | Back, leave search or cancel | B or the back tab | B |
 | Open Launchiine settings | ZL | B on the main grid |
+| Quick menu | ZR or ZL → Quick menu | B on the main grid → Quick menu |
 | Previous or next page | L or R | − or + |
 | Move a title or edit a folder | Y | 2 |
 | Swap grid and details | X or the GamePad corner button | 1 |
-| Search | + | Use the GamePad or another supported controller |
+| Search | + | B on the main grid → Quick menu → Search library |
 | Switch user | − or tap the Mii | B on the main grid → Users |
 | System HOME Menu | HOME | HOME |
 
 When a Wii Remote points at the TV while it shows details, pressing A first brings the grid to the TV. In a dialog, point at the desired row. Use **Next** and **Previous** for long lists.
+
+## Quick menu
+
+Press **ZR** from the grid, a folder or a search. With a Wii Remote, press **B** on the main grid and choose **Quick menu**. The main settings still open with **ZL**.
+
+| Quick menu in Midnight | Menu preferences in Retro 90s |
+| --- | --- |
+| ![Preview of favorites, recent launches and page jump commands](docs/themes/midnight-quick.png) | ![Preview of button hints, sound, animation and history controls](docs/themes/retro90s-quick.png) |
+
+- **Favorites** holds up to 60 games, demos or homebrew apps. Highlight an icon and choose **Add to favorites**. To start a favorite, select it, check the title ID and storage location, then choose **Start**. A favorite is a shortcut in this list. It uses no extra grid slot and leaves the original icon in its folder.
+- **Recent launches** lists the last 12 distinct launch requests made through Launchiine, newest first. A request can still fail after the system takes over. System apps are excluded.
+- **Missing** means a saved ID is absent from the current scan. Wait for the USB drive and choose **Check again**. A favorite can also be removed here. Removing it leaves installed files and saves alone.
+- **Jump to page** shows the current page and the first icon on each destination page. Longer grids are grouped into ranges of six pages. For an instant jump, tap a dot at the top of the grid or point at it on the TV and press **A**. Both methods select the first icon on the page without starting it.
+- **Search library** opens the software keyboard for the controller in use. For a Wii Remote this leaves **− / +** available for turning pages.
+
+### Menu preferences
+
+Open **Quick menu → Menu preferences**. Changes apply immediately and are shared by everyone using the card.
+
+| Setting | Behavior |
+| --- | --- |
+| Button hints | **Auto** shows shortcuts for about four seconds after input at 60 fps. Press again in preferences to cycle through **Always**, **Off** and **Auto**. The row follows the active grid and the last controller. Tap a visible action on the GamePad or point and press A on the TV. Tapping **Pages** opens the page chooser. |
+| Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on. |
+| Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles. Theme previews and system animations are unchanged. |
+| Recent launches | **Clear recent launches** empties the list. Turning it off clears the list and stops recording new entries. Both ask for confirmation. Last selection for startup, system activity and favorites remain separate. |
+
+The hint row yields to folders, searches, dialogs, update notices and messages. If it has faded, move the selection or tap unused space to bring it back. Physical shortcuts work with hints off. Settings and favorites stay in `quick-settings.txt`. If a save fails, check free space and card access. A malformed or newer settings file is left untouched. Move it aside with the console powered off to try the defaults.
 
 ## Organize and launch games
 
@@ -71,7 +99,7 @@ When a Wii Remote points at the TV while it shows details, pressing A first brin
 
 | ZL menu | What it does |
 | --- | --- |
-| Game updates | Compares separate installed patch versions with Nintendo's regional version list. Look for the source and age of the list. **Check now** bypasses the six-hour cache. **Review games** compares versions. An offline or incomplete list can miss updates. Use the original menu for installation. |
+| Library and layout → Game updates | Compares separate installed patch versions with Nintendo's regional version list. Look for the source and age of the list. **Check now** bypasses the six-hour cache. **Review games** compares versions. An offline or incomplete list can miss updates. Use the original menu for installation. |
 | System apps | Opens System Settings, controller pairing and detected applets such as Download Management. Availability varies by region and service. |
 | Users | Shows the current and default users and switches between existing users. With no default, the picker normally appears once per boot. Account creation and default changes use the original menu. |
 | Original Wii U Menu | Requests a one-time return using the matching helper. See [recovery](#return-to-the-original-menu). |
@@ -112,8 +140,8 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 
 | Purpose | Files |
 | --- | --- |
-| Preferences | `folders.txt`, `grid-order.txt`, `theme.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
-| Recovery and session state | `restore-men.txt`, `accountChosen.txt`, and any `.tmp` or `.prev` theme or grid-order files left during a save |
+| Preferences | `quick-settings.txt`, `folders.txt`, `grid-order.txt`, `theme.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
+| Recovery and session state | `restore-men.txt`, `accountChosen.txt`, and any `.tmp` or `.prev` theme, quick-settings or grid-order files left during a save |
 | Rebuildable data | `names.txt`, `icons.bin`, `updates.txt`, `gamedb8.txt`, `covers/*.lcv`, `covers/missing.txt` |
 | Optional catalogs | `wiiutdb.zip`, `wiitdb.zip` |
 | Custom font | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |
@@ -145,7 +173,7 @@ See the [test plan](docs/usb-startup.md) for individual suites, private library 
 
 ## Report a problem
 
-Include the build commit, firmware and Aroma version, exact steps, selected theme, first and final USB counts, and whether the same game works in the original menu. A photo of the diagnostics screen helps. For a freeze, include the last log lines if available.
+Include the build commit, firmware and Aroma version, exact steps, controller, grid screen, hint mode, selected theme, first and final USB counts, and whether the same game works in the original menu. A photo of the diagnostics screen helps. For a freeze, include the last log lines if available.
 
 The launcher tries the Aroma logging module first. Its fallback can send UDP logs on port 4405. On macOS, use `nc -klu 4405` on the same trusted network and press Control-C to stop. A clean build with `make VERBOSE=1` adds per-title details and a render heartbeat. Redact account, title and device information before sharing logs. Keep private console dumps, exports and caches out of issues and pull requests.
 

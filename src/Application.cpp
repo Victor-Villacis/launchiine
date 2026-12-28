@@ -15,6 +15,7 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  ****************************************************************************/
 #include "Application.h"
+#include "game/QuickSettings.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
 #include "gui/WPadInput.h"
@@ -81,8 +82,8 @@ Application::Application()
     }
     Sounds::init();
     bgMusic->SetLoop(true);
+    bgMusic->SetVolume(QuickSettings::get().music ? 50 : 0);
     bgMusic->Play();
-    bgMusic->SetVolume(50);
 
     ProcUIInit(OSSavesDone_ReadyToRelease);
 }
@@ -175,10 +176,10 @@ bool Application::procUI() {
 
                 if (mainWindow == nullptr) {
                     DEBUG_FUNCTION_LINE("Initialize main window");
-                    mainWindow            = new MainWindow(LAYOUT_WIDTH, LAYOUT_HEIGHT);
-                    mainWindow->stopMusic = [this] {
+                    mainWindow                  = new MainWindow(LAYOUT_WIDTH, LAYOUT_HEIGHT);
+                    mainWindow->setMusicEnabled = [this](bool enabled) {
                         if (bgMusic) {
-                            bgMusic->SetVolume(0);
+                            bgMusic->SetVolume(enabled ? 50 : 0);
                         }
                     };
                 }

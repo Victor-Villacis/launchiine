@@ -75,7 +75,7 @@ function plain(dark) {
       dark ? '#7a91b2' : '#a7c1dc', alpha(0.05 + random() * 0.19)));
 }
 
-export function gridPreview(id) {
+export function gridPreview(id, showHints = true) {
   const illustrated = id === 'midnight' || id === 'retro90s';
   const arcade = id === 'retro90s', light = id === 'light';
   const art = controls(illustrated ? id : 'midnight');
@@ -104,7 +104,47 @@ export function gridPreview(id) {
       draw('swapButton', 1228, 46) + draw('buttonBadge', 1260, 82) + type(1253, 89, 'X', 20);
     image += draw('userFrame', 74, 64) + circle(74, 43, 17, accent) + rect(45, 67, 58, 29, accent, 14);
   }
+  if (!showHints) return image;
+  const keys = [['A', 'Start'], ['Y', 'Organize'], ['+', 'Search'], ['ZL', 'Menu'], ['ZR', 'Quick'], ['X', 'Swap']];
+  const rim = illustrated ? accent : '#8293a8';
+  const cap = light ? '#edf2fa' : arcade ? '#351f57' : illustrated ? '#102a4b' : '#383c43';
+  image += rect(184, 628, 912, 52, panel, arcade ? 10 : 26, stroke(rim, 2));
+  for (const [i, [key, action]] of keys.entries()) {
+    const width = key.length === 1 ? 34 : 43;
+    const x = 640 + (i - 2.5) * 148 - (action.length * 11 + 8) / 2;
+    image += rect(x - width / 2, 638, width, 32, cap, 16, stroke(illustrated ? (arcade ? '#ab71a9' : '#3b799d') : '#8599ad', 1.5)) +
+      type(x, 661, key, key.length === 1 ? 19 : 16, illustrated ? accent : ink, 'text-anchor="middle"') +
+      type(x + width / 2 + 7, 661, action, 19, ink);
+  }
   return image;
+}
+
+// Documentation only. Use the same 1.5x skins and six-row layout as ListMenuFrame.
+export function quickPreview(id, preferences) {
+  const art = controls(id);
+  const ink = id === 'retro90s' ? '#fff3da' : '#f5fbff';
+  const label = (y, text, size) => type(640, y, text, size, ink, 'text-anchor="middle"');
+  const rows = preferences
+    ? ['Button hints   ·   Auto', 'Menu music   ·   On', 'Sound effects   ·   On', 'Grid animation   ·   On', 'Recent launches   ·   On', 'Clear recent launches']
+    : ['Favorites   (8)', 'Recent launches   (12)', 'Add to favorites', 'Jump to page   ·   3 / 9', 'Search library', 'Menu preferences'];
+  let image = gridPreview(id, false) + rect(0, 0, 1280, 720, '#282e34', 0, alpha(0.47));
+  // Clip the top and bottom panel textures as the PNG renderer would.
+  const panel = (name, y, height) => {
+    const { w, h, body } = art[name];
+    const mask = rect(0, 0, w, h, 'white');
+    const svg = '<defs><clipPath id="' + name + '">' + mask + '</clipPath></defs>' +
+      '<g clip-path="url(#' + name + ')">' + body + '</g>';
+    return group(svg, 'translate(320 ' + y + ') scale(' + (2 / 3) + ' ' + (height / h) + ')');
+  };
+  image += panel('dialogMid', 88, 568) + panel('dialogTop', 25, 64) + panel('dialogBottom', 655, 40);
+  image += label(67, preferences ? 'Menu preferences' : 'Quick menu', 30);
+  image += label(124, preferences ? 'Applies to all users of this SD card' : 'Orbit Run', 22);
+  rows.forEach((text, i) => {
+    const y = 143 + 76 * i;
+    image += at(art.dialogRow.body, 360, y, 2 / 3) + label(y + 41, text, 29);
+  });
+  image += at(art.dialogBack.body, 360, 615, 2 / 3) + label(653, 'Back', 29);
+  return image + at(art.dialogSelect.body, 348, 131, 2 / 3);
 }
 
 function jacket() {

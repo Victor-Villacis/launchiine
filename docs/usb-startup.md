@@ -34,6 +34,8 @@ CXX=clang++ tests/run.sh
 CXX=clang++ tests/run.sh threaded
 ```
 
+The `quick_menu` suite exercises hit regions, fade timing, invalid samples, layout changes and page targets up to 1,999 simulated entries. The `quick_actions` suite runs the launcher callbacks against simulated input, title lookup and launch endpoints. The `quick_settings` suite uses an in-memory filesystem to check opt-out, full lists, interrupted saves, size limits and invalid data.
+
 The `runtime` suite checks thread creation failures, deferred destruction, mesh alignment, recent-frame statistics, directory races and asset renames. Its file tests are confined to a temporary directory. The default suite also runs the real loader, picker logic, catalog index, metadata worker, ZIP parser, menu commands, update badges, launch adapter and menu restoration logic against synthetic inputs. The [component guide](architecture.md) maps each change to a focused test. It includes delayed USB reports, cancellation, missing files, offline restart, corrupt caches, duplicate title IDs, cross-folder searches and navigation through 700 entries. The threaded suite tests concurrent loading, version updates and catalog cancellation using ThreadSanitizer.
 
 The Build workflow also runs the real codec tests. With the libgd development headers installed, run `tests/run.sh covers` for real palette PNG decoding, JPEG front cropping and RGB565 cache checks. To compare a private library offline, pipe tab-separated GameTDB keys and display names to `tests/run.sh catalog /absolute/path/wiiutdb.zip /absolute/path/wiitdb.zip`. The comparison reports aggregate counts. Keep the catalog archives and personal exports outside the repository.
@@ -53,6 +55,14 @@ These tests cannot verify drive electronics, GPU memory, controller events, real
 7. Start a known-working game while discovery is running and return with HOME. Repeat after discovery ends. Check that the helper can reopen the original menu and that existing folders survive a reboot.
 8. If an original-menu handoff fails, check for `wiiu/launchiine/restore-men.txt` and `men.rpx.launchiine-off` alongside the menu. Never overwrite either menu file. Keep any pre-existing versions separate. The helper accepts only a matching file pair in one environment and keeps the marker on an I/O failure.
 9. If the menu hangs or regresses, power down fully before handling the SD. Rename the test `wiiu/environments/aroma/men.rpx` and remove the test helper from the active plugins folder. Restore any pre-existing versions. Leave games, saves and the USB filesystem alone.
+
+### Quick menu checks on the console
+
+1. Wait for the first usable grid. Check the hint strip on Light, Dark, Midnight and Retro 90s. Test Auto, Always and Off. Check for clipping on the GamePad and TV and verify that folder bars, update text and dialogs have priority.
+2. Alternate GamePad, Pro or Classic Controller and Wii Remote. Swap the screens with **X** or **1**. Verify the labels, tap targets and TV pointer. A tap after the strip fades should only wake it. Test **B → Quick menu → Search library** with the Remote. Keep **− / +** for paging.
+3. Use the top dots and **ZR → Jump to page** on the first and last pages and in a folder or search. Compare page labels and selection while USB titles arrive. A changed target should require another selection. A page jump should never launch anything.
+4. Favorite a known working title and a homebrew app. Launch through their detail screens and check recent order on return. Verify delayed favorites can be rechecked. Cancel a clear request, then clear or disable history and check that favorites and last focus survive a reboot.
+5. Switch music, sound effects and grid animation independently. Check persistence, page snapping, input response and the recent-frame diagnostics before and after. Record the controller, screen, preference and title count if behavior differs.
 
 ### Theme checks on the console
 

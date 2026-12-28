@@ -17,10 +17,12 @@
 #include "common/common.h"
 #include "game/Folders.h"
 #include "game/GridOrder.h"
+#include "game/QuickSettings.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
 #include "game/Updates.h"
 #include "gui/GameIcon.h"
+#include "gui/PageDots.h"
 #include "resources/Resources.h"
 #include "utils/logger.h"
 #include <algorithm>
@@ -522,6 +524,13 @@ void GuiIconGrid::setFilter(const std::string &filter) {
     setSelectedGame(isSearching() ? layout.choose(0) : layout.choose(selectedGame, beforeSearch));
 }
 
+void GuiIconGrid::jumpTo(uint64_t id) {
+    if (layout.offset(id) < 0) return;
+    setSelectedGame(id);
+    currentLeftPosition = targetLeftPosition = -curPage * PAGE_STRIDE;
+    bUpdatePositions                         = true;
+}
+
 void GuiIconGrid::setSelectedGame(uint64_t idx) {
     //! Only update the two affected icons, even with hundreds of games.
     std::lock_guard<std::recursive_mutex> guard(containerMutex);
@@ -631,6 +640,10 @@ void GuiIconGrid::OnLaunchClick(GuiButton *button, const GuiController *controll
     if ((trigger == &buttonATrigger) && (controller->chan & (GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5)) && controller->data.validPointer) {
         return;
     }
+    activateSelection();
+}
+
+void GuiIconGrid::activateSelection() {
     uint64_t titleId = getSelectedGame();
     //! Ignore events from the previous page, folder or filter while the view changes.
     if (bUpdatePositions || currentLeftPosition != -curPage * PAGE_STRIDE || !layout.onPage(titleId, curPage)) {
@@ -652,13 +665,6 @@ void GuiIconGrid::OnLaunchClick(GuiButton *button, const GuiController *controll
         DEBUG_FUNCTION_LINE("Tried to launch %s (%016llX)", it->second->info->name.c_str(), titleId);
     }
     gameLaunchClicked(this, titleId);
-}
-
-
-void GuiIconGrid::OnGameButtonPointedOn(GuiButton *button, const GuiController *controller) {
-}
-
-void GuiIconGrid::OnGameButtonPointedOff(GuiButton *button, const GuiController *controller) {
 }
 
 void GuiIconGrid::OnGameButtonClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
@@ -700,8 +706,6 @@ void GuiIconGrid::OnGameTitleAdded(gameInfo *info) {
     button->setTrigger(&touchTrigger);
     button->setTrigger(&wpadTouchTrigger);
     button->clicked.connect(this, &GuiIconGrid::OnGameButtonClick);
-    button->pointedOn.connect(this, &GuiIconGrid::OnGameButtonPointedOn);
-    button->pointedOff.connect(this, &GuiIconGrid::OnGameButtonPointedOff);
 
     GameInfoContainer *container = new GameInfoContainer(button, image, info);
     container->refreshNames();
@@ -780,7 +784,8 @@ void GuiIconGrid::process() {
         folderTintFor = currentFolder;
     }
     float tintTarget = currentFolder != 0 ? (Theme::illustrated() ? 0.18f : 0.35f) : 0.0f;
-    if (folderTintAlpha < tintTarget) {
+    if (!QuickSettings::get().motion) folderTintAlpha = tintTarget;
+    else if (folderTintAlpha < tintTarget) {
         folderTintAlpha = std::min(tintTarget, folderTintAlpha + 0.035f);
     } else if (folderTintAlpha > tintTarget) {
         folderTintAlpha = std::max(tintTarget, folderTintAlpha - 0.035f);
@@ -902,6 +907,7 @@ void GuiIconGrid::updateButtonPositions() {
     }
 
     targetLeftPosition = -curPage * PAGE_STRIDE;
+    if (!QuickSettings::get().motion) currentLeftPosition = targetLeftPosition;
 
     if ((uint32_t) curPage < (pages - 1)) {
         arrowRightButton.setVisible(true);
@@ -973,7 +979,7 @@ void GuiIconGrid::draw(CVideo *pVideo) {
     //! the BG needs to be rendered to stencil
     pVideo->setStencilRender(true);
     backgroundImage->draw(pVideo);
-    if (!Theme::illustrated()) {
+    if (!Theme::illustrated() && QuickSettings::get().motion) {
         particleBgImage.draw(pVideo);
     }
     //! drawn with the BG, where depth writes are off; with depth on this full screen
@@ -1024,13 +1030,10 @@ void GuiIconGrid::drawPageDots(CVideo *pVideo) {
     if (pageCount <= 1) {
         return;
     }
-    //! Keep dots between the corner buttons even with many pages.
-    constexpr float POS_Y = 334.0f;
-    const float spacing   = std::min(32.0f, getWidth() * 0.75f / (pageCount - 1));
-    const float first     = -0.5f * (pageCount - 1) * spacing;
+    const PageDots dots(pageCount, getWidth());
     for (uint32_t i = 0; i < pageCount; i++) {
         GuiImage *dot = i == (uint32_t) curPage ? pageDotActive : pageDot;
-        dot->setPosition(first + i * spacing, POS_Y);
+        dot->setPosition(dots.x(i), PageDots::Y);
         dot->draw(pVideo);
     }
 }

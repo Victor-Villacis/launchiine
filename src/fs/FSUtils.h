@@ -5,8 +5,11 @@
 #include <wut_types.h>
 
 class FSUtils {
+    static constexpr uint32_t MAX_FILE_BYTES = 64 * 1024 * 1024;
+
 public:
-    static int32_t LoadFileToMem(const char *filepath, uint8_t **inbuffer, uint32_t *size);
+    // A caller can lower the 64 MiB ceiling before the DMA buffer is allocated.
+    static int32_t LoadFileToMem(const char *filepath, uint8_t **inbuffer, uint32_t *size, uint32_t maxBytes = MAX_FILE_BYTES);
 
     static int32_t CreateSubfolder(const char *fullpath);
 

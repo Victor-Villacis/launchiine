@@ -32,6 +32,12 @@ public:
 
     virtual ~GuiIconGrid();
 
+    uint32_t pageCount() const override { return layout.pageCount(); }
+    bool canShowHints() override {
+        return selectedGame && selectedSlot >= 0 && !messageShown && !noticeShown && !folderBarVisible && !isSearching() && !currentFolder;
+    }
+    void activateSelection() override;
+    void jumpTo(uint64_t id) override;
     void setSelectedGame(uint64_t idx);
 
     uint64_t getSelectedGame(void);
@@ -176,10 +182,6 @@ private:
     void OnLaunchClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
 
     void OnGameButtonClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnGameButtonPointedOn(GuiButton *button, const GuiController *controller);
-
-    void OnGameButtonPointedOff(GuiButton *button, const GuiController *controller);
 
     void updateButtonPositions();
 

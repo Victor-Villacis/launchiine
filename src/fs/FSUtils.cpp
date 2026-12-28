@@ -1,6 +1,7 @@
 #include "fs/FSUtils.h"
 #include "fs/FileIO.h"
 #include "utils/logger.h"
+#include <algorithm>
 #include <coreinit/filesystem.h>
 #include <fcntl.h>
 #include <malloc.h>
@@ -8,8 +9,8 @@
 #include <string.h>
 #include <unistd.h>
 
-int32_t FSUtils::LoadFileToMem(const char *filepath, uint8_t **inbuffer, uint32_t *size) {
-    //! always initialze input
+int32_t FSUtils::LoadFileToMem(const char *filepath, uint8_t **inbuffer, uint32_t *size, uint32_t maxBytes) {
+    //! Always initialize outputs on failure.
     *inbuffer = nullptr;
     if (size)
         *size = 0;
@@ -19,7 +20,7 @@ int32_t FSUtils::LoadFileToMem(const char *filepath, uint8_t **inbuffer, uint32_
         return -1;
 
     off_t end = lseek(iFd, 0, SEEK_END);
-    if (end <= 0 || end > 64 * 1024 * 1024 || lseek(iFd, 0, SEEK_SET) != 0) {
+    if (end <= 0 || static_cast<uint64_t>(end) > std::min(maxBytes, MAX_FILE_BYTES) || lseek(iFd, 0, SEEK_SET) != 0) {
         close(iFd);
         return -2;
     }

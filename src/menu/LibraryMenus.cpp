@@ -43,10 +43,6 @@ namespace {
     }
 } // namespace
 
-void MainWindow::returnToSettings() {
-    OnSettingsButtonClicked(nullptr);
-}
-
 std::string MainWindow::gridLabel(uint64_t id) {
     if (Folders::isFolder(id)) return Folders::folderName(id);
     const auto *game = gameList.getGameInfo(id);
@@ -56,7 +52,7 @@ std::string MainWindow::gridLabel(uint64_t id) {
 
 void MainWindow::openLibraryTools() {
     MenuActions menu;
-    menu.back         = [this] { returnToSettings(); };
+    menu.back         = [this] { openSettings(); };
     auto *grid        = activeGrid();
     const auto folder = grid->getCurrentFolder();
     menu.detail       = gameList.usbStatus().summary();
@@ -71,6 +67,7 @@ void MainWindow::openLibraryTools() {
     std::string db = GameDb::busy() ? "Checking GameTDB" : "Refresh GameTDB";
     db += "  (" + std::to_string(catalog.matched()) + "/" + std::to_string(catalog.size()) + ")";
     menu.add(db, [this] { requestCatalogRefresh(); });
+    menu.add("Game updates", [this] { openUpdates(); });
     menu.add("Diagnostics", [this] { openDiagnostics(); });
     openListMenu("Library and layout", std::move(menu));
 }
@@ -211,7 +208,7 @@ void MainWindow::openApplets() {
     using TitleLauncher::Applet;
     const auto titles = gameList.snapshot();
     MenuActions menu;
-    menu.back = [this] { returnToSettings(); };
+    menu.back = [this] { openSettings(); };
     menu.add("System Settings", [this] { openSystemSettings(); });
     menu.add("Pair controllers", [] { SYSSwitchToSyncControllerOnHBM(); });
     for (auto applet : {Applet::Downloads, Applet::Friends, Applet::Browser, Applet::Miiverse, Applet::EShop, Applet::TVii}) {
@@ -238,7 +235,7 @@ void MainWindow::openUpdates() {
     auto snapshot   = Updates::snapshot();
     const auto scan = gameList.usbStatus();
     MenuActions menu;
-    menu.back   = [this] { returnToSettings(); };
+    menu.back   = [this] { openLibraryTools(); };
     menu.detail = statusLabel(snapshot);
     if (scan.scanFailed() || scan.latestGames < scan.seenGames) menu.hint = "Library scan may be incomplete";
     else if (!scan.finished)
@@ -309,7 +306,7 @@ void MainWindow::openUpdateDetail(uint64_t id) {
 
 void MainWindow::openUsers() {
     MenuActions menu;
-    menu.back           = [this] { returnToSettings(); };
+    menu.back           = [this] { openSettings(); };
     const auto current  = Accounts::currentSlot();
     const auto primary  = Accounts::defaultSlot();
     const auto accounts = Accounts::list();

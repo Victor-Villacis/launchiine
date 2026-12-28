@@ -8,6 +8,8 @@ The next milestone is a hardware trial with the paired menu and helper.
 
 ## Ready for console validation
 
+- Use **ZR** or **ZL → Quick menu** for favorites, recent launches, page jumps and search. Game update checks now live under **Library and layout**.
+- Switch controller hints, music, effects, grid motion and recent history in **Menu preferences**. Tap a visible hint or a page dot on the active grid.
 - Shared icon geometry, lower startup memory use, background catalog streaming and foreground recovery.
 - Frame timing, cover activity and USB startup diagnostics. Follow the [hardware checklist](docs/usb-startup.md#diagnostics-on-the-console).
 - Midnight and Retro 90s artwork, four-way theme picker and sample grid and game details.
