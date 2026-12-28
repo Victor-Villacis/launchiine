@@ -23,7 +23,7 @@ See the [desktop beta guide](docs/desktop.md) for startup, account and return be
 
 **Keep Classic and change the other screen.** Flick the right stick left or right for game details, a [living plaza or a cover gallery](docs/plaza.md). Flick up or choose **ZL → Library and layout → Change view** to save your choice. You can also put visitors behind the grid. Choose **Plaza setup** in the same menu for the original visitors, eight arcade heroes, both groups or [your own artwork](docs/plaza.md#choose-who-walks-around-the-plaza). Existing profiles keep the original visitors.
 
-**Make the plaza yours.** In the offline [Plaza Studio](docs/plaza.md#plaza-studio), choose Classic, Market Day, Sky Islands or Lantern Lane. Pick up to eight of the 48 characters and turn motion on or off. Save the whole scene in one file. You can also choose a scene on the console with **Plaza setup → Scene** and keep the built-in visitors. Download the optional **plaza-studio** artifact from a successful Build or pick one of the [six ready-made sets](extras/plaza/README.md).
+**Make the plaza yours.** In the offline [Plaza Studio](docs/plaza.md#plaza-studio), choose Classic, Market Day, Sky Islands or Lantern Lane. Pick up to eight of the 48 characters and turn motion on or off. **Save pack** creates a single losslessly compressed file when that saves space. Use **How to use → Save compatible pack** for an older launcher. You can also choose a scene on the console with **Plaza setup → Scene** and keep the built-in visitors. Download the matching optional **plaza-studio** ZIP from a release or successful Build. It includes [six ready-made sets](extras/plaza/README.md). The standard update leaves your lineup alone.
 
 | Midnight · Rows | Retro 90s · Covers |
 | --- | --- |

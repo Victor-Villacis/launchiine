@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 using namespace Plaza;
@@ -72,6 +73,19 @@ static Bytes sceneExample(unsigned count, uint8_t world, uint8_t still) {
     return v;
 }
 
+// Build LPR3 independently from a raw LPR2 fixture. Only sprite bytes are compressed.
+static Bytes compact(const Bytes &raw, int level = Z_DEFAULT_COMPRESSION) {
+    assert(raw.size() >= 16 && raw[3] == '2');
+    auto length = compressBound(raw.size() - 16);
+    Bytes encoded(16 + length);
+    std::memcpy(encoded.data(), raw.data(), 16);
+    encoded[3]       = '3';
+    const int result = compress2(encoded.data() + 16, &length, raw.data() + 16, raw.size() - 16, level);
+    assert(result == Z_OK);
+    encoded.resize(16 + length);
+    return encoded;
+}
+
 static ResidentPack takeCopy(const Bytes &v) {
     auto *p = static_cast<uint8_t *>(std::malloc(v.size()));
     assert(p);
@@ -86,12 +100,17 @@ static void sceneValidation() {
         assert(!classic.world && !classic.still);
         for (uint8_t world = 0; world < 4; ++world) {
             for (uint8_t still = 0; still < 2; ++still) {
-                auto pack = takeCopy(sceneExample(n, world, still));
+                const auto raw   = sceneExample(n, world, still);
+                auto pack        = takeCopy(raw);
+                const auto small = takeCopy(compact(raw));
                 if (!n || n > 8) {
                     assert(!pack.count && !pack.world && !pack.still && !pack.bytes);
+                    assert(!small.count && !small.world && !small.still && !small.bytes);
                     continue;
                 }
                 assert(pack.count == n && pack.world == world && pack.still == bool(still));
+                assert(small.count == n && small.world == world && small.still == bool(still));
+                assert(!std::memcmp(small.bytes.get(), raw.data(), raw.size()) && !small.image(n));
                 for (unsigned i = 0; i < n; ++i) {
                     assert(!std::memcmp(pack.image(i), classic.image(i), ResidentPack::IMAGE_BYTES));
                 }
@@ -140,6 +159,50 @@ static void sceneValidation() {
     reject(bytes);
 }
 
+static void compactValidation() {
+    const auto raw  = sceneExample(1, 2, 1);
+    const auto good = compact(raw);
+    assert(ResidentPack::validate(good.data(), good.size()) == 1);
+    for (size_t i = 0; i < good.size(); ++i) assert(!ResidentPack::validate(good.data(), i));
+    const auto reject = [](const Bytes &v) {
+        const auto pack = takeCopy(v);
+        assert(!pack.bytes && !pack.count && !pack.image(0) && !pack.world && !pack.still);
+    };
+    // Scene flags, image layout and visible pixels stay mandatory with a matching CRC.
+    for (auto index : {12u, 13u, 14u, 15u, 18u, 28u, 37u}) {
+        auto invalid   = raw;
+        invalid[index] = index == 37 ? 0 : 0xff;
+        finish(invalid);
+        reject(compact(invalid));
+    }
+    const size_t corrupt[] = {3, 4, 7, 8, 12, 13, 16, good.size() - 1};
+    for (auto i : corrupt) {
+        auto bad = good;
+        bad[i] ^= 1;
+        reject(bad);
+    }
+    reject(compact(raw, Z_NO_COMPRESSION)); // Expansion relative to this count, below the global file limit.
+    auto trailing = good;
+    trailing.push_back(0);
+    reject(trailing);
+    auto joined = good;
+    joined.insert(joined.end(), good.begin() + 16, good.end());
+    reject(joined);
+
+    // The CRC covers the exact original bytes. Reject valid streams with an
+    // additional byte or a missing transparent byte, even at maximum capacity.
+    for (auto count : {1u, 8u}) {
+        auto invalid = sceneExample(count, 3, 0);
+        invalid.push_back(0);
+        reject(compact(invalid));
+        invalid.resize(invalid.size() - 2);
+        reject(compact(invalid));
+    }
+    auto tooMany = sceneExample(8, 2, 1);
+    put(tooMany.data() + 4, 1);
+    reject(compact(tooMany));
+}
+
 static void validation() {
     assert(!ResidentPack::validate(nullptr, 12));
     for (unsigned n = 0; n <= 9; ++n) {
@@ -182,41 +245,59 @@ static void studioPacks() {
             const auto *it = pack.image(i);
             assert(images.emplace(it, it + ResidentPack::IMAGE_BYTES).second);
         }
+        auto raw = sceneExample(8, 1, 0);
+        for (unsigned i = 0; i < 8; ++i) {
+            std::memcpy(raw.data() + 16 + i * ResidentPack::IMAGE_BYTES, pack.image(i), ResidentPack::IMAGE_BYTES);
+        }
+        finish(raw);
+        const auto encoded = compact(raw);
+        const auto decoded = takeCopy(encoded);
+        assert(encoded.size() < raw.size() && decoded.count == 8);
+        assert(!std::memcmp(decoded.bytes.get(), raw.data(), raw.size()));
         bytes.back() ^= 1;
         assert(!ResidentPack::validate(bytes.data(), bytes.size()));
     }
 }
 
-static void loader() {
-    for (auto n : {0u, 1u, 3u, 8u, 9u}) {
-        file = n ? example(n) : Bytes{};
-        if (n == 8) file = sceneExample(n, 3, 1);
-        const unsigned before = reads;
-        ResidentLoader loader;
-        assert(loader.status() == PackStatus::Unused && !loader.get().image(0));
-        blocked = true;
+static void loadOnce(Bytes input, unsigned n, unsigned world = 0, bool still = false) {
+    file                  = std::move(input);
+    const unsigned before = reads;
+    ResidentLoader loader;
+    assert(loader.status() == PackStatus::Unused && !loader.get().image(0));
+    blocked = true;
+    loader.poll();
+    assert(loader.status() == PackStatus::Loading);
+    for (int i = 0; i < 50; i++) loader.poll();
+    blocked        = false;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (loader.status() == PackStatus::Loading && std::chrono::steady_clock::now() < end) {
         loader.poll();
-        assert(loader.status() == PackStatus::Loading);
-        for (int i = 0; i < 50; i++) loader.poll();
-        blocked        = false;
-        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (loader.status() == PackStatus::Loading && std::chrono::steady_clock::now() < end) {
-            loader.poll();
-            std::this_thread::yield();
-        }
-        if (n && n <= 8) {
-            assert(loader.status() == PackStatus::Ready && loader.get().count == n);
-            for (unsigned i = 0; i < n; ++i) assert(loader.get().image(i)[18] == 42 + i);
-            assert(!loader.get().image(n));
-            loader.releaseBytes();
-            assert(!loader.get().image(0) && loader.get().count == n);
-            assert(loader.get().world == (n == 8 ? 3u : 0u) && loader.get().still == (n == 8));
-        } else
-            assert(loader.status() == PackStatus::Unavailable);
-        for (int i = 0; i < 600; ++i) loader.poll();
-        assert(reads == before + 1);
+        std::this_thread::yield();
     }
-    file              = example(1);
+    if (n) {
+        assert(loader.status() == PackStatus::Ready && loader.get().count == n);
+        for (unsigned i = 0; i < n; ++i) assert(loader.get().image(i)[18] == 42 + i);
+        assert(!loader.get().image(n));
+        loader.releaseBytes();
+        assert(!loader.get().image(0) && loader.get().count == n);
+        assert(loader.get().world == world && loader.get().still == still);
+    } else
+        assert(loader.status() == PackStatus::Unavailable);
+    for (int i = 0; i < 600; ++i) loader.poll();
+    assert(reads == before + 1);
+}
+
+static void loader() {
+    loadOnce({}, 0);
+    loadOnce(example(1), 1);
+    loadOnce(example(3), 3);
+    loadOnce(sceneExample(8, 3, 1), 8, 3, true);
+    loadOnce(compact(sceneExample(8, 2, 1)), 8, 2, true);
+    loadOnce(example(9), 0);
+    auto truncated = compact(sceneExample(1, 1, 0));
+    truncated.pop_back();
+    loadOnce(std::move(truncated), 0);
+    file              = compact(sceneExample(8, 1, 0));
     const auto before = reads.load();
     {
         ResidentLoader closing;
@@ -284,12 +365,14 @@ static void switcher() {
 int main(int argc, char **argv) {
     validation();
     sceneValidation();
+    compactValidation();
     studioPacks();
     loader();
     switcher();
-    if (argc == 2) {
-        const auto v = readPack(argv[1]);
-        assert(ResidentPack::validate(v.data(), v.size()));
+    for (int i = 1; i < argc; ++i) {
+        const auto v    = readPack(argv[i]);
+        const auto pack = takeCopy(v);
+        assert(pack.count && pack.image(pack.count - 1));
     }
-    std::cout << "Residents PASS (LPR1 and LPR2, six Studio packs, bounds, async ownership, 600 idle frames, fallback, allocation failures and cast changes)\n";
+    std::cout << "Residents PASS (LPR1, LPR2, LPR3, six Studio packs, bounds, async ownership, 600 idle frames, fallback, allocation failures and cast changes)\n";
 }

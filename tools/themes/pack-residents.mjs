@@ -10,19 +10,21 @@ import {
 import { randomUUID } from 'node:crypto';
 import { basename, dirname, join, resolve } from 'node:path';
 import { crc32 } from 'node:zlib';
+import { compactPack, pack } from '../../extras/plaza/studio/pack.mjs';
 
-const usage = 'Usage: node tools/themes/pack-residents.mjs [--force] --output residents.lpr [--] PNG [PNG ...] (1–8 files)';
+const usage = 'Usage: node tools/themes/pack-residents.mjs [--force] [--compact] --output residents.lpr [--] PNG [PNG ...] (1–8 files)';
 const signature = Buffer.from('89504e470d0a1a0a', 'hex');
 const tgaHeader = Buffer.from('000002000000000000000000400060002028', 'hex');
 const pixelBytes = 64 * 96 * 4;
 const maxBytes = 16 * 1024 * 1024;
 
 function argumentsFor(args) {
-  let output, force = false, pathsOnly = false;
+  let output, force = false, compact = false, pathsOnly = false;
   const inputs = [];
   for (let i = 0; i < args.length; ++i) {
     const arg = args[i];
     if (!pathsOnly && arg === '--') pathsOnly = true;
+    else if (!pathsOnly && arg === '--compact' && !compact) compact = true;
     else if (!pathsOnly && arg === '--force' && !force) force = true;
     else if (!pathsOnly && arg === '--output' && !output) {
       output = args[++i];
@@ -32,7 +34,7 @@ function argumentsFor(args) {
   }
   if (!output || !inputs.length || inputs.length > 8) throw new Error(usage);
   const dest = resolve(output);
-  return { output: join(realpathSync(dirname(dest)), basename(dest)), inputs, force };
+  return { output: join(realpathSync(dirname(dest)), basename(dest)), inputs, force, compact };
 }
 
 // Validate the container before invoking the decoder. In particular, libpng
@@ -102,22 +104,19 @@ function render(filename, current) {
   return Buffer.concat([tgaHeader, result.stdout]);
 }
 
-function pack({ inputs, output, force }) {
+async function build({ inputs, output, force, compact }) {
   const current = lstatSync(output, { throwIfNoEntry: false });
   if (current && !current.isFile()) throw new Error('Output must be a regular file, not a link or directory');
   if (current && !force) throw new Error('Output exists. Use --force to replace it');
-  const payload = Buffer.concat(inputs.map(file => {
+  const images = inputs.map(file => {
     try { return render(file, current); }
     catch (error) { throw new Error(JSON.stringify(file) + ' — ' + error.message); }
-  }));
-  const header = Buffer.alloc(12);
-  header.write('LPR1');
-  header.writeUInt32BE(inputs.length, 4);
-  header.writeUInt32BE(crc32(payload), 8);
+  });
+  const bytes = compact ? await compactPack(images) : pack(images);
   const temporary = join(dirname(output), '.residents-' + randomUUID() + '.tmp');
   const fd = openSync(temporary, 'wx', 0o600);
   try {
-    try { writeFileSync(fd, Buffer.concat([header, payload])); }
+    try { writeFileSync(fd, bytes); }
     finally { closeSync(fd); }
     if (force) renameSync(temporary, output);
     else linkSync(temporary, output); // atomic no-clobber publication on the Mac
@@ -128,7 +127,7 @@ function pack({ inputs, output, force }) {
 }
 
 try {
-  pack(argumentsFor(process.argv.slice(2)));
+  await build(argumentsFor(process.argv.slice(2)));
 } catch (error) {
   console.error(error.message);
   process.exitCode = 1;

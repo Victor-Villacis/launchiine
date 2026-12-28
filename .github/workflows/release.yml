@@ -5,6 +5,7 @@ name: Release
 # - men.rpx
 # - launchiine_helper.wps (brings launchiine back after opening the original Wii U Menu)
 # - launchiine-<tag>.zip, laid out like the SD card (wiiu/environments/aroma/men.rpx and plugins/)
+# - plaza-studio-<tag>.zip, the optional offline editor and six compressed packs
 # The release text is taken from release-notes.md.
 on:
   push:
@@ -29,6 +30,14 @@ jobs:
       - name: Validate the release tag against the updater
         run: |
           python3 -B -c 'import os, sys; from tools.prepare_update import TAG; sys.exit(0 if TAG.fullmatch(os.environ["TAG"]) else "Expected a tag like v1.2.3")'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify and package optional Plaza Studio separately
+        run: |
+          bash tests/ship_plaza.sh "$RUNNER_TEMP/plaza"
+          (cd "$RUNNER_TEMP/plaza" && zip -q -X -r "$GITHUB_WORKSPACE/plaza-studio-${TAG}.zip" .)
+          unzip -tq "plaza-studio-${TAG}.zip"
       - name: Build men.rpx
         run: |
           docker build . -t builder
@@ -56,3 +65,4 @@ jobs:
             men.rpx
             helper_plugin/launchiine_helper.wps
             launchiine-${{ env.TAG }}.zip
+            plaza-studio-${{ env.TAG }}.zip

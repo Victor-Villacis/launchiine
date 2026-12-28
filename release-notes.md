@@ -1,5 +1,11 @@
 **Launchiine beta for Aroma** builds on [Maschell’s original project](https://github.com/wiiu-env/launchiine) and the [vbarros22 continuation](https://github.com/vbarros22/launchiine).
 
+## Optional Plaza Studio
+
+- Download the separate `plaza-studio-<version>.zip` for this build and open `Plaza Studio.html` on your computer. Mix up to eight residents, choose a scene and turn motion on or off. The ZIP includes six ready-made sets.
+- Save smaller packs with lossless compression. Keep using older packs without conversion. For earlier launchers choose **How to use → Save compatible pack**. Select Classic with motion on first if the older build only reads LPR1.
+- Only your chosen `residents.lpr` belongs under `wiiu/launchiine/`. The normal launcher update preserves this file.
+
 ## System apps and faster switching beta
 
 - Find Mii Maker and other detected system titles under **ZL → System apps**. Open the original Wii U Menu once for Wii channels, the profile Mii, WaraWara Plaza or physical discs.

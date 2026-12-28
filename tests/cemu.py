@@ -399,6 +399,23 @@ def check_lifecycle(log, count):
     print("Lifecycle PASS for two simulated returns, refusal, cancellation and test-driven menu exit.")
 
 
+def pack_settings(path):
+    """Read only the header. The loader checks image data and the decoded CRC."""
+    if not path.is_file():
+        raise ValueError("Missing custom pack fixture")
+    with path.open("rb") as stream:
+        meta = stream.read(16)
+    if len(meta) < 12 or not 1 <= int.from_bytes(meta[4:8], "big") <= 8:
+        raise ValueError("Invalid custom pack header")
+    if meta[:4] == b"LPR1":
+        return WORLDS["courtyard"], 0
+    # LPR3 compresses only the image records. Scene flags stay in the clear.
+    if (meta[:4] not in (b"LPR2", b"LPR3") or len(meta) != 16 or
+            meta[12] > 3 or meta[13] > 1 or any(meta[14:16])):
+        raise ValueError("Invalid custom pack scene settings")
+    return meta[12] + 1, meta[13]
+
+
 def verify(args):
     portable = args.root / "portable"
     log = (portable / "log.txt").read_text(errors="replace")
@@ -455,6 +472,7 @@ def verify(args):
     if mode != "off" and not recovery:
         expected += (f"View ready mode={PLAZA[mode]} motion={int(getattr(args, 'motion', False))}",)
     cast = getattr(args, "residents", "visitors")
+    world = WORLDS[getattr(args, "world", "auto")]
     failed = "Plaza residents unavailable=" in log
     if recovery and ("Plaza residents ready=" in log or failed):
         raise ValueError("Decorative cast appeared in recovery")
@@ -466,19 +484,15 @@ def verify(args):
         expected += (f"Plaza residents {action}={RESIDENTS[cast]}",)
         if fallback and "Plaza residents ready=3" in log:
             raise ValueError("Invalid pack was activated")
+        if cast == "custom" and not fallback:
+            packed_world, still = pack_settings(prefs / "residents.lpr")
+            world = world or packed_world
+            states = re.findall(r"Plaza residents ready=3 still=(\d+)\b", log)
+            if not states or any(value != str(still) for value in states):
+                raise ValueError("Plaza residents ready=3 missing or incorrect still flag")
     if recovery and ("Plaza world ready=" in log or "Plaza prop ready=" in log):
         raise ValueError("World appeared in recovery")
     if not recovery and mode in ("both", "companion"):
-        world = WORLDS[getattr(args, "world", "auto")]
-        custom = prefs / "residents.lpr"
-        if cast == "custom" and not failed and custom.is_file():
-            with custom.open("rb") as stream:
-                meta = stream.read(16)
-            if meta.startswith(b"LPR2"):
-                if len(meta) != 16 or meta[12] > 3 or meta[13] > 1:
-                    raise ValueError("Invalid LPR2 fixture")
-                world = world or meta[12] + 1
-                expected += (f"Plaza residents ready=3 still={meta[13]}",)
         # Older packs and built-in casts default to the original courtyard.
         world = world or WORLDS["courtyard"]
         expected += (f"Plaza world ready={world}",)

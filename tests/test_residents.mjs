@@ -5,7 +5,7 @@ import { linkSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { crc32 } from 'node:zlib';
+import { crc32, inflateSync } from 'node:zlib';
 
 const cli = fileURLToPath(new URL('../tools/themes/pack-residents.mjs', import.meta.url));
 const root = mkdtempSync(join(tmpdir(), 'launchiine-residents-'));
@@ -74,6 +74,11 @@ try {
     assert.equal(pixel(second, 46, 89), 0xff3311ff);
     assert.equal(pixel(second, 47, 89) & 255, 0);
   }
+  run(['--compact', '--output', 'small.lpr', '--', wide, tall, wide, tall, wide, tall, wide, tall]);
+  const compact = readFileSync(file('small.lpr'));
+  assert.equal(compact.toString('ascii', 0, 4), 'LPR3');
+  assert.deepEqual(inflateSync(compact.subarray(16)), eight.subarray(12));
+  run(['--compact', '--compact', ...force, wide], /Usage/);
   run([], /Usage/);
   run(force, /Usage/);
   run([...force, ...Array(9).fill(wide)], /Usage/);

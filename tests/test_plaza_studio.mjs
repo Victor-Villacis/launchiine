@@ -5,9 +5,9 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { expand, identify } from '../extras/plaza/studio/inventory.mjs';
+import { identify } from '../extras/plaza/studio/inventory.mjs';
 import { crc32, deflateSync } from 'node:zlib';
-import { decode64, pack, unpack } from '../extras/plaza/studio/pack.mjs';
+import { decode64, expand, pack, unpack } from '../extras/plaza/studio/pack.mjs';
 
 // Exercise the fallback even on hosts that ship Uint8Array.fromBase64.
 function checkBase64() {
