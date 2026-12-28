@@ -11,6 +11,8 @@ python3 -B tests/test_cemu.py
 python3 tests/cemu.py prepare "$HOME/Launchiine-test-317" --rpx ./men.rpx
 ```
 
+For timing comparisons, add `--single-window` to prepare and verify if opening both host windows causes long pauses. This changes only the disposable profile's `open_pad` setting. The launcher still renders both surfaces. Keep the host window count the same when comparing builds. Repeat with the default profile to inspect the actual TV and GamePad views together.
+
 1. Use a separate copy of Cemu with [portable mode support](https://github.com/cemu-project/Cemu/blob/v2.6/src/gui/CemuApp.cpp). On macOS put the copy of `Cemu.app` inside the new folder alongside `portable` and `launch`. Keep your normal Cemu app and profile separate.
 2. Use an offline test environment. The script disables emulator update checks and Discord presence, but it does not block network access. The menu can still try to fetch version lists and GameTDB records. The offline test expects these requests to fail.
 3. Launch the wrapped executable from that copy. For macOS use the commands below. Confirm that the MLC path and log are inside the test directory. Stop if Cemu uses a different profile. Other platforms need a portable build with the same folder layout.
@@ -21,6 +23,28 @@ trial="$HOME/Launchiine-test-317"
 ```
 
 The wrapper gives the original RPX a synthetic title ID and a [Cemu profile](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/GameProfile/GameProfile.cpp) with the single-core recompiler. The wrapper is excluded from the grid. The test also enables the hint strip and seeds the last selection. The default test starts without the audio engine. Normal Wii U builds start with menu music and effects on.
+
+## Offline library workload
+
+Use a separate fresh profile for this opt-in test. Only the instrumented build has a driver. It requires the synthetic wrapper ID and `cemu-library.test` marker. Keep it off consoles and out of release packages.
+
+Build a [private index](library-builder.md) with at least six installer entries for paging. The edition test uses the US Wii U record `AMKE01` with its 2014 release year, four local players, racing genre and Nintendo publisher. The script copies the index and adds generated covers, an emulator index and an inert seven-byte file. Fixture 013 carries a synthetic digital Super NES product code. The fixture contains no installer directories. If the index includes private inventory names, keep the entire profile local.
+
+```sh
+make -j4 CEMU_LIBRARY=1
+trial="$HOME/Launchiine-library-300"
+python3 -B tests/cemu.py prepare "$trial" --rpx ./cemu-library.rpx \
+    --library-index "$HOME/Downloads/library-v1.tsv" --count 300 --fast --audio both
+# Add a separate portable Cemu copy and block network access as described above.
+"$trial/Cemu.app/Contents/MacOS/Cemu" -m "$trial/portable/mlc01" -g "$trial/launch/code/men.rpx"
+python3 -B tests/verify_library.py "$trial/portable/log.txt"
+```
+
+Use `--full --count 300` on the verifier for the reference snapshot with 13,039 rows, 139 installers and 300 additional synthetic games. Adjust `--count` for the target library size. Repeat in fresh folders with 500 and 1,000 synthetic titles. At 1,000 titles the fixture adds 9,998 metadata-only rows. Confirm the log reports `Emulator index entries=10001` for the 10,000 file entries plus one installed game. To compare repeat opens, relaunch the same portable profile after the first successful run and preserve each log separately. A run must begin with an empty wishlist. A successful run removes the wish it added.
+
+The test drives bound menu actions and supplies deterministic queries directly. It exercises all three scopes, paging, package absence, wishlist edits, a filtered jump, spelling correction, five combined facets, a local cover upload and cancellation. It checks that a live fixture offers Start and that offline entries cannot start. It never invokes a title launch or automates the software keyboard. The driver then checks platform and collection filters, platform fallback artwork, a missing file, the installed Virtual Console route, profile cancellation and the Aroma control guide. These checks run after the search frame sample. Cemu has no live Aroma plugin backend or actual emulator app in this profile. The driver requests a clean RPX exit.
+
+`Offline index` measures reading, parsing and binding on the worker. `Universal results` measures each worker search in microseconds. Neither includes waiting for the next display frame. `Search frames` reports the most recent 300 frame intervals and the 95th percentile of CPU work. Include outliers and distinguish initial JIT compilation, later runs and console testing. For the ordinary build, continue using `tests/cemu.py verify`, which rejects this workload.
 
 ## Search and typefaces
 
@@ -41,6 +65,29 @@ The verifier checks the saved preferences, selected font in the log, scans and i
 Use the Covers example above with a fresh directory and add `--grid-on-tv` to both prepare and verify. Check for the library on the TV and the selected poster and details on the GamePad. Launch the wrapped RPX a second time using the same profile. Verify again with the same arguments. Confirm that the log reports 315 cached icons, zero rejected records, a shared byte count and the menu's first-frame and first-scan times. Check that both displays agree on the selected result.
 
 Cold and warm describe the generated menu cache. Cemu's own shader cache, host scheduling and startup time are independent. Never infer real USB startup time from these measurements. Use the [console checklist](usb-startup.md#system-shortcuts-and-switching) for physical controls and game launches.
+
+## Measure frame pacing and foreground returns
+
+Build with `make CEMU_LIFECYCLE=1` in the development toolchain. This produces `cemu-lifecycle.rpx` with its own object directory. It cannot be built with a release tag or another workload. Keep it in an isolated emulator profile. Never distribute it as the menu. For a fresh test directory, run the following from the repository root.
+
+```sh
+trial="$HOME/Launchiine-lifecycle-181"
+options=(--lifecycle --count 181 --layout classic --fast --audio both)
+python3 -B tests/cemu.py prepare "$trial" --rpx ./cemu-lifecycle.rpx "${options[@]}"
+# Add a separate portable Cemu copy and use the offline launch procedure above.
+# Wait for the test RPX to exit before stopping the emulator.
+python3 -B tests/cemu.py verify "$trial" "${options[@]}"
+# Run the same RPX again with the same profile, then verify the warm cache.
+python3 -B tests/cemu.py verify "$trial" "${options[@]}" --warm
+```
+
+Use 30–1,000 Classic or Covers entries. Add `--plaza companion --motion` to the options array for an animated TV plaza. Other values are `off`, `background`, `both` and `gallery`. Use the same options to prepare and verify. The gallery profile supplies numbered posters.
+
+For the plaza use `--plaza both --residents heroes --motion` or replace `heroes` with `mixed`. The lifecycle driver opens Plaza setup and its Scene submenu, checks the saved choices and backs out without modifying preferences. Use `--world market`, `--world sky`, `--world night` or `--world courtyard` on both prepare and verify to test an explicit override. By default a companion plaza follows an LPR2 or compressed LPR3 pack, including its still flag. Try a pack with a different scene to check override priority. For `--residents custom`, put a [local pack](plaza.md#build-a-custom-pack-on-a-computer) under `portable/sdcard/wiiu/launchiine/residents.lpr` in the temporary profile before opening Cemu. To test missing or damaged artwork, use `--expect-pack-fallback` as well. Validation requires the corresponding ready or fallback log. Recovery must skip the custom pack entirely. Check both displays visually. The [plaza guide](plaza.md) explains the portrait fallback. The driver samples 60 idle intervals, 60 while navigating and 80 while opening and closing Quick menu and Settings. Each phase reports elapsed-time FPS, P95, peak, intervals over 20 ms and pre-VSync work. Compare repeated cold and warm runs on the same host. Short samples are sensitive to a single stall. The longer 999-title stress test also requires ten 300-interval samples.
+
+[Cemu 2.6's manual switch](https://github.com/cemu-project/Cemu/blob/v2.6/src/Cafe/OS/libs/sysapp/sysapp.cpp#L627-L655) queues a simulated foreground transition. It exercises the menu's actual ProcUI handling twice, once on the grid and once with Quick menu open. The test checks that the selection, dialog and input guard survive. It then injects one missing-title refusal, checks Retry, presses Back, crosses both edges on three rows, cycles the three views, opens and cancels the view chooser, verifies the selection and requests a normal exit from the render loop. The verifier requires both display enables after each release, stopped workers, completed application destruction and a zero process exit. It rejects duplicate voice frees, stalled audio shutdown and any unexpected launch preparation. It does not measure audible output, physical input latency, native HOME or the OS decision after a real launch request.
+
+The macOS Cemu 2.6 build can abort during a direct switch from a second test RPX before the menu executes. If the stack shows `OSLauncherThread → gui_notifyGameLoaded → MainWindow::RecreateMenu` with an AppKit main-thread exception, keep that result as a failed cross-title test. A separate process reopening the same profile checks persistence only. It cannot establish a smooth game-to-menu handoff.
 
 ## Exercise the audio callback
 
@@ -117,7 +164,7 @@ The profile contains 999 distinct full-size icons and 999 synthetic covers. It e
 
 During the ten rounds the driver sends GamePad X, ZL, ZR and B through the normal menu update path. Selection jumps and query changes use the launcher's own actions. It never presses Start, requests a handoff or simulates a physical controller or software keyboard.
 
-The verifier checks CPU and startup evidence, all 24 measured sorts, 400 alternating screen changes, 40 dialog cycles, 200 jumps, 80 query changes, consistent focus, stable settled resource reference counts, more disk hits than the 48-cover capacity and every timing sample. It rejects a partial run even when every cached ID is present. The first opening includes decoding the panel. Compare subsequent opens separately. Each 300-frame window measures work before VSync, including the driver. Compare the 16,667 µs and 20,000 µs counts across windows. Keep P95 and P99 per window. Averaging percentiles does not recover a session percentile. The startup probe ages out of the ring before round one is sampled. Image and sound reference counts cover the resource manager. They cannot detect every possible leak in libgui, Cemu or a GPU driver.
+The verifier checks CPU and startup evidence, all 24 measured sorts, 400 alternating screen changes, 40 dialog cycles, 200 jumps, 80 query changes, consistent focus, stable settled resource reference counts, more disk hits than the 48-cover capacity and every timing sample. It rejects a partial run even when every cached ID is present. The first opening includes decoding the panel. Compare subsequent opens separately. Each 300-frame window measures work before VSync, including the driver. Compare the 16,667 µs and 20,000 µs counts across windows. Keep P95 and P99 per window. Averaging percentiles does not recover a session percentile. The startup probe ages out of the ring before round one is sampled. Image counts cover resource manager references. Sound counts cover occupied effect slots, including custom effects. The music loop is separate. They cannot detect every possible leak in libgui, Cemu or a GPU driver.
 
 ## Repeat with the ordinary beta
 

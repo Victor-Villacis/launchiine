@@ -18,8 +18,22 @@ jobs:
       - name: Check Cemu test profiles and log validation
         run: |
           python3 -B tests/test_cemu.py
+          python3 -B tests/test_build_library.py
+          python3 -B tests/test_build_emulators.py
+          python3 -B tests/test_verify_library.py
           python3 -B tests/test_prepare_update.py
           python3 -B tests/test_prepare_rollback.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check the offline plaza picker and prepare optional art
+        run: |
+          bash tests/ship_plaza.sh "$RUNNER_TEMP/plaza"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plaza-studio
+          path: ${{ runner.temp }}/plaza
+          if-no-files-found: error
       - name: Test discovery, menu actions, picker, catalog, launches and menu restoration
         run: CXX=clang++ tests/run.sh
       - name: Exercise real PNG and JPEG decoding with generated artwork

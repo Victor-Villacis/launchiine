@@ -1,9 +1,51 @@
 #pragma once
 
+#include <cstdint>
+
+// KPAD occasionally has no new reading. Retain a held button across brief
+// gaps without replaying its press, then require a fresh baseline after a
+// dropout, reconnection or extension change.
+class WirelessSamples {
+public:
+    void disconnect() { *this = {}; }
+    bool changed(int type) const { return extension != type; }
+
+    bool missing() {
+        pressed = released = 0;
+        if (misses < LIMIT) ++misses;
+        if (misses == LIMIT) held = 0;
+        return misses == LIMIT;
+    }
+
+    void read(int type, uint32_t buttons) {
+        const bool reset = changed(type) || misses == LIMIT;
+        pressed          = reset ? 0 : buttons & ~held;
+        released         = reset ? 0 : held & ~buttons;
+        extension        = type;
+        held             = buttons;
+        misses           = 0;
+    }
+
+    static bool validPosition(int valid, float x, float y) {
+        return (valid == 1 || valid == 2) && x >= -1.0f && x <= 1.0f && y >= -1.0f && y <= 1.0f;
+    }
+
+    uint32_t held = 0, pressed = 0, released = 0;
+
+private:
+    static constexpr int LIMIT = 3;
+    int extension              = -1;
+    int misses                 = 0;
+};
+
+#ifdef __WIIU__
 #include "system/Controllers.h"
 #include <gui/GuiController.h>
 #include <padscore/kpad.h>
 #include <padscore/wpad.h>
+
+// Exported by the pinned WUT import library before its header declared it.
+extern "C" void KPADEnableDPD(KPADChan channel);
 
 /**
  * Wireless controllers: Wii Remote (alone or with Nunchuk), Classic Controller (Pro) and
@@ -19,59 +61,47 @@
 class WPadInput : public GuiController {
 public:
     explicit WPadInput(int32_t channel)
-        : GuiController(channel) {
-        memset(&kpadData, 0, sizeof(kpadData));
-    }
+        : GuiController(channel) { hidePointer(); }
 
     bool update(int32_t width, int32_t height) override {
         lastData  = data;
         auto chan = (WPADChan) (chanIdx - 1); // CHANNEL_2..5 -> WPAD_CHAN_0..3
-
         WPADExtensionType type;
         if (WPADProbe(chan, &type) != 0) {
             Controllers::disconnect(chanIdx - 1);
-            //! disconnected: release everything
-            heldButtons    = 0;
-            data.buttons_h = data.buttons_d = data.buttons_r = 0;
-            data.validPointer                                = false;
-            data.x = data.y = OFF_SCREEN;
+            samples.disconnect();
+            remote = false;
+            data   = {};
+            hidePointer();
             return false;
         }
 
-        const auto previousType = kpadData.extensionType;
-        if (KPADRead(chan, &kpadData, 1) > 0) {
-            // A Classic Controller can be attached without unpairing the Remote.
-            if (previousType != kpadData.extensionType) Controllers::disconnect(chanIdx - 1);
-            Controllers::observeCharging(chanIdx - 1, kpadData.extensionType == WPAD_EXT_PRO_CONTROLLER && kpadData.pro.charging == 1);
-            heldButtons = mapButtons(kpadData);
-            remote      = kpadData.extensionType != WPAD_EXT_CLASSIC && kpadData.extensionType != WPAD_EXT_MPLUS_CLASSIC &&
-                     kpadData.extensionType != WPAD_EXT_PRO_CONTROLLER;
-        }
-
-        //! pressed / released computed from the held state, so the stick directions work too
-        uint32_t previous = data.buttons_h;
-        data.buttons_h    = heldButtons;
-        data.buttons_d    = heldButtons & ~previous;
-        data.buttons_r    = previous & ~heldButtons;
-
-        bool pointing = kpadData.extensionType != WPAD_EXT_CLASSIC && kpadData.extensionType != WPAD_EXT_MPLUS_CLASSIC &&
-                        kpadData.extensionType != WPAD_EXT_PRO_CONTROLLER;
-        data.validPointer = pointing && (kpadData.posValid == 1 || kpadData.posValid == 2) &&
-                            kpadData.pos.x >= -1.0f && kpadData.pos.x <= 1.0f && kpadData.pos.y >= -1.0f && kpadData.pos.y <= 1.0f;
-        if (!data.validPointer) {
-            //! libgui clicks a button when A is pressed and (x, y) is inside it, even without a
-            //! valid pointer: keep it off the screen (the centre would click the middle icon)
-            data.x = OFF_SCREEN;
-            data.y = OFF_SCREEN;
+        KPADStatus status{};
+        if (KPADRead(chan, &status, 1) <= 0 || status.error != 0) {
+            if (samples.missing()) hidePointer();
         } else {
-            data.x = (width >> 1) * kpadData.pos.x;
-            data.y = (height >> 1) * (-kpadData.pos.y);
-            if (kpadData.angle.y > 0.0f) {
-                data.pointerAngle = (-kpadData.angle.x + 1.0f) * 0.5f * 180.0f;
+            remote = status.extensionType == WPAD_EXT_CORE || status.extensionType == WPAD_EXT_MPLUS ||
+                     status.extensionType == WPAD_EXT_NUNCHUK || status.extensionType == WPAD_EXT_MPLUS_NUNCHUK;
+            if (samples.changed(status.extensionType)) {
+                // Attaching a Classic Controller does not unpair the Remote.
+                Controllers::disconnect(chanIdx - 1);
+                lastData.validPointer = false;
+                if (remote) KPADEnableDPD(chan);
+            }
+            Controllers::observeCharging(chanIdx - 1, status.extensionType == WPAD_EXT_PRO_CONTROLLER && status.pro.charging == 1);
+            samples.read(status.extensionType, mapButtons(status));
+            if (remote && WirelessSamples::validPosition(status.posValid, status.pos.x, status.pos.y)) {
+                data.validPointer = true;
+                data.x            = (width >> 1) * status.pos.x;
+                data.y            = (height >> 1) * (-status.pos.y);
+                data.pointerAngle = status.angle.y > 0.0f ? (1.0f - status.angle.x) * 90.0f : (status.angle.x - 1.0f) * 90.0f;
             } else {
-                data.pointerAngle = (kpadData.angle.x + 1.0f) * 0.5f * 180.0f - 180.0f;
+                hidePointer();
             }
         }
+        data.buttons_h = samples.held;
+        data.buttons_d = samples.pressed;
+        data.buttons_r = samples.released;
         return true;
     }
 
@@ -83,6 +113,13 @@ public:
     }
 
 private:
+    void hidePointer() {
+        // libgui can hit-test x/y even without a valid pointer.
+        data.validPointer = false;
+        data.x = data.y   = OFF_SCREEN;
+        data.pointerAngle = 0.0f;
+    }
+
     struct Mapping {
         uint32_t from;
         uint32_t to;
@@ -158,7 +195,10 @@ private:
                 };
                 return map(status.classic.hold, table);
             }
-            default: {
+            case WPAD_EXT_CORE:
+            case WPAD_EXT_MPLUS:
+            case WPAD_EXT_NUNCHUK:
+            case WPAD_EXT_MPLUS_NUNCHUK: {
                 //! Wii Remote held upright, like in the Wii U Menu
                 static const Mapping remote[] = {
                         {WPAD_BUTTON_UP, GuiTrigger::BUTTON_UP},
@@ -185,10 +225,12 @@ private:
                 }
                 return result;
             }
+            default:
+                return 0;
         }
     }
 
-    KPADStatus kpadData;
-    uint32_t heldButtons = 0;
-    bool remote          = false;
+    WirelessSamples samples;
+    bool remote = false;
 };
+#endif

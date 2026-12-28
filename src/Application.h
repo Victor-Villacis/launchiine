@@ -22,6 +22,7 @@
 
 // forward declaration
 class FreeTypeGX;
+class GuiSound;
 
 class Application {
 public:
@@ -35,7 +36,7 @@ private:
     void loadMusic();
     void startMenuAudio();
     bool audioPending = false;
-    bool procUI();
+    bool procUI(int64_t &acquiredAt);
     void executeThread();
     int64_t startedAt    = 0;
     bool exitApplication = false;

@@ -1,0 +1,86 @@
+[
+  {
+    "id": "town",
+    "title": "Market Square",
+    "characters": [
+      { "name": "Head Chef", "url": "https://gobkit.com/freebies/human015/HeadChef.glb", "sha256": "f8613d34aa04cc0c7555ce7cb8eb9ea257ee58983e6c61b0f66c17deadbc0931", "yaw": 17, "phase": 0.54 },
+      { "name": "Street Mime", "url": "https://gobkit.com/freebies/human015/StreetMime.glb", "sha256": "cf3a83ed99264ace3946da1e06a2e1f8b2ecdeb0db286b1253085563a952ca73", "yaw": -18, "phase": 0.03 },
+      { "name": "Flower Seller", "url": "https://gobkit.com/freebies/human026/FlowerSeller.glb", "sha256": "69228b3c9e1a2438412064300608903f462c4807611218041c76b5db919bef6f", "yaw": 25, "phase": 0.04 },
+      { "name": "Firefighter", "url": "https://gobkit.com/freebies/human015/Firefighter.glb", "sha256": "756b77f04e37f5fdafa318804bc67a9795019048673f469eb6026378c81a06a0", "yaw": -25, "phase": 0.57 },
+      { "name": "Schoolkid", "url": "https://gobkit.com/freebies/human001/Schoolkid.glb", "sha256": "547de960d832c80232b3249cc222d4e233c84c65fb011c59844caa1eb99dc654", "yaw": 18, "phase": 0.1 },
+      { "name": "Sunflower Grower", "url": "https://gobkit.com/freebies/human017/SunflowerGrower.glb", "sha256": "6a684e1a97a5db6284bb67934f9c3f9ef66dbf3ddb37416e190172f13291012a", "yaw": -16, "phase": 0.12 },
+      { "name": "Quest Granny", "url": "https://gobkit.com/freebies/human026/QuestGranny.glb", "sha256": "a7c620b4954df06bede8c166397e413bcb1dfd7ef6279c61179c7ceda5f6df6f", "yaw": 13, "phase": 0.6 },
+      { "name": "Pizzaiolo", "url": "https://gobkit.com/freebies/human021/Pizzaiolo.glb", "sha256": "356a1e2d269454c6c8d2c311df688085bf3affc1931b7098efb71adce0102a19", "yaw": -18, "phase": 0.58 }
+    ]
+  },
+  {
+    "id": "animals",
+    "title": "Pet Parade",
+    "characters": [
+      { "name": "Corgi", "url": "https://gobkit.com/freebies/animal/Corgi.glb", "sha256": "7137f257c72d7171ae5416dabf1df75b3b4ebfd5cab226354b14dc0ae720cf68", "yaw": -21, "phase": 0.6 },
+      { "name": "Penguin", "url": "https://gobkit.com/freebies/birds/Penguin.glb", "sha256": "1148c57f2332029904e6f7fb44f40c155ab7133345c0d3f7edd2e648ce2567de", "yaw": 23, "phase": 0.09 },
+      { "name": "Piglet", "url": "https://gobkit.com/freebies/animal005/Piglet.glb", "sha256": "ffc9b3c08f87d994d959f1fb034c1b555480724eff1cd6063585976796da18ec", "yaw": 12, "phase": 0.12 },
+      { "name": "Chick", "url": "https://gobkit.com/freebies/animal007/Chick.glb", "sha256": "c74b1e07f052eb4a75b959abe5691cdf937971c18bfc58fab36536a4abf7c090", "yaw": -30, "phase": 0.1 },
+      { "name": "Lamb", "url": "https://gobkit.com/freebies/animal005/Lamb.glb", "sha256": "d15ac20bc56fcd35f16932759b7039cb279d70b6268e6330be9400e693cd3959", "yaw": 18, "phase": 0.52 },
+      { "name": "Macaw", "url": "https://gobkit.com/freebies/birds/Macaw.glb", "sha256": "4a8584e5d3ab846a316cbe4f7ef542e1e737cc3fbbe5027b23324d8abdcdbdf9", "yaw": -15, "phase": 0.3 },
+      { "name": "Highland Cow", "url": "https://gobkit.com/freebies/animal005/HighlandCow.glb", "sha256": "f96d28080bf8aaaf2bbaaed93af64096a5855979c9e1a633b725d29f97b31d4a", "yaw": 20, "phase": 0.61 },
+      { "name": "Duck", "url": "https://gobkit.com/freebies/animal/Duck.glb", "sha256": "aedcb23b37972eff284c63ba755663ec2f5e0d4ccafb9e04bb64c95a98853e60", "yaw": -19, "phase": 0.04 }
+    ]
+  },
+  {
+    "id": "kingdom",
+    "title": "Storybook Court",
+    "characters": [
+      { "name": "Crowned Princess", "url": "https://gobkit.com/freebies/human013/CrownedPrincess.glb", "sha256": "b2063c662ac99e4657d329ef1d9f62b02ba02bfe0f4997771bafae9e3282bfd9", "yaw": -13, "phase": 0.56 },
+      { "name": "Knight Captain", "url": "https://gobkit.com/freebies/human003/KnightCaptain.glb", "sha256": "a3fb68701f8e3b690a4fef50d4026e827c1ab990b0efa1deb301756a28aa9971", "yaw": 24, "phase": 0.2 },
+      { "name": "Court Jester", "url": "https://gobkit.com/freebies/human013/CourtJester.glb", "sha256": "23bb1eb7b4042003c5080b6f99be12cdf82a7aec0d0975d7b12d0fd8d3fd15d8", "yaw": 15, "phase": 0.12 },
+      { "name": "King", "url": "https://gobkit.com/freebies/human003/King.glb", "sha256": "6fdd630ccced51a1dfcc79f6ca997c9b1e792892684b3c76ae0643ff83a928ef", "yaw": -19, "phase": 0.58 },
+      { "name": "Lady Knight", "url": "https://gobkit.com/freebies/human013/LadyKnight.glb", "sha256": "2c52f5ba39ef938f9c9c985205a44cd38083d3faa0d113070735fd02cd9acd14", "yaw": 24, "phase": 0.53 },
+      { "name": "Royal Herald", "url": "https://gobkit.com/freebies/human013/RoyalHerald.glb", "sha256": "7097e6ce8e98b9d8ce7eb0dcf352fdb546a65de60ddf4ddae123ca6e1bbcc677", "yaw": -26, "phase": 0.56 },
+      { "name": "Archer", "url": "https://gobkit.com/freebies/human003/Archer.glb", "sha256": "492a39295a64be1cd6f26690da928bab02b9506613b933e05aa7bff94aefab00", "yaw": -22, "phase": 0.12 },
+      { "name": "Fairy Godmother", "url": "https://gobkit.com/freebies/human013/FairyGodmother.glb", "sha256": "57dd602e8e9ee8e6599470d0d02f643624fcf5ab19b141e1fb5bc9603be47928", "yaw": 23, "phase": 0.05 }
+    ]
+  },
+  {
+    "id": "festival",
+    "title": "Winter Festival",
+    "characters": [
+      { "name": "Nutcracker Busker", "url": "https://gobkit.com/freebies/human025/NutcrackerBusker.glb", "sha256": "26ea06c679c8de626dc7ae3c322bc1f5be3318c7b1616c1902e7ff48f8740b32", "yaw": 16, "phase": 0.53 },
+      { "name": "Rink Skater", "url": "https://gobkit.com/freebies/human025/RinkSkater.glb", "sha256": "f1d461b3bb0ba2f7bf64697ff1c34f4d0dc492c946df1566d90b7e97d16f8a68", "yaw": -17, "phase": 0.6 },
+      { "name": "Gingerbread Baker", "url": "https://gobkit.com/freebies/human025/GingerbreadBaker.glb", "sha256": "a556f054611d80cc569857c6e1d5e761ec7b4bd3b7d48e043151606b8499fa1c", "yaw": -18, "phase": 0.19 },
+      { "name": "Gift Pile Dad", "url": "https://gobkit.com/freebies/human025/GiftPileDad.glb", "sha256": "50f44508b490ba8b24c187486f2f4aee9dd9b5ebf22abfc7d90039f0532dac98", "yaw": 20, "phase": 0.5 },
+      { "name": "Market Caroler", "url": "https://gobkit.com/freebies/human025/MarketCaroler.glb", "sha256": "ba9f423ef3211933a272de3a3bd74dd9e09b4185c43f26ca86c0edd9c50b385b", "yaw": 13, "phase": 0.04 },
+      { "name": "Band Drummer", "url": "https://gobkit.com/freebies/human019/BandDrummer.glb", "sha256": "b4c0c123503c64159ed73ad9eeabea725c6acc96bf0969c3bc3835cc8addaf86", "yaw": -15, "phase": 0.09 },
+      { "name": "Cocoa Stall Girl", "url": "https://gobkit.com/freebies/human025/CocoaStallGirl.glb", "sha256": "9aadf0ed8e71cc225c88f0d522ddd8933911d48600e4805c032ff6f35ea16540", "yaw": 33, "phase": 0.51 },
+      { "name": "Pinwheel Girl", "url": "https://gobkit.com/freebies/human024/PinwheelGirl.glb", "sha256": "5ed1d4e4ea9809069cd2c713b3459fe7c5eb34c305ed74ad530870a8aedcef45", "yaw": -22, "phase": 0.48 }
+    ]
+  },
+  {
+    "id": "woodland",
+    "title": "Wild Trails",
+    "characters": [
+      { "name": "Fox", "url": "https://gobkit.com/freebies/animal006/Fox.glb", "sha256": "6b21cee3fbfc1c84510b020d9bc75e69a4f6401e7715109f25fdcce4fe10f6bf", "yaw": 15, "phase": 0.11 },
+      { "name": "Chinchilla", "url": "https://gobkit.com/freebies/animal008/Chinchilla.glb", "sha256": "b8570a48a444f42de9881ca9becac3c19a353263246ca861273e4fd94af4e110", "yaw": -15, "phase": 0.57 },
+      { "name": "Squirrel", "url": "https://gobkit.com/freebies/animal006/Squirrel.glb", "sha256": "3ab524a913649fb08cc1fc264173a21ea04363f6f89d0d128eaaaa1ed714676f", "yaw": 15, "phase": 0.01 },
+      { "name": "Barn Owl", "url": "https://gobkit.com/freebies/animal013/BarnOwl.glb", "sha256": "6219f98a1582cba03bcfa45cdd9971c8e740a56eb2d4c7f873a8a10f28796fdb", "yaw": -13, "phase": 0.07 },
+      { "name": "Lion", "url": "https://gobkit.com/freebies/animal006/Lion.glb", "sha256": "22f8b01f5b114857a6165fadc16fef38ae1e139fbd9c7abb0c95636fa4e2e06a", "yaw": 22, "phase": 0.02 },
+      { "name": "Hedgehog", "url": "https://gobkit.com/freebies/animal006/Hedgehog.glb", "sha256": "85ee10753e0b23b23a5a0b4cab8e764865f664a4e0845fdc1c7f41912158fcb9", "yaw": -24, "phase": 0.07 },
+      { "name": "Koala", "url": "https://gobkit.com/freebies/animal007/Koala.glb", "sha256": "41e008751c798c662560fc0da4711c1beb8a69d9ac515a72cb812020448f7f6c", "yaw": 16, "phase": 0.55 },
+      { "name": "Sea Otter", "url": "https://gobkit.com/freebies/animal007/SeaOtter.glb", "sha256": "27f54f879846af5ca48419da73a9e92e3b8c107b0cb0f0eabf8c89c99e99569f", "yaw": -19, "phase": 0.56 }
+    ]
+  },
+  {
+    "id": "arcade",
+    "title": "Fantasy Arcade",
+    "characters": [
+      { "name": "Dino Hood Kid", "url": "https://gobkit.com/freebies/human024/DinoHoodKid.glb", "sha256": "10c0dee7b287f383d5aebfab285d32771aabfa9f75fd2c5202b409702022bf56", "yaw": 24, "phase": 0.04 },
+      { "name": "Night Witch", "url": "https://gobkit.com/freebies/human011/NightWitch.glb", "sha256": "0138b80275b91f23e36e2301b09337e9819af7c40a541b83037385d3312e6e6f", "yaw": -12, "phase": 0.14 },
+      { "name": "Robo Cat Helper", "url": "https://gobkit.com/freebies/human018/RoboCatHelper.glb", "sha256": "f683ad0c75b8e860daeb4da1305c8c82888b9efb048e85022a6dd3f8f1be70f3", "yaw": 16, "phase": 0.58 },
+      { "name": "Pumpkin Scarecrow", "url": "https://gobkit.com/freebies/human011/PumpkinScarecrow.glb", "sha256": "9460ee05d7a6d6bb8099ad1d2c9cfac61096c587b94d8438c7515c68df9ff436", "yaw": -12, "phase": 0.09 },
+      { "name": "Tin Toy Robot", "url": "https://gobkit.com/freebies/human018/TinToyRobot.glb", "sha256": "0dd9ad53021de291a8605656e72fb7d16bf25c90827d1bdef66b7bc611360004", "yaw": 16, "phase": 0.29 },
+      { "name": "Potion Seller", "url": "https://gobkit.com/freebies/human026/PotionSeller.glb", "sha256": "724af70f56b12dd086c98e72edc37cbe9ac3266d8c9465ba7562896c1be1298b", "yaw": -18, "phase": 0.11 },
+      { "name": "Sheet Ghost", "url": "https://gobkit.com/freebies/human011/SheetGhost.glb", "sha256": "84bed2ccc76fe656dd5ec882dc7a54748573d846e41bfeda119c02b9b60bcb26", "yaw": 15, "phase": 0.17 },
+      { "name": "Vampire Countess", "url": "https://gobkit.com/freebies/human011/VampireCountess.glb", "sha256": "b750bffa8f00a98fc5845918a60d2bfc559e7dc33fa1f97b32f9d87daf8ab4fd", "yaw": -31, "phase": 0.12 }
+    ]
+  }
+]

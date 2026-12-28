@@ -1,0 +1,198 @@
+// Exercise production menu callbacks against a disposable SD-shaped tree.
+// All dispatches below are observed by a fake main window.
+#include "game/EmulatorLibrary.cpp"
+#include "game/GameDb.h"
+#include "menu/EmulatorBrowser.h"
+#include "menu/LibraryBrowser.h"
+#include "menu/MenuActions.h"
+#include <cassert>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#define DEBUG_FUNCTION_LINE(...) ((void) 0)
+#define _MAIN_WINDOW_H_
+using Action = MenuActions::Action;
+
+namespace GameDb {
+    bool get(const std::string &, Info &) { return false; }
+    std::shared_ptr<const Cover> peekCover(const std::string &) { return {}; }
+    std::shared_ptr<Cover> localPoster(const std::string &) { return {}; }
+} // namespace GameDb
+namespace FSUtils {
+    std::string fixture;
+    int LoadFileToMem(const char *, uint8_t **out, uint32_t *n, size_t limit) {
+        if (fixture.empty()) return -1;
+        assert(fixture.size() <= limit);
+        *n   = fixture.size();
+        *out = static_cast<uint8_t *>(std::malloc(*n));
+        std::memcpy(*out, fixture.data(), *n);
+        return *n;
+    }
+} // namespace FSUtils
+namespace TitleLauncher {
+    enum class Route { Homebrew,
+                       Missing };
+    struct Plan {
+        uint64_t id;
+        Route route;
+    };
+    Plan inspect(uint64_t id, bool valid) { return {id, valid ? Route::Homebrew : Route::Missing}; }
+} // namespace TitleLauncher
+struct Item {
+    uint64_t titleId;
+    std::string name, productCode, longName;
+    uint32_t appType = 0;
+    bool mcpInfo     = true;
+};
+const char *storageLabel(const Item &) { return "USB"; }
+struct MainWindow {
+    std::unique_ptr<LibraryBrowser> browser;
+    std::unique_ptr<EmulatorBrowser> emulators;
+    MenuActions menu;
+    std::string title, notice, libraryPrefill, lastKey;
+    int pendingKeyboardFrames = 0;
+    Action onFolderName, pending;
+    std::function<void(bool, const std::string &)> libraryKeyboard;
+    uint64_t requested = 0, installed = 0;
+    bool reject = false;
+    struct {
+        std::vector<Item *> rows;
+        const auto &snapshot() { return rows; }
+        size_t readyTitleCount() { return rows.size(); }
+        Item *getGameInfo(uint64_t id) {
+            for (auto *p : rows)
+                if (p->titleId == id) return p;
+            return nullptr;
+        }
+    } gameList;
+    struct {
+        std::string keyFor(uint64_t) { return {}; }
+    } catalog;
+    struct {
+        std::map<std::string, std::string> data;
+        void select() {}
+        std::string get(const std::string &k) { return data[k]; }
+        bool set(const std::string &k, const std::string &v) {
+            data[k] = v;
+            return true;
+        }
+    } gameProfiles;
+    struct List {
+        void setCover(uint16_t, uint16_t, const uint16_t *) {}
+    } list, *listMenu = &list;
+    void openEmulators(bool);
+    void openLibraryTools() {}
+    void openListMenu(std::string t, MenuActions m, int = 0) {
+        title = t;
+        menu  = std::move(m);
+    }
+    void showNotice(std::string t) { notice = t; }
+    void chooseControllerProfile(std::string key, std::string, Action) { lastKey = key; }
+    void checkControllerProfile(std::string key, Action start, Action) {
+        lastKey = key;
+        pending = start;
+    }
+    void OnGameLaunchSplashScreen(void *, uint64_t id) { installed = id; }
+    void dispatch(TitleLauncher::Plan plan, std::optional<int>, Action fail) {
+        if (reject) return fail();
+        requested = plan.id;
+    }
+    void pick(std::string prefix) {
+        for (size_t i = 0; i < menu.size(); ++i)
+            if (!menu.label(i).find(prefix)) {
+                auto action = menu.take(i);
+                menu        = {};
+                action();
+                return;
+            }
+        std::cerr << "Missing " << prefix << " in " << title << "\n";
+        assert(false);
+    }
+};
+void LibraryBrowser::stop() {}
+void LibraryBrowser::scopes() {}
+void LibraryBrowser::run(const std::string &, Action job, Action done, bool) {
+    job();
+    done();
+}
+void LibraryBrowser::message(const std::string &label, Action back) {
+    MenuActions m;
+    m.add("Return", back);
+    window.openListMenu(label, std::move(m));
+}
+#include "menu/EmulatorBrowser.cpp"
+
+int main() {
+    MainWindow w;
+    Item vc{0x0005000011223344ULL, "Console", "WUP-N-JABC", "Console"};
+    Item a{0x0005000F00000002ULL, "FCE Ultra GX"}, b{0x0005000F00000003ULL, "RetroArch"};
+    w.gameList.rows = {&vc, &a, &b};
+    w.openEmulators(false);
+    w.pick("Browse games");
+    w.pick("Console");
+    w.pick("Start installed game");
+    assert(w.installed == vc.titleId && !w.requested);
+    w.gameList.rows = {&a, &b};
+    w.openEmulators(false);
+    assert(w.title == "Emulator index unavailable");
+    const std::string body = "000000001234ABCD\tnes\tFile.nes\tExample\tSample\tPuzzle\t1993\t2\tFamily\tFCE Ultra GX\t7\n";
+    char header[48];
+    std::snprintf(header, sizeof(header), "LUE1\t1\t%08X\n", unsigned(crc32(0, reinterpret_cast<const Bytef *>(body.data()), body.size())));
+    FSUtils::fixture = header + body;
+    std::filesystem::create_directories("fs:/vol/external01/roms/nes");
+    const char *file = "fs:/vol/external01/roms/nes/File.nes";
+    std::ofstream(file) << "fixture";
+    w.gameProfiles.data["A:000000001234ABCD"] = "Unavailable";
+    w.openEmulators(false);
+    w.pick("Platform");
+    w.pick("NES");
+    w.pick("Preferred emulator");
+    w.pick("RetroArch");
+    assert(w.gameProfiles.data["P:nes"] == "RetroArch");
+    w.pick("Browse games");
+    w.pick("Example");
+    assert(w.menu.label(0).find("Open RetroArch") == 0);
+    w.pick("Open RetroArch");
+    assert(w.menu.label(0) == "Cancel");
+    w.pick("Cancel");
+    assert(!w.pending && !w.requested);
+    auto confirm = [&] {
+        w.pick("Open RetroArch");
+        w.pick("Open RetroArch");
+        assert(w.lastKey == "R:000000001234ABCD" && w.pending);
+    };
+    confirm();
+    std::ofstream(file) << "x";
+    w.pending();
+    assert(!w.requested);
+    w.pick("Return");
+    std::ofstream(file) << "fixture";
+    confirm();
+    b.name = "Different";
+    w.pending();
+    assert(!w.requested);
+    b.name = "RetroArch";
+    w.pick("Return");
+    confirm();
+    b.mcpInfo = false;
+    w.pending();
+    assert(!w.requested);
+    b.mcpInfo = true;
+    w.pick("Return");
+    confirm();
+    w.reject = true;
+    w.pending();
+    assert(!w.requested);
+    w.reject = false;
+    w.pick("Return");
+    assert(w.title == "Example");
+    w.pick("Preferred emulator");
+    w.pick("FCE Ultra GX");
+    assert(w.menu.label(0).find("Open FCE Ultra GX") == 0);
+    confirm();
+    w.pending();
+    assert(w.requested == b.titleId && w.installed == vc.titleId);
+    std::cout << "Emulator menu PASS for live VC, app preference order, cancel, changed files, stale apps, failed dispatch and confirmed handoff\n";
+}

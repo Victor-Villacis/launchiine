@@ -9,6 +9,10 @@ import re
 import shutil
 import struct
 import sys
+import zlib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import build_library
 
 MENU = 0x00050000FB000001
 FIRST = 0x00050000FA000001
@@ -51,7 +55,7 @@ def icon(index):
     return data
 
 
-def title(root, title_id, index=None):
+def title(root, title_id, index=None, virtual_console=False):
     for folder in ("meta", "code", "content"):
         (root / folder).mkdir(parents=True)
     if index is None:
@@ -60,25 +64,47 @@ def title(root, title_id, index=None):
         kind, binary = "80000000", "empty.rpx"
         label, product = f"Fixture {index:03d}", product_code(index)
         (root / "meta/iconTex.tga").write_bytes(icon(index))
+    code = "WUP-N-JZ13" if virtual_console else f"WUP-P-{product}"
     identifier = f"<title_id>{title_id:016x}</title_id>"
     (root / "code/app.xml").write_text(
         f"<app>{identifier}<title_version>0000</title_version><app_type>{kind}</app_type>"
         "<group_id>00000000</group_id><os_version>0000000000000000</os_version></app>")
     (root / "code/cos.xml").write_text(f"<app><argstr>{binary}</argstr></app>")
     (root / "meta/meta.xml").write_text(
-        f"<menu>{identifier}<product_code>WUP-P-{product}</product_code><title_version>0</title_version>"
+        f"<menu>{identifier}<product_code>{code}</product_code><title_version>0</title_version>"
         f"<region>2</region><longname_en>{label}</longname_en><shortname_en>{label}</shortname_en>"
         "<publisher_en>Launchiine test</publisher_en></menu>")
+
+
+RESIDENTS = {"visitors": 0, "heroes": 1, "mixed": 2, "custom": 3}
+WORLDS = {"auto": 0, "courtyard": 1, "market": 2, "sky": 3, "night": 4}
+PLAZA = {"off": 0, "background": 1, "companion": 2, "both": 3, "gallery": 4}
 
 
 def preferences(args):
     music, effects = AUDIO_MODES[args.audio]
     pin = getattr(args, "pin", "")
     fast = getattr(args, "fast", False)
+    mode = getattr(args, "plaza", "off")
+    motion = int(getattr(args, "motion", False))
+    cast = getattr(args, "residents", "visitors")
+    world = getattr(args, "world", "auto")
     version = 4 if fast else 3 if pin else 2 if args.layout != "classic" else 1
+    if mode != "off":
+        version = 5
+    if cast != "visitors":
+        version = 6
+    if world != "auto":
+        version = 7
     text = f"quick-v{version}\n"
     if version >= 2:
         text += f"layout={args.layout}\nfirst=favorites\n"
+    if mode != "off":
+        text += f"plaza={mode}\n"
+    if cast != "visitors":
+        text += f"residents={cast}\n"
+    if version == 7:
+        text += f"world={world}\n"
     if fast:
         text += "fast=1\n"
     if pin:
@@ -86,7 +112,7 @@ def preferences(args):
             raise ValueError("A pinned search needs 1–64 printable UTF-8 bytes")
         text += f"pin={pin}\n"
     stress = getattr(args, "stress", False)
-    text += f"hints=always\nmusic={music}\neffects={effects}\nmotion=0\nhistory={int(args.layout == 'rows' or stress)}\n"
+    text += f"hints=always\nmusic={music}\neffects={effects}\nmotion={motion}\nhistory={int(args.layout == 'rows' or stress)}\n"
     if args.layout == "rows":
         for i in range(min(args.count, 10)):
             key = "favorite" if i < 5 else "recent"
@@ -144,27 +170,60 @@ def posters_for(args):
     return cover_indices(args.count)
 
 
+def library_fixture(args):
+    """Opt in to the isolated library driver without visiting installer paths."""
+    if (not 30 <= args.count <= 1000 or args.layout == "rows" or
+            any(getattr(args, key, False) for key in
+                ("recovery", "manual", "pin", "lifecycle", "stress", "usb", "warm"))):
+        raise ValueError("Library testing needs 30–1000 classic or cover tiles without another test mode or pin")
+    # Apply the compiler's local-only checks to the destination and both
+    # inputs before creating anything. Never follow paths embedded in the TSV.
+    args.root = build_library.local(args.root.parent, directory=True) / args.root.name
+    args.rpx = build_library.local(args.rpx)
+    data = build_library.local(args.library_index, limit=build_library.MAX_BYTES).read_bytes()
+    header, _, body = data.partition(b"\n")
+    match = re.fullmatch(rb"LUI1\t([0-9]{1,5})\t([0-9]{1,5})\t([0-9A-F]{8})", header)
+    if (not match or not 6 <= int(match[2]) <= int(match[1]) <= build_library.MAX_ENTRIES or
+            body.count(b"\n") != int(match[1]) or zlib.crc32(body) != int(match[3], 16)):
+        raise ValueError("Expected an intact library-v1.tsv with at least six installers for pagination")
+    return data
+
+
+def emulator_fixture(count):
+    # The largest library profile also stresses the parser limit. Only
+    # Example has a file and only that game belongs to the Family collection.
+    body = (b"1234567890ABCDEF\tnes\tExample.nes\tExample\tSample\tPuzzle\t1993\t2\tFamily\tRetroArch\t7\n"
+            b"1234567890ABCDE0\tgba\tMissing.gba\tMissing\tSample\tPuzzle\t2005\t1\tPortable\t\t9\n")
+    if count == 1000:
+        body += b"".join(f"{i:016X}\tnes\tLoad{i}.nes\tLoad {i}\tStudio\tTest\t1992\t1\tLarge\t\t7\n".encode()
+                         for i in range(1, 9999))
+    rows = body.count(b"\n")
+    return f"LUE1\t{rows}\t{zlib.crc32(body):08X}\n".encode() + body
+
+
 def prepare(args):
+    index_data = library_fixture(args) if getattr(args, "library_index", None) else None
     if not args.rpx.is_file() or args.rpx.suffix.lower() != ".rpx":
         raise ValueError("Expected a built men.rpx")
     # Never write to an existing emulator profile, MLC, or SD directory.
-    args.root.mkdir(exist_ok=False)
+    args.root.mkdir(mode=0o700, exist_ok=False)
     portable = args.root / "portable"
     title(args.root / "launch", MENU)
     shutil.copyfile(args.rpx, args.root / "launch/code/men.rpx")
     library = portable / "mlc01/usr/title/00050000"
     for index in range(1, args.count + 1):
         tid = FIRST + index - 1
-        title(library / f"{tid & 0xffffffff:08x}", tid, index)
+        title(library / f"{tid & 0xffffffff:08x}", tid, index, virtual_console=bool(index_data) and index == 13)
     # Cemu reads the game profile when the RPX has a title wrapper.
     profiles = portable / "gameProfiles"
     profiles.mkdir()
     music, effects = AUDIO_MODES[args.audio]
     disabled = "false" if music or effects else "true"
     (profiles / f"{MENU:016x}.ini").write_text(f"[Audio]\ndisableAudio = {disabled}\n[CPU]\ncpuMode = 1\n")
-    # OSConsole and unsupported API messages, dual screens, Vulkan, silent output.
+    # Only change host presentation. The RPX still renders the TV and GamePad.
+    open_pad = "false" if getattr(args, "single_window", False) else "true"
     (portable / "settings.xml").write_text(
-        "<content><logflag>131076</logflag><open_pad>true</open_pad>"
+        f"<content><logflag>131076</logflag><open_pad>{open_pad}</open_pad>"
         "<window_size><x>800</x><y>450</y></window_size><pad_size><x>854</x><y>480</y></pad_size>"
         "<Audio><TVVolume>0</TVVolume><PadVolume>0</PadVolume></Audio>"
         "<check_update>false</check_update><use_discord_presence>false</use_discord_presence>"
@@ -183,11 +242,23 @@ def prepare(args):
     elif args.recovery:
         for n in (1, 2):
             (prefs / f"startup-{n}.pending").write_bytes(b"launchiine startup v1\n")
-    if args.layout == "covers":
+    if args.layout == "covers" or getattr(args, "plaza", "off") == "gallery":
         (prefs / "gamedb8.txt").write_text(metadata(args.count))
         (prefs / "covers").mkdir()
         for i in posters_for(args):
             (prefs / "covers" / f"{product_code(i)}.lcv").write_bytes(poster(i))
+    if index_data is not None:
+        (prefs / "library-v1.tsv").write_bytes(index_data)
+        (prefs / "covers").mkdir(exist_ok=True)
+        (prefs / "covers/AMKE01.lcv").write_bytes(poster(1))
+        # These are display fixtures only. The single content stub is inert.
+        games = portable / "sdcard/roms/nes"
+        games.mkdir(parents=True)
+        (games / "Example.nes").write_bytes(b"fixture")
+        (prefs / "emulator-art").mkdir()
+        (prefs / "emulator-art/nes.lcv").write_bytes(poster(2))
+        (prefs / "emulator-v1.tsv").write_bytes(emulator_fixture(args.count))
+        (prefs / "cemu-library.test").touch()
     print(f"Prepared {args.count} display-only fixtures in {args.root}")
     print("RPX SHA-256", hashlib.sha256(args.rpx.read_bytes()).hexdigest())
 
@@ -209,6 +280,16 @@ def check_workload(log, tv):
         r"images=(\d+) sounds=(\d+) disk=(\d+) p95_us=(\d+) p99_us=(\d+) over=(\d+)", log)
     if len(results) != 10 or log.count("Stress PASS swaps=400 dialogs=40 queries=80 jumps=200") != 1:
         raise ValueError("Incomplete stress workload")
+    cadence = re.findall(r"Stress cadence round=(\d+) intervals=(\d+) fps_x10=(\d+) p95_us=(\d+) p99_us=(\d+) slow=(\d+)", log)
+    if len(cadence) != 10:
+        raise ValueError("Missing frame interval windows")
+    rates = []
+    for i, row in enumerate(cadence, 1):
+        index, samples, rate, p95, p99, slow = map(int, row)
+        if (index != i or samples != 300 or not rate or not 0 < p95 <= p99 or slow > samples or
+                (p95 > 20000) != (slow > 15) or (p99 > 20000) != (slow > 3)):
+            raise ValueError("Invalid frame intervals")
+        rates.append(rate / 10)
     refs = set()
     previous = 0
     misses = 0
@@ -235,6 +316,7 @@ def check_workload(log, tv):
     if [int(i) for i, _ in opens] != list(range(1, 41)):
         raise ValueError("Missing dialog opening measurements")
     times = [int(t) for _, t in opens]
+    print(f"Render cadence over ten windows of 300 intervals ranged from {min(rates):.1f} to {max(rates):.1f} FPS.")
     print(f"24 alphabetical sorts, mean {avg} us, P95 {tail} us, peak {worst} us.")
     print(f"{misses} of 3000 frames above 16667 us before VSync.")
     print(f"First dialog {times[0]} us, median repeat {sorted(times[1:])[19]} us.")
@@ -281,11 +363,67 @@ def check_fast(log, count, pin=""):
     print(f"Interactive grid at {interactive[0]} ms. Settled at {textures} textures and {deferred} deferred.")
 
 
+def check_lifecycle(log, count):
+    """Require two Cemu-driven foreground cycles and a completed RPX exit."""
+    if any(marker in log for marker in ("Lifecycle FAIL", "Audio frame still running", "Audio callback removal failed",
+                                        "AXFreeVoice() called on free voice", "Launch preparation took", "Cannot start or join")):
+        raise ValueError("Lifecycle failure, unsafe handoff or audio teardown error")
+    phases = re.findall(r"Lifecycle phase=(\w+) intervals=(\d+) fps_x10=(\d+) p95_us=(\d+) peak_us=(\d+) "
+                        r"slow=(\d+) work_p95_us=(\d+) work_peak_us=(\d+)", log)
+    if [(p, int(n)) for p, n, *_ in phases] != [("idle", 60), ("navigation", 60), ("dialogs", 80)]:
+        raise ValueError("Missing lifecycle frame windows")
+    for phase, n, *stats in phases:
+        rate, p95, peak, slow, work95, work_peak = map(int, stats)
+        if not (rate and 0 < p95 <= peak and slow <= int(n) and 0 < work95 <= work_peak):
+            raise ValueError("Inconsistent frame measurements")
+    markers = [f"Cemu lifecycle build, titles={count}", "Lifecycle phase=idle", "Lifecycle phase=navigation",
+               "Lifecycle phase=dialogs"]
+    for index in (1, 2):
+        markers += ["SYSSwitchToEManual called", "PROCUI_STATUS_RELEASE_FOREGROUND", "PROCUI_STATUS_IN_FOREGROUND",
+                    f"Lifecycle restored={index} dialog={index - 1}", "Enabled TV and GamePad on first frame",
+                    "Menu first restored frame in "]
+    markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1 residents=1 scenes=1",
+                "Lifecycle PASS restores=2 moves=12 dialogs=5 refusals=1",
+                "Menu workers stopped in ", "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
+    if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 2 or
+            log.count("PROCUI_STATUS_IN_FOREGROUND") != 3 or log.count("Launch failed ") != 1 or
+            log.count("Lifecycle PASS") != 1 or log.count("Main application stopped") != 1):
+        raise ValueError("Unexpected lifecycle activity")
+    cursor = 0
+    for marker in markers:
+        position = log.find(marker, cursor)
+        if position < 0:
+            raise ValueError("Missing or out-of-order lifecycle evidence for " + marker)
+        cursor = position + len(marker)
+    for phase, n, rate, p95, peak, slow, *_ in phases:
+        print(f"{phase} {int(rate) / 10:.1f} FPS over {n} intervals, P95 {p95} us, peak {peak} us, over 20 ms {slow}")
+    print("Lifecycle PASS for two simulated returns, refusal, cancellation and test-driven menu exit.")
+
+
+def pack_settings(path):
+    """Read only the header. The loader checks image data and the decoded CRC."""
+    if not path.is_file():
+        raise ValueError("Missing custom pack fixture")
+    with path.open("rb") as stream:
+        meta = stream.read(16)
+    if len(meta) < 12 or not 1 <= int.from_bytes(meta[4:8], "big") <= 8:
+        raise ValueError("Invalid custom pack header")
+    if meta[:4] == b"LPR1":
+        return WORLDS["courtyard"], 0
+    # LPR3 compresses only the image records. Scene flags stay in the clear.
+    if (meta[:4] not in (b"LPR2", b"LPR3") or len(meta) != 16 or
+            meta[12] > 3 or meta[13] > 1 or any(meta[14:16])):
+        raise ValueError("Invalid custom pack scene settings")
+    return meta[12] + 1, meta[13]
+
+
 def verify(args):
     portable = args.root / "portable"
     log = (portable / "log.txt").read_text(errors="replace")
     if re.search(r"Error: signal|Crashlog|Unhandled exception", log, re.I):
         raise ValueError("Cemu reported a crash")
+    if "Universal test " in log:
+        raise ValueError("Use tests/verify_library.py for the isolated library test")
     expected = (
         "Loaded module 'men'", "CPU-Mode: 1 (gameprofile)", "Starting launchiine",
     )
@@ -311,6 +449,10 @@ def verify(args):
         raise ValueError("Missing startup evidence for first ready details")
     if not re.search(r"Entering main loop, cores=3 render_core=1 budget_us=16667\b", log):
         raise ValueError("Missing startup evidence for CPU and render affinity")
+    if getattr(args, "lifecycle", False):
+        check_lifecycle(log, args.count)
+    elif "Cemu lifecycle build" in log or "Lifecycle " in log:
+        raise ValueError("Lifecycle executable used outside its test profile")
     if getattr(args, "stress", False):
         check_workload(log, getattr(args, "grid_on_tv", False))
     elif "Cemu stress build" in log or "Stress begin" in log or "Stress FAIL" in log:
@@ -324,6 +466,44 @@ def verify(args):
         raise ValueError("Unexpected recovery mode")
     if manual and (prefs / "safe-mode.txt").read_bytes() != MANUAL_TOKEN:
         raise ValueError("Manual recovery marker changed")
+    mode = getattr(args, "plaza", "off")
+    ready = re.findall(r"View ready mode=(\d+) motion=(\d+)", log)
+    if recovery and ready:
+        raise ValueError("Decorative view appeared in recovery")
+    if mode != "off" and not recovery:
+        expected += (f"View ready mode={PLAZA[mode]} motion={int(getattr(args, 'motion', False))}",)
+    cast = getattr(args, "residents", "visitors")
+    world = WORLDS[getattr(args, "world", "auto")]
+    failed = "Plaza residents unavailable=" in log
+    if recovery and ("Plaza residents ready=" in log or failed):
+        raise ValueError("Decorative cast appeared in recovery")
+    if not recovery and mode in ("background", "both", "companion") and cast != "visitors":
+        fallback = getattr(args, "expect_pack_fallback", False)
+        if failed != fallback:
+            raise ValueError("Unexpected plaza cast fallback state")
+        action = "unavailable" if fallback else "ready"
+        expected += (f"Plaza residents {action}={RESIDENTS[cast]}",)
+        if fallback and "Plaza residents ready=3" in log:
+            raise ValueError("Invalid pack was activated")
+        if cast == "custom" and not fallback:
+            packed_world, still = pack_settings(prefs / "residents.lpr")
+            world = world or packed_world
+            states = re.findall(r"Plaza residents ready=3 still=(\d+)\b", log)
+            if not states or any(value != str(still) for value in states):
+                raise ValueError("Plaza residents ready=3 missing or incorrect still flag")
+    if recovery and ("Plaza world ready=" in log or "Plaza prop ready=" in log):
+        raise ValueError("World appeared in recovery")
+    if not recovery and mode in ("both", "companion"):
+        # Older packs and built-in casts default to the original courtyard.
+        world = world or WORLDS["courtyard"]
+        expected += (f"Plaza world ready={world}",)
+        loaded = re.findall(r"Plaza world ready=(\d+)", log)
+        if loaded and int(loaded[-1]) != world:
+            raise ValueError("Expected world was not selected")
+        if world > 1:
+            expected += (f"Plaza prop ready={world}",)
+    if "Optional plaza artwork unavailable" in log or "Plaza world unavailable=" in log:
+        raise ValueError("Decorative assets failed")
     if recovery:
         expected += ("Menu layout: classic",)
         if (prefs / "theme.txt").read_text() != args.theme + "\n":
@@ -350,7 +530,7 @@ def verify(args):
         raise ValueError("Menu layout disagrees with the requested test")
     if (prefs / "quick-settings.txt").read_bytes() != preferences(args):
         raise ValueError("Launcher preferences differ from the prepared profile")
-    if args.layout == "covers":
+    if args.layout == "covers" or getattr(args, "plaza", "off") == "gallery":
         if (prefs / "gamedb8.txt").read_text() != metadata(args.count):
             raise ValueError("The offline cover catalog changed")
         for i in posters_for(args):
@@ -401,11 +581,14 @@ def verify(args):
         else:
             print("Recovery PASS. Restart in the same profile and verify again without --recovery.")
         return
+    if getattr(args, "single_window", False):
+        print("One-window timing profile. Check both displays separately in the default profile.")
+        return
     if getattr(args, "pin", ""):
         print("Check the search controls, selected hit and count or empty state on both displays.")
         return
     print(f"Confirm the {args.layout} layout and Fixture {args.count:03d} on both displays.")
-    if args.layout == "covers":
+    if args.layout == "covers" or getattr(args, "plaza", "off") == "gallery":
         print("Check the numbered posters visually. Cache validation cannot confirm drawing.")
 
 
@@ -414,9 +597,16 @@ if __name__ == "__main__":
     parser.add_argument("action", choices=("prepare", "verify"))
     parser.add_argument("root", type=Path, help="New directory for an isolated Cemu test")
     parser.add_argument("--rpx", type=Path, default=Path("men.rpx"))
+    parser.add_argument("--single-window", action="store_true",
+                        help="Run timing tests without opening a separate GamePad window on the host")
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
     parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
                         help="Exercise launcher audio at startup with host output muted (default off)")
+    parser.add_argument("--world", choices=WORLDS, default="auto", help="Library scene override or pack default")
+    parser.add_argument("--residents", choices=RESIDENTS, default="visitors", help="Select a plaza cast")
+    parser.add_argument("--expect-pack-fallback", action="store_true", help="Expect a missing or invalid character pack")
+    parser.add_argument("--plaza", choices=PLAZA, default="off", help="Optional grid or second-screen scene")
+    parser.add_argument("--motion", action="store_true", help="Enable animation in the test profile")
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
     parser.add_argument("--recovery", action="store_true",
                         help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
@@ -425,6 +615,10 @@ if __name__ == "__main__":
     parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")
     parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
     parser.add_argument("--typeface", choices=("automatic", "classic", "atkinson"))
+    parser.add_argument("--library-index", type=Path,
+                        help="Prepare only, copy a local library-v1.tsv for cemu-library.rpx and tests/verify_library.py")
+    parser.add_argument("--lifecycle", action="store_true",
+                        help="Cemu-only grid, dialogs, two foreground cycles and clean test exit")
     parser.add_argument("--stress", action="store_true",
                         help="Use the isolated 999-title stress build, with every poster present")
     parser.add_argument("--usb", action="store_true",
@@ -434,6 +628,13 @@ if __name__ == "__main__":
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
     options.recovery = options.recovery or options.manual
+    if options.expect_pack_fallback and (options.residents != "custom" or options.recovery or options.plaza in ("off", "gallery")):
+        parser.error("Pack fallback needs a custom cast and visible plaza outside recovery")
+    if options.library_index and options.action != "prepare":
+        parser.error("Use --library-index only for preparation and tests/verify_library.py for verification")
+    if options.lifecycle and (options.count < 30 or options.usb or options.stress or options.recovery or
+                              options.pin or options.layout == "rows"):
+        parser.error("Lifecycle needs 30–1000 classic or cover tiles without recovery, stress, USB or pins")
     if options.usb and (options.count not in (181, 317) or options.stress or options.recovery or
                         options.pin or options.layout != "classic"):
         parser.error("USB simulation needs 181 or 317 classic tiles without recovery, stress or pins")

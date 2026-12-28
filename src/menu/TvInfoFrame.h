@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gui/CoverUpload.h"
 #include "gui/GameIcon.h"
 #include "gui/RawImage.h"
 #include <gui/GuiFrame.h>
@@ -28,6 +29,7 @@ public:
     void showTitle(uint64_t titleId, const std::string &name, const std::string &gameDbId, GuiImageData *icon, const char *storage);
 
     void process() override;
+    class PlazaView *plaza = nullptr;
     void prepareLayer(CVideo *video);
     void releaseLayer();
     //! GuiFrame::setVisible changes every child: keep the cover / icon / credit choice
@@ -42,6 +44,7 @@ private:
     GuiImageData *backgroundData = nullptr;
     GuiImage *background         = nullptr;
 
+    CoverUpload coverUpload;
     RawImage *coverImage = nullptr;
     GameIcon *iconImage  = nullptr; // when there is no cover: the icon, rounded like on the grid
 

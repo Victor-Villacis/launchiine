@@ -27,10 +27,12 @@
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
+#include "game/GameProfiles.h"
 #include "game/TitleLauncher.h"
 #include "game/Updates.h"
 #include "gui/GuiTitleBrowser.h"
 #include "gui/HintBar.h"
+#include "gui/Plaza.h"
 #include "gui/SearchBar.h"
 #include "gui/StartupFocus.h"
 #include "resources/Resources.h"
@@ -41,6 +43,9 @@
 #include <vector>
 
 class CVideo;
+class LibraryBrowser;
+class EmulatorBrowser;
+class PlazaView;
 
 class MainWindow : public sigslot::has_slots<> {
 public:
@@ -128,13 +133,16 @@ private:
     friend class CemuStress;
 #endif
     void SetupMainView(void);
+    void openViewSwitcher(MenuActions::Action back);
+    void openPlazaSetup(MenuActions::Action back, bool focusScene = false);
+    void openPlazaScene(MenuActions::Action back);
 
     void OnOpenEffectFinish(GuiElement *element);
 
     void OnCloseEffectFinish(GuiElement *element);
 
     void showNotice(const std::string &message);
-    void dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display = {});
+    void dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display = {}, MenuActions::Action fail = {});
     void launchFailure(uint64_t id, TitleLauncher::Result result);
 
     //! stop the background title loader and wait for it, must happen before we leave the foreground for good
@@ -194,8 +202,8 @@ private:
     void openSystemDashboard();
     void openPluginFiles();
     void openLauncherUpdates();
-    void openControllerCenter();
-    void openController(int channel);
+    void openControllerCenter(MenuActions::Action back = {});
+    void openController(int channel, MenuActions::Action back);
     bool testControllerInput(const GuiController &controller);
     int testingChannel   = -2;
     std::string badgeKey = "X";
@@ -261,6 +269,18 @@ private:
     void openOriginalMenu();
 
     void search();
+    void openUniversal();
+    friend class LibraryBrowser;
+    friend class EmulatorBrowser;
+    void openEmulators(bool fromSearch);
+    void chooseControllerProfile(std::string key, const std::string &name, MenuActions::Action back);
+    void checkControllerProfile(const std::string &key, MenuActions::Action start, MenuActions::Action back);
+    void beginTitleLaunch(uint64_t titleID);
+    GameProfiles::Store gameProfiles;
+    std::unique_ptr<EmulatorBrowser> emulators;
+    std::unique_ptr<LibraryBrowser> browser;
+    std::function<void(bool, const std::string &)> libraryKeyboard;
+    std::string libraryPrefill;
 
     void OnGameTitleListChanged(GameList *list);
 
@@ -276,6 +296,11 @@ private:
     QuickMenu::VisibleHints visibleHints;
     bool quickFromSettings = false;
 
+    Plaza::Switcher views;
+    // The profile badge owns this texture. Both views borrow it.
+    std::unique_ptr<GuiImageData> userMiiData;
+    std::unique_ptr<PlazaView> plaza;
+    bool firstGridDrawn          = false;
     GuiTitleBrowser *libraryGrid = nullptr;
 
     GuiImage *pointerImg[4];
@@ -327,7 +352,6 @@ private:
     void setBadgeController(bool wiiRemote);
     GuiFrame *makeBadge(GuiImageData *badgeData, GuiText *&text, int32_t alignment, float x, float y);
     GuiTrigger swapTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
-    std::unique_ptr<GuiImageData> userMiiData;
     ScreenElements::Children<GuiElement, GuiImageData, Resources> children;
     bool launchInProgress  = false;
     uint32_t inputCooldown = 0;

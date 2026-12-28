@@ -58,6 +58,18 @@ Record the initial USB baseline before changing any options. Then follow the [pl
 8. If an original-menu handoff fails, check for `wiiu/launchiine/restore-men.txt` and `men.rpx.launchiine-off` alongside the menu. Never overwrite either menu file. Keep any pre-existing versions separate. The helper accepts only a matching file pair in one environment and keeps the marker on an I/O failure.
 9. If the menu hangs or regresses, power down fully before handling the SD. Rename the test `wiiu/environments/aroma/men.rpx` and remove the test helper from the active plugins folder. Restore any pre-existing versions. Leave games, saves and the USB filesystem alone.
 
+### Console checks for HOME, closing software and power
+
+Use a known-working title with a safe save point. Leave the powered USB drive attached. Compare with the original Wii U Menu under the same user. Start from a working recovery route. Do not install the Cemu workload on a console.
+
+1. Boot with console POWER. Record time to first usable grid, final USB count, selected title and both displays. In **ZL → Library and layout → Diagnostics → Frame pacing and icons**, record FPS and P95 after five seconds idle, then after changing pages. Open and dismiss ZR and ZL repeatedly. Check the first opening separately.
+2. Try a supported HOME interruption from the menu and with Quick menu open. Return and check focus, screen assignment, sound, controller input, and that the closing press did not activate anything. Record the first restored frame if logging is available.
+3. Start the game once. Check picture, sound, controls and saved progress. At a point that supports HOME, press HOME and choose Resume. Verify the same scene continues. Repeat with HOME a second time instead of tapping Resume.
+4. Save and wait for the save indicator to clear. Choose **HOME → Close Software**. Verify a fresh launcher appears, including the correct account, last game, both displays and menu sound. Repeat three times, switch to another working game and return. Check a fresh launch reads the last manual save. Do not expect a suspended session after closing.
+5. After closing, power off normally. An orange power LED indicates standby work. Leave storage connected and let the console finish. Compare the next console POWER boot with GamePad POWER or HOME if Quick Start is already enabled. Starting a title from Quick Start can skip the launcher. Save and close it normally and verify the return destination.
+
+Stop the test on a freeze, repeat launch, storage prompt, missing save or unexpected user. Record the step, code and time. Do not format or disconnect storage to diagnose a failure.
+
 ### System shortcuts and switching
 
 - Open **ZL → System apps** once during discovery and again after it settles. Check Mii Maker and Daily Log against the installed system apps. Open Mii Maker, exit without changing a Mii and check that the launcher returns. Verify the current portrait and switch users with the picker.

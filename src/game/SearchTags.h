@@ -5,14 +5,14 @@
 #include <string_view>
 
 // Search hints only. Product codes can belong to a donor title, so these
-// aliases must never control launch behavior, grouping or the account used.
+// aliases must never control launch behavior, storage placement or the account used.
 namespace SearchTags {
     inline std::string_view platform(uint64_t title, uint32_t appType, std::string_view code) {
         if (isHomebrewTitle(title)) return "homebrew app";
         if (isSystemTitleId(title)) return "system";
         if (!isCatalogTitleId(title)) return {};
         if (appType == 0x8000002e) return "wii vwii";
-        if (code.size() < 10 || code.substr(0, 6) != "WUP-P-") return "wiiu";
+        if (code.size() < 10 || (code.substr(0, 6) != "WUP-P-" && code.substr(0, 6) != "WUP-N-")) return "wiiu";
         switch (code[6]) {
             case 'V':
                 return "wii vwii";

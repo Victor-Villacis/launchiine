@@ -75,13 +75,37 @@ BUILD := build-cemu-usb
 CFLAGS += -DLAUNCHIINE_CEMU_STRESS -DLAUNCHIINE_CEMU_USB
 endif
 
+ifeq ($(CEMU_LIFECYCLE),1)
+ifneq ($(strip $(LAUNCHIINE_TAG)),)
+$(error CEMU_LIFECYCLE cannot be used for a release)
+endif
+ifneq ($(filter 1,$(CEMU_STRESS) $(CEMU_USB)),)
+$(error Choose one Cemu test profile)
+endif
+TARGET := cemu-lifecycle
+BUILD := build-cemu-lifecycle
+CFLAGS += -DLAUNCHIINE_CEMU_STRESS -DLAUNCHIINE_CEMU_LIFECYCLE
+endif
+
+ifeq ($(CEMU_LIBRARY),1)
+ifneq ($(strip $(LAUNCHIINE_TAG)),)
+$(error CEMU_LIBRARY cannot be used for a release)
+endif
+ifneq ($(filter 1,$(CEMU_STRESS) $(CEMU_USB) $(CEMU_LIFECYCLE)),)
+$(error Choose one Cemu test profile)
+endif
+TARGET := cemu-library
+BUILD := build-cemu-library
+CFLAGS += -DLAUNCHIINE_CEMU_STRESS -DLAUNCHIINE_CEMU_LIBRARY
+endif
+
 CXXFLAGS	:= $(CFLAGS)
 
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map)
 
 # Guard the libgui audio callback until its singleton has been published.
-LDFLAGS += -Wl,--wrap=AXRegisterAppFrameCallback
+LDFLAGS += -Wl,--wrap=AXRegisterAppFrameCallback -Wl,--wrap=AXQuit
 # Observe GamePad battery without consuming a second input sample.
 LDFLAGS += -Wl,--wrap=VPADRead
 ifeq ($(CEMU_USB),1)

@@ -3,6 +3,7 @@
 // This driver runs on the actual render thread, and is absent from men.rpx.
 // All inputs are synthetic. There is deliberately no confirm or launch key.
 #include "game/GameDb.h"
+#include "game/Sounds.h"
 #include "menu/MainWindow.h"
 #include "resources/Resources.h"
 #include "utils/logger.h"
@@ -14,6 +15,10 @@
 
 #ifdef LAUNCHIINE_CEMU_USB
 #include "CemuUsb.h"
+#elif defined(LAUNCHIINE_CEMU_LIFECYCLE)
+#include "CemuLifecycle.h"
+#elif defined(LAUNCHIINE_CEMU_LIBRARY)
+#include "CemuLibrary.h"
 #else
 class CemuStress : private GuiController {
     static constexpr uint64_t FIRST  = 0x00050000FA000001ULL;
@@ -101,14 +106,16 @@ class CemuStress : private GuiController {
     void measure(MainWindow &window) {
         auto stats      = window.frameMetrics.snapshot();
         auto art        = GameDb::metrics();
-        unsigned images = 0, sounds = 0;
+        unsigned images = 0;
+        const auto sounds = Sounds::activeCount();
         auto *pool = Resources::instance;
         if (pool) {
             for (const auto &entry : pool->imageDataMap) images += entry.second.first;
-            for (const auto &entry : pool->soundDataMap) sounds += entry.second.first;
         }
         DEBUG_FUNCTION_LINE("Stress round=%u frames=%u mean_us=%u peak_us=%u slow=%u images=%u sounds=%u disk=%u p95_us=%u p99_us=%u over=%u",
                             rounds, stats.count, stats.meanUs, stats.peakUs, stats.slow, images, sounds, art.diskHits, stats.p95Us, stats.p99Us, stats.overBudget);
+        const auto gaps = window.frameIntervals.snapshot();
+        DEBUG_FUNCTION_LINE("Stress cadence round=%u intervals=%u fps_x10=%u p95_us=%u p99_us=%u slow=%u", rounds, gaps.count, gaps.fpsTenths(), gaps.p95Us, gaps.p99Us, gaps.slow);
         if (rounds == 1) {
             imageRefs = images;
             soundRefs = sounds;

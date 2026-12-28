@@ -34,6 +34,7 @@ public:
     GuiIconGrid(int32_t w, int32_t h, uint64_t selectedTitleId);
 
     virtual ~GuiIconGrid();
+    class PlazaView *plaza = nullptr;
     void setCatalog(const TitleCatalog *source) { catalog = source; }
 
     uint32_t pageCount() const override { return layout.pageCount(); }
@@ -46,7 +47,16 @@ public:
 
     uint64_t getSelectedGame(void);
 
-    void update(GuiController *t);
+    void update(GuiController *t) override;
+    void cancelPointer() { pointer.clear(); }
+
+    // Only called on the render thread after applying title and folder changes.
+    // Folder textures belong to this grid. Game textures belong to GameList.
+    GuiImageData *displayIcon(uint64_t id) const {
+        const auto found = gameInfoContainers.find(id);
+        if (found == gameInfoContainers.end() || !found->second->info) return nullptr;
+        return found->second->info->imageData;
+    }
 
     void draw(CVideo *pVideo);
 
@@ -134,9 +144,8 @@ private:
     //! after the folder content changed: valid selection, page and redraw
     void afterFolderChange(uint64_t preferredSelection, const std::vector<uint64_t> &alternatives = {});
 
-    void OnBackClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnFolderMenuClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
+    void back();
+    void clickAt(const GuiController &controller);
 
     GamePicker::Query query;
     SearchUi::Focus searchFocus;
@@ -157,25 +166,6 @@ private:
     GuiText updateNotice;  // "Update available" under the selected title
     GuiText bubbleText;    // name of the selected title, in the bubble
     GuiText folderBarText; // inside a folder: its name (or a message) in the bottom bar
-    GuiTrigger touchTrigger;
-    GuiTrigger wpadTouchTrigger;
-    GuiTrigger leftTrigger;
-    GuiTrigger rightTrigger;
-    GuiTrigger downTrigger;
-    GuiTrigger upTrigger;
-    GuiTrigger buttonATrigger;
-    GuiTrigger buttonLTrigger;
-    GuiTrigger buttonRTrigger;
-    GuiTrigger buttonBTrigger;
-    GuiTrigger buttonYTrigger;
-    GuiButton backButton;
-    GuiButton folderMenuButton;
-    GuiButton leftButton;
-    GuiButton rightButton;
-    GuiButton downButton;
-    GuiButton upButton;
-    GuiButton launchButton;
-
     GuiImageData *arrowRightImageData;
     GuiImageData *arrowLeftImageData;
     GuiImage arrowRightImage;
@@ -185,22 +175,6 @@ private:
 
     GuiImageData noIcon;
     GuiImageData emptyIcon;
-
-    void OnLeftArrowClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnRightArrowClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnLeftClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnRightClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnDownClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnUpClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnLaunchClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-
-    void OnGameButtonClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
 
     void updateButtonPositions();
 
@@ -214,6 +188,8 @@ private:
     uint64_t selectedGame = 0;
     int32_t selectedSlot  = -1;
     GamePicker::GridViewport viewport;
+    GamePicker::GridPointer pointer;
+    bool inputHandled     = false;
     bool bUpdatePositions = false;
 
     class GameInfoContainer {
@@ -270,7 +246,6 @@ private:
     bool folderBarVisible = true;
     bool searchBarShown   = false;
     void applyFolderBar(bool inFolder, bool searching);
-    void OnFolderWrenchClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
 
     //! folder names on the folder icons and the update badges; drawn on top of the icons
     //! (2D elements behind the icons' depth would be hidden)

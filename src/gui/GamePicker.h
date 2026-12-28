@@ -134,6 +134,7 @@ namespace GamePicker {
             }
         }
 
+        bool acceptsInitials() const { return initials; }
         bool sameAs(const Query &other) const { return text == other.text && tag == other.tag; }
 
         // Both names are normalized once when metadata arrives. Keep them
@@ -323,6 +324,12 @@ namespace GamePicker {
             return slot >= 0 && slot / PER_PAGE == page;
         }
 
+        // Activation must match the exact displayed slot. Unlike offset(), a
+        // hint that became stale is never repaired by finding the ID elsewhere.
+        bool occupies(uint64_t id, int32_t slot, int32_t page) const {
+            return id && slot >= 0 && (size_t) slot < titles.size() && slot / PER_PAGE == page && titles[slot] == id;
+        }
+
         //! All views are compact. Clamp to the closest occupied slot when the last
         //! row or page is short, without wrapping around the library.
         uint64_t move(uint64_t selected, Move direction) const {
@@ -340,7 +347,16 @@ namespace GamePicker {
                     target -= column == 0 ? PER_PAGE - COLS + 1 : 1;
                     break;
                 case Move::Right:
-                    target += column == COLS - 1 ? PER_PAGE - COLS + 1 : 1;
+                    if (column == COLS - 1) {
+                        // Enter at the left edge, even when this row is missing
+                        // on the last page. Left can then cross straight back.
+                        const int32_t next = (index / PER_PAGE + 1) * PER_PAGE;
+                        if ((size_t) next >= titles.size()) return -1;
+                        const int32_t lastRow = ((int32_t) titles.size() - 1 - next) / COLS;
+                        target                = next + std::min(row, lastRow) * COLS;
+                    } else {
+                        ++target;
+                    }
                     break;
                 case Move::Down:
                     if (row == ROWS - 1 || index - column + COLS >= (int32_t) titles.size()) {

@@ -5,6 +5,8 @@
 #include "game/GridOrder.h"
 #include "game/TitleId.h"
 #include "gui/GamePicker.h"
+#include "gui/PlazaView.h"
+#include "system/StartupHealth.h"
 #include <algorithm>
 #include <coreinit/core.h>
 #include <ctime>
@@ -12,6 +14,22 @@
 #include <utility>
 
 namespace {
+    using World = QuickSettings::World;
+    constexpr const char *sceneName(World world) {
+        switch (world) {
+            case World::Courtyard:
+                return "Classic courtyard";
+            case World::Market:
+                return "Market Day";
+            case World::Sky:
+                return "Sky Islands";
+            case World::Night:
+                return "Lantern Lane";
+            default:
+                return "From pack";
+        }
+    }
+
     std::string versionLabel(const Updates::Entry &entry) {
         auto from = entry.installed ? "v" + std::to_string(entry.installed) : "No patch seen";
         return from + "  to  v" + std::to_string(entry.latest);
@@ -52,6 +70,82 @@ std::string MainWindow::gridLabel(uint64_t id) {
     return titleIdText(id);
 }
 
+void MainWindow::openPlazaScene(MenuActions::Action back) {
+    if (StartupHealth::session().recovering()) return showNotice("Views are off in recovery");
+    MenuActions menu;
+    const auto saved   = QuickSettings::get().world;
+    const auto view    = views.current(QuickSettings::get().plaza, QuickSettings::personal());
+    const bool visible = Plaza::companion(view);
+    menu.back          = [this, back] { openPlazaSetup(back, true); };
+    menu.detail        = visible ? "From pack uses the courtyard by default" : "Choose a scene, then a second-screen plaza";
+    menu.hint          = "Grid animation off keeps the plaza still";
+    int focus          = 0;
+    for (auto world : {World::Automatic, World::Courtyard, World::Market, World::Sky, World::Night}) {
+        if (world == saved) focus = menu.size();
+        menu.add(std::string(world == saved ? "Saved   ·   " : "") + sceneName(world), [this, world, visible, back] {
+            if (!QuickSettings::setWorld(world)) return showNotice("Could not save scene");
+            if (!visible && back) back();
+        });
+    }
+    openListMenu("Plaza scene", std::move(menu), focus);
+}
+
+void MainWindow::openPlazaSetup(MenuActions::Action back, bool focusScene) {
+    if (StartupHealth::session().recovering()) return showNotice("Views are off in recovery");
+    using Kind = Plaza::Residents;
+    MenuActions menu;
+    const auto saved   = QuickSettings::get().residents;
+    const auto view    = views.current(QuickSettings::get().plaza, QuickSettings::personal());
+    const bool visible = Plaza::background(view) || Plaza::companion(view);
+    menu.back          = back;
+    menu.detail        = visible ? "Choose who walks around the plaza" : "Choose a cast, then a plaza view";
+    menu.hint          = "Custom art in wiiu/launchiine/residents.lpr";
+    if (plaza && plaza->residentsUnavailable(saved)) {
+        menu.detail = "Using visitors instead";
+        menu.hint   = saved == Kind::Custom ? "Check residents.lpr and restart the menu" : "Restart the menu to retry";
+    }
+    int focus = 0;
+    for (auto kind : {Kind::Visitors, Kind::Heroes, Kind::Mixed, Kind::Custom}) {
+        if (kind == saved) focus = menu.size();
+        menu.add(std::string(kind == saved ? "Saved   ·   " : "") + Plaza::castName(kind), [this, kind, visible, back] {
+            if (kind != QuickSettings::get().residents && !QuickSettings::setResidents(kind))
+                return showNotice("Could not save residents");
+            if (!visible && back) back();
+        });
+    }
+    if (focusScene) focus = menu.size();
+    menu.add(std::string("Scene   ·   ") + sceneName(QuickSettings::get().world), [this, back] { openPlazaScene(back); });
+    openListMenu("Plaza setup", std::move(menu), focus);
+}
+
+void MainWindow::openViewSwitcher(MenuActions::Action back) {
+    if (StartupHealth::session().recovering()) return showNotice("Views are off in recovery");
+    using Mode = Plaza::Mode;
+    MenuActions menu;
+    menu.back          = back;
+    const auto saved   = QuickSettings::get().plaza;
+    const auto current = views.current(saved, QuickSettings::personal());
+    menu.detail        = "Right stick left or right to preview views";
+    menu.hint          = QuickSettings::get().motion ? "Choose a view to remember it" : "Grid animation is off · Still scenes";
+    int focus          = 0;
+    auto add           = [&](Mode mode, const char *name) {
+        if (current == mode) focus = menu.size();
+        menu.add(std::string(mode == saved ? "Saved   ·   " : "") + name, [this, mode] {
+            if (QuickSettings::get().plaza != mode && !QuickSettings::setPlaza(mode)) return showNotice("Could not save view");
+            views.clear();
+                  });
+    };
+    add(Mode::Off, "Game details");
+    add(Mode::Companion, "Living plaza on second screen");
+    add(Mode::Gallery, "Cover gallery on second screen");
+    add(Mode::Background, "Plaza behind grid + details");
+    add(Mode::Both, "Plaza on both screens");
+    menu.add(std::string("Plaza setup   ·   ") + Plaza::castName(QuickSettings::get().residents), [this, back] {
+        openPlazaSetup([this, back] { openViewSwitcher(back); });
+    });
+    openListMenu("Change view", std::move(menu), focus);
+}
+
 void MainWindow::openLibraryTools() {
     MenuActions menu;
     menu.back         = [this] { openSettings(); };
@@ -60,6 +154,8 @@ void MainWindow::openLibraryTools() {
     menu.detail       = gameList.usbStatus().summary();
     menu.hint         = grid->isSearching() ? "Close search to arrange icons" : (folder ? Folders::folderName(folder) : "Main grid");
     menu.add("Dashboard and profiles", [this] { openDashboardSettings(); });
+    menu.add("Change view", [this] { openViewSwitcher([this] { openLibraryTools(); }); });
+    menu.add("Emulator library", [this] { openEmulators(false); });
     menu.add("Browse by platform", [this] { openPlatforms([this] { openLibraryTools(); }); });
     const bool rows = !folder && QuickSettings::get().layout == QuickSettings::Layout::Rows;
     if (rows && !grid->isSearching()) menu.hint = "Arrange icons in Classic or Covers";
@@ -210,7 +306,10 @@ void MainWindow::openDiagnostics() {
         detail.detail = "Mean " + ms(gaps.meanUs) + " · P95 " + ms(gaps.p95Us) + " · peak " + ms(gaps.peakUs);
         detail.hint   = std::to_string(uploadedIcons()) + " icons uploaded · " + std::to_string(deferredIcons()) + " waiting for view";
         detail.add("Back to diagnostics", detail.back);
-        openListMenu("Frame intervals including VSync", std::move(detail));
+        const auto rate    = gaps.fpsTenths();
+        const auto heading = gaps.elapsedUs ? std::to_string(rate / 10) + "." + std::to_string(rate % 10) + " FPS · " + std::to_string(gaps.count) + " intervals"
+                                            : "Frame rate pending";
+        openListMenu(heading, std::move(detail));
     });
     menu.add("Cover activity", [this] { openCoverActivity(); });
     menu.add("USB status", [this] { openUsbStatus([this] { openDiagnostics(); }); });
@@ -236,7 +335,7 @@ void MainWindow::openApplets() {
                                 guide, launch, [this] { openOriginalMenu(); }, [this] { openApplets(); });
                 openListMenu(guide.label, std::move(confirmation), guide.initialRow());
                     },
-                    [] { SYSSwitchToSyncControllerOnHBM(); });
+                    [this] { openControllerCenter([this] { openApplets(); }); });
     menu.back = [this] { openSettings(); };
     menu.add("Users", [this] { openUsers(); });
     menu.add("Game updates", [this] { openUpdates(); });

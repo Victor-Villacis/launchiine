@@ -19,7 +19,9 @@
 #include "utils/logger.h"
 
 #include "../../helper_plugin/src/RestoreMenu.h"
+#include "EmulatorBrowser.h"
 #include "GameSplashScreen.h"
+#include "LibraryBrowser.h"
 #include "ScreenElements.h"
 #include "ThemeMenu.h"
 #include "TvInfoFrame.h"
@@ -33,6 +35,7 @@
 #include "game/WiiDisplay.h"
 #include "gui/GuiIconGrid.h"
 #include "gui/GuiTitleBrowser.h"
+#include "gui/PlazaView.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
 #include "system/Controllers.h"
@@ -153,6 +156,7 @@ void MainWindow::OnUserButtonClicked(GuiButton *button, const GuiController *con
 }
 
 void MainWindow::openAccountSelect(bool allowCancel) {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     if (accountFrame != nullptr || launchInProgress) {
         return;
     }
@@ -252,6 +256,7 @@ void MainWindow::stopTitleLoader() {
     gameList.stopLoading();
     GameDb::requestStop();
     flushScreenSettings(true);
+    if (browser) browser->stop();
     Updates::stop();
     GameDb::stop();
     titleLoader.wait();
@@ -261,6 +266,7 @@ void MainWindow::stopTitleLoader() {
 
 MainWindow::~MainWindow() {
     stopTitleLoader();
+    plaza.reset(); // drop borrowed icons before the grid and its folders
     gameList.titleListChanged.disconnect(this);
     gameList.titleUpdated.disconnect(this);
     // Only the TV corner badge can be detached at shutdown.
@@ -281,6 +287,12 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::releaseVideo() {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
+    // Drain buffered confirm/touch input while the first restored frames
+    // are drawn. Preserve any longer block and any outstanding handoff.
+    inputCooldown = std::max(inputCooldown, 3u);
+    frameIntervals.reset();
+    frameMetrics.reset();
     tvInfo->releaseLayer();
 }
 
@@ -327,9 +339,29 @@ void MainWindow::process(CVideo *video) {
         detailsDirty = false;
     }
     if (!launchInProgress) catalog.prefetch(grid->resultPosition());
-    tvInfo->process();
-    tvInfo->prepareLayer(video);
+    // Keep the TV cover queue from replacing the requested edition.
+    if (!menuActions.coverPreview) tvInfo->process();
+    bool prepareDetails = true;
+    if (!launchInProgress && !StartupHealth::session().recovering()) {
+        // No textures or artwork decode on the first interactive frame.
+        const auto &prefs = QuickSettings::get();
+        const auto mode   = views.current(prefs.plaza, QuickSettings::personal());
+        if (!plaza && mode != QuickSettings::Plaza::Off && gridInteractive() && firstGridDrawn) {
+            plaza                                          = std::make_unique<PlazaView>(userMiiData.get());
+            static_cast<GuiIconGrid *>(libraryGrid)->plaza = tvInfo->plaza = plaza.get();
+        } else if (plaza) {
+            plaza->advance(mode, prefs.motion, dialogActive(), selected, grid->resultPosition(), catalog, *static_cast<GuiIconGrid *>(libraryGrid), gameList.uploadedIcons());
+            if (gridInteractive()) {
+                if (const char *notice = plaza->residentNotice(prefs.residents)) showNotice(notice);
+            }
+        }
+        firstGridDrawn |= gridInteractive();
+        // The details framebuffer is unnecessary while the companion warms up.
+        if (Plaza::companion(mode) || mode == Plaza::Mode::Gallery) prepareDetails = plaza && plaza->unavailable(mode);
+    }
+    if (prepareDetails) tvInfo->prepareLayer(video);
     processKeyboard();
+    if (browser && !launchInProgress) browser->poll();
 }
 
 void MainWindow::requestFolderName(FolderNameAction action) {
@@ -339,7 +371,8 @@ void MainWindow::requestFolderName(FolderNameAction action) {
 
 void MainWindow::processKeyboard() {
     if (pendingKeyboardFrames > 0 && --pendingKeyboardFrames == 0) {
-        openTextKeyboard(onFolderName ? 32 : -1);
+        openTextKeyboard(onFolderName ? 32 : libraryKeyboard ? 64
+                                                             : -1);
     }
     // The keyboard still needs checkResult during its fade-out.
     if (!keyboardInstance || !keyboardInstance->isReady() || !keyboardInstance->checkResult()) {
@@ -347,7 +380,14 @@ void MainWindow::processKeyboard() {
     }
 
     libraryGrid->clearState(GuiElement::STATE_DISABLED);
-    inputCooldown   = 15;
+    inputCooldown = 15;
+    if (libraryKeyboard) {
+        auto submit = std::exchange(libraryKeyboard, {});
+        libraryPrefill.clear();
+        const bool confirmed = keyboardInstance->wasConfirmed();
+        submit(confirmed, confirmed ? keyboardInstance->getResult() : std::string{});
+        return;
+    }
     auto submitName = std::exchange(onFolderName, {});
     if (!keyboardInstance->wasConfirmed()) {
         return;
@@ -418,6 +458,17 @@ void MainWindow::update(GuiController *controller) {
     if (idle && libraryGrid != nullptr && tvInfo != nullptr) {
         if (activeGrid()->isSearching() && (controller->data.buttons_d || newTouch)) {
             libraryGrid->anchorSearch();
+        }
+        const auto pressed = controller->data.buttons_d;
+        if (pressed & (GuiTrigger::STICK_R_RIGHT | GuiTrigger::STICK_R_LEFT | GuiTrigger::STICK_R_UP)) {
+            if (StartupHealth::session().recovering() || newTouch) return;
+            if (pressed == GuiTrigger::STICK_R_UP) openViewSwitcher([] {});
+            else if (pressed == GuiTrigger::STICK_R_RIGHT || pressed == GuiTrigger::STICK_R_LEFT) {
+                views.cycle(QuickSettings::get().plaza, QuickSettings::personal(), pressed == GuiTrigger::STICK_R_RIGHT);
+                static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
+                inputCooldown = 2;
+            }
+            return;
         }
         if (handleGridTap(*controller)) return;
         if (controller->data.buttons_d & GuiTrigger::BUTTON_ZR) {
@@ -502,7 +553,7 @@ void MainWindow::update(GuiController *controller) {
             pad->data.y            = pointerY;
         };
         bool tvShowsInfo = !gridOnTv;
-        if (tvShowsInfo && validPointer && (pad->data.buttons_d & GuiTrigger::BUTTON_A) && idle) {
+        if (tvShowsInfo && validPointer && pad->data.buttons_d == GuiTrigger::BUTTON_A && idle) {
             //! a Wii Remote pointing at the TV while the TV only shows the game info: there is
             //! nothing to click there, and A used to launch the game selected on the GamePad.
             //! Bring the grid to the TV instead, so the pointer can select and launch.
@@ -667,6 +718,7 @@ void MainWindow::setGridOnTv(bool onTv, bool remember) {
     GuiElement *details = tvInfo;
     if (!ScreenElements::swapViews(drcElements, tvElements, onTv ? grid : details, onTv ? details : grid)) return;
     gridOnTv = onTv;
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     // Other controllers are still sampled this frame. Do not let them
     // activate a tile on the new screen before it has been drawn.
     if (remember && !inputCooldown) inputCooldown = 1;
@@ -724,6 +776,19 @@ void MainWindow::updateTvInfo(uint64_t titleId) {
     tvInfo->showTitle(titleId, name, dbId, icon, storage); // cheap when nothing changed
 }
 
+void MainWindow::openUniversal() {
+    if (StartupHealth::session().recovering()) {
+        onFolderName          = {};
+        pendingKeyboardFrames = 10;
+        return;
+    }
+    if (!browser || browser->needsReset()) {
+        emulators.reset();
+        browser = std::make_unique<LibraryBrowser>(*this);
+    }
+    browser->open(activeGrid()->filterText());
+}
+
 void MainWindow::search() {
     if (!libraryGrid) {
         return;
@@ -738,16 +803,23 @@ void MainWindow::search() {
 }
 
 void MainWindow::openTextKeyboard(int32_t maxTextLength) {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     if (keyboardInstance == nullptr) {
         keyboardInstance = new KeyboardHelper();
     }
     if (keyboardInstance->isReady() && !keyboardInstance->isOpen()) {
-        if (keyboardInstance->openKeyboard(maxTextLength, lastWpadChannel, onFolderName ? std::string() : activeGrid()->filterText())) {
+        if (keyboardInstance->openKeyboard(maxTextLength, lastWpadChannel, libraryKeyboard ? libraryPrefill : onFolderName ? std::string()
+                                                                                                                           : activeGrid()->filterText())) {
             libraryGrid->setState(GuiElement::STATE_DISABLED);
             return;
         }
     }
     onFolderName = {};
+    if (libraryKeyboard) {
+        auto cancel = std::exchange(libraryKeyboard, {});
+        libraryPrefill.clear();
+        cancel(false, {});
+    }
     showNotice("Keyboard unavailable. Try Browse by platform.");
 }
 
@@ -914,7 +986,7 @@ void MainWindow::OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleI
 
     MenuActions options;
     auto destination = [&](const std::string &label, uint64_t folder) {
-        options.add(label, [this, titleId, folder, neighbor] { moveTitle(titleId, folder, neighbor); });
+        options.add("Move to " + label, [this, titleId, folder, neighbor] { moveTitle(titleId, folder, neighbor); });
     };
     const auto current = Folders::folderOf(titleId);
     const auto natural = Folders::naturalFolder(titleId);
@@ -929,13 +1001,18 @@ void MainWindow::OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleI
             destination(folder.name, folder.id);
         }
     }
+    if (isCatalogTitleId(titleId) && !StartupHealth::session().recovering()) {
+        options.add("Controller profile", [this, titleId] {
+            chooseControllerProfile("T:" + titleIdText(titleId), gridLabel(titleId), [] {});
+        });
+    }
     options.add("New folder...", [this, titleId, neighbor] {
         requestFolderName([this, titleId, neighbor](const std::string &name) {
             moveTitle(titleId, Folders::createFolder(name), neighbor);
         });
     });
     const auto *info = gameList.getGameInfo(titleId);
-    openListMenu(!info || info->name.empty() ? "Move to" : "Move \"" + info->name + "\" to", std::move(options));
+    openListMenu(!info || info->name.empty() ? "Game options" : info->name, std::move(options));
 }
 
 void MainWindow::openFolderSettings(uint64_t folder, uint64_t neighbor) {
@@ -976,6 +1053,7 @@ void MainWindow::confirmDeleteFolder(uint64_t folder, uint64_t neighbor) {
 }
 
 void MainWindow::openListMenu(const std::string &title, MenuActions actions, int32_t selection) {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     closeListMenu();
     menuActions = std::move(actions).page(selection, [this, title](MenuActions all, int32_t row) {
         openListMenu(title, std::move(all), row);
@@ -1048,6 +1126,14 @@ void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t tit
         DEBUG_FUNCTION_LINE("Launch already in progress, ignoring %016llX", titleID);
         return;
     }
+    if (isCatalogTitleId(titleID) && !StartupHealth::session().recovering()) {
+        return checkControllerProfile(
+                "T:" + titleIdText(titleID), [this, titleID] { beginTitleLaunch(titleID); }, [] {});
+    }
+    beginTitleLaunch(titleID);
+}
+
+void MainWindow::beginTitleLaunch(uint64_t titleID) {
     auto *info = gameList.getGameInfo(titleID);
     if (!info) {
         launchFailure(titleID, TitleLauncher::Result::Unavailable);
@@ -1123,7 +1209,7 @@ void MainWindow::showNotice(const std::string &message) {
     libraryGrid->showMessage(message);
 }
 
-void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display) {
+void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display, MenuActions::Action fail) {
     const auto id    = plan.id;
     launchInProgress = true;
     gameList.setPaused(true);
@@ -1147,6 +1233,7 @@ void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisp
     gameList.setPaused(false);
     inputCooldown = 15;
     if (result != TitleLauncher::Result::ResumeMenu) {
+        if (fail) return fail();
         launchFailure(id, result);
     }
 }

@@ -24,6 +24,7 @@
 #include "game/Updates.h"
 #include "gui/GameIcon.h"
 #include "gui/PageDots.h"
+#include "gui/PlazaView.h"
 #include "resources/Resources.h"
 #include "utils/logger.h"
 #include <algorithm>
@@ -37,16 +38,6 @@
 GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
     : GuiTitleBrowser(w, h),
       particleBgImage(w, h, 50, 60.0f, 90.0f, 0.6f, 1.0f), folderTint(w, h, (GX2Color){0, 0, 0, 255}), gameTitle((char *) nullptr, 52, Theme::textStrong()), updateNotice((char *) nullptr, 26, Theme::updateText()), bubbleText((char *) nullptr, 34, Theme::text()), folderBarText((char *) nullptr, 30, Theme::text()),
-      touchTrigger(GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH),
-      wpadTouchTrigger(GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A),
-      leftTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_LEFT | GuiTrigger::STICK_L_LEFT, true),
-      rightTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_RIGHT | GuiTrigger::STICK_L_RIGHT, true),
-      downTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_DOWN | GuiTrigger::STICK_L_DOWN, true), upTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_UP | GuiTrigger::STICK_L_UP, true),
-      buttonATrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_A, true), buttonLTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_L, true),
-      buttonRTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_R, true),
-      buttonBTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_B, true),
-      buttonYTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_Y, true),
-      backButton(w, h), folderMenuButton(w, h), leftButton(w, h), rightButton(w, h), downButton(w, h), upButton(w, h), launchButton(w, h),
       arrowRightImageData(Resources::GetImageData("rightArrow.png")), arrowLeftImageData(Resources::GetImageData("leftArrow.png")), arrowRightImage(arrowRightImageData),
       arrowLeftImage(arrowLeftImageData), arrowRightButton(arrowRightImage.getWidth() / 1.5f, arrowRightImage.getHeight() / 1.5f), arrowLeftButton(arrowLeftImage.getWidth() / 1.5f, arrowLeftImage.getHeight() / 1.5f),
       noIcon(Resources::GetFile("noGameIcon.png"), Resources::GetFileSize("noGameIcon.png"), GX2_TEX_CLAMP_MODE_MIRROR),
@@ -67,34 +58,6 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
     //! GameIndex is the title id to select once the list is loaded
     setSelectedGame(GameIndex);
 
-    leftButton.setTrigger(&leftTrigger);
-    leftButton.clicked.connect(this, &GuiIconGrid::OnLeftClick);
-    this->append(&leftButton);
-
-    rightButton.setTrigger(&rightTrigger);
-    rightButton.clicked.connect(this, &GuiIconGrid::OnRightClick);
-    this->append(&rightButton);
-
-    downButton.setTrigger(&downTrigger);
-    downButton.clicked.connect(this, &GuiIconGrid::OnDownClick);
-    this->append(&downButton);
-
-    upButton.setTrigger(&upTrigger);
-    upButton.clicked.connect(this, &GuiIconGrid::OnUpClick);
-    this->append(&upButton);
-
-    launchButton.setTrigger(&buttonATrigger);
-    launchButton.clicked.connect(this, &GuiIconGrid::OnLaunchClick);
-    this->append(&launchButton);
-
-    backButton.setTrigger(&buttonBTrigger);
-    backButton.clicked.connect(this, &GuiIconGrid::OnBackClick);
-    this->append(&backButton);
-
-    folderMenuButton.setTrigger(&buttonYTrigger);
-    folderMenuButton.clicked.connect(this, &GuiIconGrid::OnFolderMenuClick);
-    this->append(&folderMenuButton);
-
     //! the arrow textures are 1.5x for 1080p
     arrowLeftImage.setScale(1.0f / 1.5f);
     arrowRightImage.setScale(1.0f / 1.5f);
@@ -102,10 +65,6 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
     arrowLeftButton.setEffectGrow();
     arrowLeftButton.setPosition(6, 0);
     arrowLeftButton.setAlignment(ALIGN_LEFT | ALIGN_MIDDLE);
-    arrowLeftButton.setTrigger(&touchTrigger);
-    arrowLeftButton.setTrigger(&wpadTouchTrigger);
-    arrowLeftButton.setTrigger(&buttonLTrigger);
-    arrowLeftButton.clicked.connect(this, &GuiIconGrid::OnLeftArrowClick);
 
     append(&arrowLeftButton);
 
@@ -113,10 +72,6 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
     arrowRightButton.setEffectGrow();
     arrowRightButton.setPosition(-6, 0);
     arrowRightButton.setAlignment(ALIGN_RIGHT | ALIGN_MIDDLE);
-    arrowRightButton.setTrigger(&touchTrigger);
-    arrowRightButton.setTrigger(&wpadTouchTrigger);
-    arrowRightButton.setTrigger(&buttonRTrigger);
-    arrowRightButton.clicked.connect(this, &GuiIconGrid::OnRightArrowClick);
     append(&arrowRightButton);
 
     // The compact layout only has empty slots on its last page.
@@ -127,7 +82,6 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
         button->setImage(image);
         button->setPosition(0, 0);
         //button->setEffectGrow();
-        button->setTrigger(&touchTrigger);
         emptyButtons.push_back(button);
     }
 
@@ -173,18 +127,12 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
     folderWrenchButton = new GuiButton(folderWrenchImage->getWidth() / 1.5f, folderWrenchImage->getHeight() / 1.5f);
     folderWrenchButton->setImage(folderWrenchImage);
     folderWrenchButton->setPosition(360, FOLDER_BAR_Y);
-    folderWrenchButton->setTrigger(&touchTrigger);
-    folderWrenchButton->setTrigger(&wpadTouchTrigger);
     folderWrenchButton->setEffectGrow();
-    folderWrenchButton->clicked.connect(this, &GuiIconGrid::OnFolderWrenchClick);
     append(folderWrenchButton);
 
     folderBackButton = new GuiButton(folderBackImage->getWidth() / 1.5f, folderBackImage->getHeight() / 1.5f);
     folderBackButton->setImage(folderBackImage);
     folderBackButton->setAlignment(ALIGN_LEFT | ALIGN_BOTTOM);
-    folderBackButton->setTrigger(&touchTrigger);
-    folderBackButton->setTrigger(&wpadTouchTrigger);
-    folderBackButton->clicked.connect(this, &GuiIconGrid::OnBackClick);
     append(folderBackButton);
 
     bubbleText.setParent(this);
@@ -380,33 +328,14 @@ uint64_t GuiIconGrid::neighborOf(uint64_t titleId) {
     return layout.neighborOf(titleId);
 }
 
-void GuiIconGrid::OnBackClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
+void GuiIconGrid::back() {
     if (isSearching()) {
-        // The folder tab is hidden in search but can still receive touches.
-        if (button == folderBackButton) return;
         Sounds::play(Sounds::Id::Back);
         setFilter("");
         gameSelectionChanged(this, selectedGame);
-        return;
-    }
-    if (currentFolder == 0) {
-        return;
-    }
-    Sounds::play(Sounds::Id::Back);
-    openFolder(0);
-}
-
-void GuiIconGrid::OnFolderMenuClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    uint64_t titleId = selectedGame;
-    if (titleId == 0) {
-        return;
-    }
-    folderMenuRequested(this, titleId);
-}
-
-void GuiIconGrid::OnFolderWrenchClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    if (currentFolder != 0) {
-        folderMenuRequested(this, currentFolder);
+    } else if (currentFolder) {
+        Sounds::play(Sounds::Id::Back);
+        openFolder(0);
     }
 }
 
@@ -512,6 +441,7 @@ bool GuiIconGrid::rebuildLayout() {
     if (!layout.replace(std::move(result))) {
         return false;
     }
+    cancelPointer();
     viewport.layoutChanged();
     displayOrderVersion++;
     bUpdatePositions = true;
@@ -556,6 +486,7 @@ void GuiIconGrid::jumpTo(uint64_t id) {
 }
 
 void GuiIconGrid::setSelectedGame(uint64_t idx, int32_t slot) {
+    cancelPointer();
     //! Only update the two affected icons, even with hundreds of games.
     std::lock_guard<std::recursive_mutex> guard(containerMutex);
     auto previous = gameInfoContainers.find(selectedGame);
@@ -638,42 +569,11 @@ void GuiIconGrid::navigate(GamePicker::Move direction) {
     Sounds::play(curPage != pageBefore ? Sounds::Id::Page : Sounds::Id::Select);
 }
 
-void GuiIconGrid::OnLeftArrowClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    navigate(GamePicker::Move::PreviousPage);
-}
-
-void GuiIconGrid::OnRightArrowClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    navigate(GamePicker::Move::NextPage);
-}
-
-void GuiIconGrid::OnLeftClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    navigate(GamePicker::Move::Left);
-}
-
-void GuiIconGrid::OnRightClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    navigate(GamePicker::Move::Right);
-}
-
-void GuiIconGrid::OnDownClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    navigate(GamePicker::Move::Down);
-}
-
-void GuiIconGrid::OnUpClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    navigate(GamePicker::Move::Up);
-}
-
-void GuiIconGrid::OnLaunchClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    //! do not auto launch when wiimote is pointing to screen and presses A
-    if ((trigger == &buttonATrigger) && (controller->chan & (GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5)) && controller->data.validPointer) {
-        return;
-    }
-    activateSelection();
-}
-
 void GuiIconGrid::activateSelection() {
+    cancelPointer();
     uint64_t titleId = getSelectedGame();
     //! Ignore events from the previous page, folder or filter while the view changes.
-    if (bUpdatePositions || !viewport.settled(curPage) || !layout.onPage(titleId, curPage, selectedSlot)) {
+    if (bUpdatePositions || !viewport.settled(curPage) || !layout.occupies(titleId, selectedSlot, curPage)) {
         return;
     }
     if (Folders::isFolder(titleId)) {
@@ -693,26 +593,48 @@ void GuiIconGrid::activateSelection() {
     gameLaunchClicked(this, titleId);
 }
 
-void GuiIconGrid::OnGameButtonClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
+void GuiIconGrid::clickAt(const GuiController &controller) {
     if (bUpdatePositions || !viewport.settled(curPage)) {
+        cancelPointer();
+        return;
+    }
+    auto hit = [&](GuiButton &button) {
+        return button.isVisible() && !button.isStateSet(STATE_DISABLED | STATE_DISABLE_INPUT, controller.chanIdx) &&
+               button.isInside(controller.data.x, controller.data.y);
+    };
+    // The arrow overlays the peeking middle tile. One press goes only to
+    // the topmost control, even when GuiFrame reorders children for drawing.
+    const bool left = hit(arrowLeftButton);
+    if (left || hit(arrowRightButton)) {
+        cancelPointer();
+        navigate(left ? GamePicker::Move::PreviousPage : GamePicker::Move::NextPage);
+        return;
+    }
+    const bool goBack = hit(*folderBackButton);
+    if (currentFolder && !isSearching() && (goBack || hit(*folderWrenchButton))) {
+        cancelPointer();
+        if (goBack) back();
+        else
+            folderMenuRequested(this, currentFolder);
         return;
     }
     for (auto id : visibleTitles) {
         auto item = gameInfoContainers.find(id);
-        if (item == gameInfoContainers.end() || item->second->button != button) {
-            continue;
-        }
-        //! A peeking icon may select another page. Opening requires a settled
-        //! page and a second click on the same selected icon.
-        if (id == selectedGame) {
-            OnLaunchClick(button, controller, trigger);
-        } else if (const int32_t slot = layout.offset(id); slot >= 0) {
-            setSelectedGame(id, slot);
+        if (item == gameInfoContainers.end() || !hit(*item->second->button)) continue;
+        const int32_t slot = layout.offset(id, id == selectedGame ? selectedSlot : -1);
+        if (slot < 0) break;
+        const bool selected = id == selectedGame && slot == selectedSlot;
+        if (!selected) setSelectedGame(id, slot);
+        const bool confirmed = !controller.chanIdx || pointer.confirm(controller.chanIdx, id, slot);
+        if (selected && confirmed) {
+            activateSelection();
+        } else {
             gameSelectionChanged(this, selectedGame);
             Sounds::play(Sounds::Id::Select);
         }
         return;
     }
+    cancelPointer();
 }
 
 void GuiIconGrid::OnGameTitleAdded(gameInfo *info) {
@@ -729,9 +651,6 @@ void GuiIconGrid::OnGameTitleAdded(gameInfo *info) {
     button->setImage(image);
     button->setPosition(0, 0);
     button->setEffectGrow();
-    button->setTrigger(&touchTrigger);
-    button->setTrigger(&wpadTouchTrigger);
-    button->clicked.connect(this, &GuiIconGrid::OnGameButtonClick);
 
     GameInfoContainer *container = new GameInfoContainer(button, image, info);
     container->refreshNames();
@@ -776,6 +695,7 @@ void GuiIconGrid::OnGameTitleUpdated(gameInfo *info) {
 }
 
 void GuiIconGrid::process() {
+    inputHandled       = false;
     const auto &prefs  = QuickSettings::get();
     const bool changed = prefs.layout != previousPrefs.layout ||
                          (prefs.layout == QuickSettings::Layout::Rows && (prefs.firstRow != previousPrefs.firstRow ||
@@ -877,20 +797,12 @@ void GuiIconGrid::applyFolderBar(bool inFolder, bool searching) {
         e->setVisible(wrench);
     }
     folderWrenchButton->setVisible(wrench);
-    //! setState only adds state bits, enabling needs clearState. The back tab is only hidden,
-    //! never disabled: the tap that closes the folder would stay pressed on a disabled button
-    //! and the next tap on the tab would be ignored (OnBackClick does nothing on the main grid).
-    if (wrench) {
-        folderWrenchButton->clearState(GuiElement::STATE_DISABLED);
-    } else {
-        folderWrenchButton->setState(GuiElement::STATE_DISABLED);
-    }
-    folderBackButton->clearState(GuiElement::STATE_DISABLED);
     gameTitle.setVisible(!bar);
     folderBarShown.clear(); // set the text again for the new mode
 }
 
 void GuiIconGrid::setVisible(bool v) {
+    cancelPointer();
     GuiFrame::setVisible(v);
     if (!v) dashboard.clearCovers();
     if (v) {
@@ -901,7 +813,46 @@ void GuiIconGrid::setVisible(bool v) {
 }
 
 void GuiIconGrid::update(GuiController *c) {
+    if (!c || !isVisible() || isStateSet(STATE_DISABLED | STATE_HIDDEN | STATE_DISABLE_INPUT, c->chanIdx)) {
+        cancelPointer();
+        return;
+    }
+    // libgui handles hover. Dispatch each edge here instead of latching
+    // GuiButtons across channels or losing releases when tiles detach.
     GuiFrame::update(c);
+    const auto &pad     = c->data;
+    const bool wireless = c->chanIdx != 0;
+    if (wireless) pointer.observe(c->chanIdx, pad.validPointer && c->lastData.validPointer, pad.buttons_h & GuiTrigger::BUTTON_A);
+    const auto down   = pad.buttons_d;
+    using Pointer     = GamePicker::GridPointer;
+    const auto target = Pointer::target(wireless, down == GuiTrigger::BUTTON_A, pad.touched && !c->lastData.touched, pad.validPointer, c->lastData.validPointer);
+    if (inputHandled || (target == Pointer::Target::None && !down)) return;
+    inputHandled = true;
+    if (!wireless || target != Pointer::Target::Tile) cancelPointer();
+
+    // Never move and launch the new, not-yet-rendered selection together.
+    using GamePicker::Move;
+    if (down & GuiTrigger::BUTTON_B) back();
+    else if (down & GuiTrigger::BUTTON_Y) {
+        if (selectedGame) folderMenuRequested(this, selectedGame);
+    } else if (down & GuiTrigger::BUTTON_L)
+        navigate(Move::PreviousPage);
+    else if (down & GuiTrigger::BUTTON_R)
+        navigate(Move::NextPage);
+    else if (down & (GuiTrigger::BUTTON_LEFT | GuiTrigger::STICK_L_LEFT))
+        navigate(Move::Left);
+    else if (down & (GuiTrigger::BUTTON_RIGHT | GuiTrigger::STICK_L_RIGHT))
+        navigate(Move::Right);
+    else if (down & (GuiTrigger::BUTTON_UP | GuiTrigger::STICK_L_UP))
+        navigate(Move::Up);
+    else if (down & (GuiTrigger::BUTTON_DOWN | GuiTrigger::STICK_L_DOWN))
+        navigate(Move::Down);
+    else if (target == Pointer::Target::Tile)
+        clickAt(*c);
+    else if (target == Pointer::Target::Selection)
+        activateSelection();
+    else
+        inputHandled = false;
 }
 
 void GuiIconGrid::placeRows() {
@@ -923,10 +874,6 @@ void GuiIconGrid::placeRows() {
 
 void GuiIconGrid::updateButtonPositions() {
     std::lock_guard<std::recursive_mutex> containerLock(containerMutex);
-    //! The arrows are only hidden on the first / last page, never disabled: a button that
-    //! gets disabled while its trigger is held (L that just went to the first page) never
-    //! sees the release, keeps the press and ignored L (or R, or a tap) afterwards.
-    //! navigate() itself stops at the first and the last page.
     arrowRightButton.setVisible(false);
     arrowLeftButton.setVisible(false);
 
@@ -1009,7 +956,9 @@ void GuiIconGrid::draw(CVideo *pVideo) {
     //! the BG needs to be rendered to stencil
     pVideo->setStencilRender(true);
     backgroundImage->draw(pVideo);
-    if (!Theme::illustrated() && QuickSettings::get().motion) {
+    if (plaza && plaza->behindGrid()) {
+        plaza->drawBackground(pVideo);
+    } else if (!Theme::illustrated() && QuickSettings::get().motion) {
         particleBgImage.draw(pVideo);
     }
     //! drawn with the BG, where depth writes are off; with depth on this full screen

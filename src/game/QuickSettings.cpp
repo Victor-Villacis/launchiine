@@ -7,6 +7,7 @@
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -15,7 +16,25 @@
 namespace QuickSettings {
     namespace {
         constexpr const char *DIRECTORY = "fs:/vol/external01/wiiu/launchiine";
-        constexpr size_t MAX_BYTES      = 2048;
+        constexpr size_t MAX_BYTES      = 2048 + std::string_view("residents=heroes\nworld=courtyard\n").size();
+
+        // Omit default choices so older profiles keep their original format.
+        constexpr std::pair<Plaza, std::string_view> PLAZA_MODES[] = {
+                {Plaza::Background, "plaza=background\n"},
+                {Plaza::Companion, "plaza=companion\n"},
+                {Plaza::Both, "plaza=both\n"},
+                {Plaza::Gallery, "plaza=gallery\n"}};
+
+        constexpr std::pair<Residents, std::string_view> CASTS[] = {
+                {Residents::Heroes, "residents=heroes\n"},
+                {Residents::Mixed, "residents=mixed\n"},
+                {Residents::Custom, "residents=custom\n"}};
+
+        constexpr std::pair<World, std::string_view> WORLDS[] = {
+                {World::Courtyard, "world=courtyard\n"},
+                {World::Market, "world=market\n"},
+                {World::Sky, "world=sky\n"},
+                {World::Night, "world=night\n"}};
 
         bool eligible(uint64_t id) {
             return isCatalogTitleId(id) || isHomebrewTitle(id);
@@ -50,17 +69,31 @@ namespace QuickSettings {
 
         std::string encode(const State &state) {
             // Keep files with the original defaults readable by earlier builds.
-            std::string text  = "quick-v1\n";
             const bool pinned = !state.pinnedSearch.empty();
-            if (state.ultraFast || pinned || state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) {
-                text = state.ultraFast ? "quick-v4\nlayout=" : pinned ? "quick-v3\nlayout="
-                                                                      : "quick-v2\nlayout=";
+            unsigned version  = 1;
+            if (state.layout != Layout::Classic || state.firstRow != FirstRow::Favorites) version = 2;
+            if (pinned) version = 3;
+            if (state.ultraFast) version = 4;
+            if (state.plaza != Plaza::Off) version = 5;
+            if (state.residents != Residents::Visitors) version = 6;
+            if (state.world != World::Automatic) version = 7;
+            std::string text = "quick-v" + std::to_string(version) + "\n";
+            if (version >= 2) {
+                text += "layout=";
                 text += state.layout == Layout::Classic ? "classic\n" : state.layout == Layout::Rows ? "rows\n"
                                                                                                      : "covers\n";
                 text += "first=";
                 text += state.firstRow == FirstRow::Favorites ? "favorites\n" : state.firstRow == FirstRow::Recent ? "recent\n"
                                                                                                                    : "library\n";
             }
+            const auto appendChoice = [&](const auto &choices, auto selected) {
+                for (const auto &[choice, line] : choices) {
+                    if (choice == selected) text += line;
+                }
+            };
+            appendChoice(PLAZA_MODES, state.plaza);
+            appendChoice(CASTS, state.residents);
+            appendChoice(WORLDS, state.world);
             if (state.ultraFast) text += "fast=1\n";
             if (pinned) text += "pin=" + state.pinnedSearch + "\n";
             text += "hints=";
@@ -113,9 +146,11 @@ namespace QuickSettings {
         // overwrite a future version, an unknown field or a truncated file.
         bool decode(std::string_view text, State &out) {
             State state;
-            const bool v4 = consume(text, "quick-v4\nlayout=");
-            const bool v3 = !v4 && consume(text, "quick-v3\nlayout=");
-            if (v4 || v3 || consume(text, "quick-v2\nlayout=")) {
+            if (!consume(text, "quick-v") || text.size() < 2 || text[0] < '1' || text[0] > '7' || text[1] != '\n') return false;
+            const int version = text[0] - '0';
+            text.remove_prefix(2);
+            if (version >= 2) {
+                if (!consume(text, "layout=")) return false;
                 if (consume(text, "rows\n")) state.layout = Layout::Rows;
                 else if (consume(text, "covers\n"))
                     state.layout = Layout::Covers;
@@ -126,15 +161,25 @@ namespace QuickSettings {
                     state.firstRow = FirstRow::Library;
                 else if (!consume(text, "first=favorites\n"))
                     return false;
-            } else if (!consume(text, "quick-v1\n")) {
-                return false;
             }
-            if (v4) {
-                if (!consume(text, "fast=1\n")) return false;
-                state.ultraFast = true;
-            }
-            const bool pinned = (v3 || v4) && consume(text, "pin=");
-            if (v3 && !pinned) return false;
+            // The choice that defines the record version is required. Earlier
+            // choices may be absent when their defaults are still in use.
+            const auto readChoice = [&](int introduced, const auto &choices, auto &selected) {
+                if (version < introduced) return true;
+                for (const auto &[choice, line] : choices) {
+                    if (consume(text, line)) {
+                        selected = choice;
+                        return true;
+                    }
+                }
+                return version != introduced;
+            };
+            if (!readChoice(5, PLAZA_MODES, state.plaza) || !readChoice(6, CASTS, state.residents) ||
+                !readChoice(7, WORLDS, state.world)) return false;
+            state.ultraFast = version >= 4 && consume(text, "fast=1\n");
+            if (version == 4 && !state.ultraFast) return false;
+            const bool pinned = version >= 3 && consume(text, "pin=");
+            if (version == 3 && !pinned) return false;
             if (pinned) {
                 const auto end = text.find('\n');
                 if (end == text.npos || !validPin(text.substr(0, end))) return false;
@@ -213,10 +258,11 @@ namespace QuickSettings {
                 writable = file == File::Missing || (file == File::Present && load(original));
                 if (!writable) {
                     std::string backup;
-                    // A damaged file can still explicitly opt out. Never undo
-                    // that choice by loading an older, active personal profile.
-                    const bool optedOut = profile && original.rfind("personal=0\n", 0) == 0;
-                    if (!missing && !optedOut && read(previous.c_str(), backup) == File::Present && load(backup)) {
+                    // load() only sets active for a complete opt-in header.
+                    // If a personal file is unreadable or its header was torn,
+                    // an older profile must not bring private history back.
+                    const bool canRecover = !profile || active;
+                    if (!missing && canRecover && read(previous.c_str(), backup) == File::Present && load(backup)) {
                         // Do not expose an inactive personal library.
                         if (!profile || active) fallback = true;
                         else
@@ -319,6 +365,12 @@ namespace QuickSettings {
             next.*field = value;
             return store().save(std::move(next));
         }
+
+        template<typename T, size_t N>
+        bool setChoice(T State::*field, T value, T fallback, const std::pair<T, std::string_view> (&choices)[N]) {
+            if (value != fallback && std::none_of(std::begin(choices), std::end(choices), [value](const auto &choice) { return choice.first == value; })) return false;
+            return set(field, value);
+        }
     } // namespace
 
     void selectUser(uint32_t persistentId) {
@@ -359,6 +411,18 @@ namespace QuickSettings {
 
     bool setLayout(Layout value) {
         return (value == Layout::Classic || value == Layout::Rows || value == Layout::Covers) && set(&State::layout, value);
+    }
+
+    bool setPlaza(Plaza value) {
+        return setChoice(&State::plaza, value, Plaza::Off, PLAZA_MODES);
+    }
+
+    bool setResidents(Residents value) {
+        return setChoice(&State::residents, value, Residents::Visitors, CASTS);
+    }
+
+    bool setWorld(World value) {
+        return setChoice(&State::world, value, World::Automatic, WORLDS);
     }
 
     bool setFirstRow(FirstRow value) {

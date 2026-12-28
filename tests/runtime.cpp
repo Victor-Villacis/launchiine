@@ -108,6 +108,21 @@ static void testLifecycle() {
 static void testWindow() {
     FrameMetrics frames;
     assert(frames.snapshot().count == 0 && !frames.snapshot().p99Us);
+    FrameMetrics intervals;
+    assert(!intervals.snapshot().fpsTenths());
+    intervals.record(0);
+    assert(!intervals.snapshot().fpsTenths());
+    intervals.reset();
+    for (unsigned i = 0; i < 120; ++i) intervals.record(16667);
+    assert(intervals.snapshot().fpsTenths() == 600);
+    for (unsigned i = 0; i < 120; ++i) intervals.record(33333);
+    assert(intervals.snapshot().fpsTenths() == 400);
+    for (unsigned i = 0; i < 180; ++i) intervals.record(33333);
+    assert(intervals.snapshot().fpsTenths() == 300);
+    intervals.reset();
+    assert(!intervals.snapshot().count && !intervals.snapshot().elapsedUs);
+    intervals.record(20001);
+    assert(intervals.snapshot().fpsTenths() == 500 && intervals.snapshot().p95Us == 20001);
     FrameMetrics ranks;
     for (unsigned i = 300; i; --i) {
         ranks.record(16665 + i);
@@ -127,6 +142,7 @@ static void testWindow() {
     assert(frames.record(UINT32_MAX));
     sample = frames.snapshot();
     assert(sample.slow == FrameMetrics::WINDOW && sample.count == sample.slow);
+    assert(sample.elapsedUs == UINT32_MAX * 300ULL && !sample.fpsTenths());
     assert(sample.p99Us == UINT32_MAX && sample.p95Us == UINT32_MAX);
     assert(sample.meanUs == UINT32_MAX && sample.peakUs == UINT32_MAX);
     for (unsigned i = 0; i < FrameMetrics::WINDOW; ++i) assert(!frames.record(8000));

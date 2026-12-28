@@ -327,7 +327,7 @@ static void controls() {
     view.replace(titles);
     assert(view.move(5, Move::Right) == 16);
     assert(view.move(16, Move::Left) == 5);
-    assert(view.move(15, Move::Right) == 17);
+    assert(view.move(15, Move::Right) == 16);
     assert(view.move(17, Move::Right) == 0);
     assert(view.move(12, Move::NextPage) == 17);
     assert(view.move(17, Move::PreviousPage) == 2);
@@ -339,6 +339,100 @@ static void controls() {
     view.replace(titles);
     assert(view.move(5, Move::Down) == 7);
     assert(view.move(7, Move::Down) == 0);
+}
+
+static void pageEdges() {
+    Layout view;
+    for (int count = 1; count <= 4096; ++count) {
+        std::vector<uint64_t> ids(count);
+        std::iota(ids.begin(), ids.end(), 1);
+        view.replace(std::move(ids));
+        const int start = (count - 1) / PER_PAGE * PER_PAGE;
+        const int lastRow = (count - 1 - start) / COLS;
+        // Every possible final-page shape at every library size. The first
+        // column is always a way back, even when the old row no longer exists.
+        for (int row = 0; row < ROWS; ++row) {
+            const int edge = start + row * COLS;
+            assert(view.moveSlot(edge, Move::Left) == (start && row <= lastRow ? edge - PER_PAGE + COLS - 1 : -1));
+            assert(view.moveSlot(edge + COLS - 1, Move::Right) == -1);
+            if (!start) continue;
+            const int old = edge - PER_PAGE + COLS - 1;
+            const int destination = start + std::min(row, lastRow) * COLS;
+            assert(view.moveSlot(old, Move::Right) == destination);
+            assert(view.moveSlot(destination, Move::Left) == destination - PER_PAGE + COLS - 1);
+        }
+        for (int slot = start; slot < count; ++slot) {
+            assert(view.moveSlot(slot, Move::NextPage) == -1);
+            assert(view.moveSlot(slot, Move::PreviousPage) == (start ? slot - PER_PAGE : -1));
+            if (slot == count - 1) assert(view.moveSlot(slot, Move::Right) == -1);
+        }
+        if (start) {
+            for (int old = start - PER_PAGE; old < start; ++old) {
+                assert(view.moveSlot(old, Move::NextPage) == std::min(count - 1, old + PER_PAGE));
+            }
+        }
+    }
+    std::puts("Classic edges PASS (all rows, 1–4096 titles, short last rows, L/R and horizontal crossing)");
+}
+
+static void pointing() {
+    using Target = GridPointer::Target;
+    // No controller fall-through on a blank pointed click, a missing A edge
+    // or a lost tracking sample. GamePad and unpointed A still launch.
+    assert(GridPointer::target(true, true, false, true, false) == Target::Tile);
+    assert(GridPointer::target(true, false, false, true, true) == Target::None);
+    assert(GridPointer::target(true, true, false, false, true) == Target::None);
+    assert(GridPointer::target(true, true, false, false, false) == Target::Selection);
+    assert(GridPointer::target(false, true, false, true, true) == Target::Selection);
+    assert(GridPointer::target(false, false, true, true, false) == Target::Tile);
+    assert(GridPointer::target(false, false, true, false, true) == Target::None);
+
+    Layout view;
+    view.replace({11, 12, 13});
+    assert(view.occupies(12, 1, 0));
+    assert(!view.occupies(12, 0, 0) && !view.occupies(12, 1, 1));
+    assert(!view.occupies(12, -1, 0) && !view.occupies(12, 30, 2));
+    view.replace({11, 13, 12});
+    assert(view.onPage(12, 0, 1) && !view.occupies(12, 1, 0));
+    for (int remote = 1; remote <= 4; ++remote) {
+        const int other = remote % 4 + 1;
+        GridPointer p;
+        assert(!p.confirm(remote, 12, 2)); // already highlighted on arrival
+        p.observe(remote, true, true);
+        p.observe(other, true, false);
+        assert(!p.confirm(remote, 12, 2)); // no release from the owner
+        p.observe(remote, true, false);
+        assert(p.confirm(remote, 12, 2));
+        assert(!p.confirm(remote, 12, 2)); // one activation per pair
+        p.observe(remote, true, false);
+        assert(!p.confirm(other, 12, 2));
+        p.observe(other, true, false);
+        assert(!p.confirm(other, 13, 2)); // different title after data refresh
+        p.observe(other, true, false);
+        assert(!p.confirm(other, 13, 1)); // same title in a different slot
+        p.observe(other, false, false); // IR interruption or disconnect
+        assert(!p.confirm(other, 13, 1));
+        p.observe(other, true, false);
+        p.clear(); // menu, navigation, layout change or blank press
+        assert(!p.confirm(other, 13, 1));
+        assert(!p.confirm(other, 0, 1) && !p.confirm(0, 13, 1) && !p.confirm(5, 13, 1));
+
+        // Select a peeking tile, release during the scroll and confirm it
+        // only once it has reached its final position.
+        for (int row = 0; row < ROWS; ++row) {
+            const int slot = PER_PAGE + COLS * row;
+            const uint64_t id = slot + 1;
+            GridViewport grid;
+            grid.select(0, false);
+            assert(!p.confirm(remote, id, slot));
+            grid.select(1, true);
+            p.observe(remote, true, false);
+            assert(!grid.settled(1));
+            while (grid.advance()) {}
+            assert(grid.settled(1) && p.confirm(remote, id, slot));
+        }
+    }
+    std::puts("TV pointing PASS (four Remotes, two presses, lost tracking, slot changes, page transitions)");
 }
 
 static void reachability(int count) {
@@ -460,6 +554,8 @@ int main() {
     focusAfterMove();
     delayedMatch();
     controls();
+    pageEdges();
+    pointing();
     viewport();
     for (int size : {1, 2, 5, 6, 10, 14, 15, 16, 17, 29, 30, 31, 181, 299, 300, 301, 317, 409, 700}) {
         reachability(size);

@@ -6,8 +6,17 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import struct
 import unittest
+import zlib
 
 import cemu
+
+
+def resident_pack(version, scene=0, still=0):
+    """Single opaque 64 x 96 sprite in the legacy, scene or compressed format."""
+    image = struct.pack("<BBB9xHHBB", 0, 0, 2, 64, 96, 32, 40) + bytes([255]) * (64 * 96 * 4)
+    flags = b"" if version == 1 else bytes([scene, still, 0, 0])
+    header = struct.pack(">4sII", f"LPR{version}".encode(), 1, zlib.crc32(flags + image))
+    return header + flags + (zlib.compress(image) if version == 3 else image)
 
 
 class EmulatorTest(unittest.TestCase):
@@ -45,6 +54,122 @@ class EmulatorTest(unittest.TestCase):
             names.append(f"{tid:016X}\tFixture 00{i}\tFixture 00{i}\tWUP-P-Z00{i}\n")
         (self.prefs / "icons.bin").write_bytes(icons)
         (self.prefs / "names.txt").write_text("".join(names))
+
+    def test_single_window_only_changes_host_presentation(self):
+        default = (self.profile / "settings.xml").read_text()
+        self.assertIn("<open_pad>true</open_pad>", default)
+        self.args.root = self.root.parent / "one-window"
+        self.args.single_window = True
+        with redirect_stdout(io.StringIO()):
+            cemu.prepare(self.args)
+        other = self.args.root / "portable"
+        self.assertEqual((other / "settings.xml").read_text(),
+                         default.replace("<open_pad>true", "<open_pad>false"))
+        for file in other.rglob("*"):
+            if file.is_file() and file.name != "settings.xml":
+                self.assertEqual(file.read_bytes(), (self.profile / file.relative_to(other)).read_bytes())
+
+    def library_profile(self):
+        # macOS /var may be a symlink. Use the same direct local paths required by the compiler.
+        self.args.root = self.root.parent.resolve() / "library"
+        self.args.rpx = self.args.rpx.resolve()
+        self.args.count = 30
+        self.args.library_index = self.args.root.parent / "library-v1.tsv"
+        body = b"".join(cemu.build_library.Record(f"U:XY0{i}", f"XY0{i}", f"Demo {i}", "Wii U",
+                                                 tid=f"000500001111000{i}", folder=f"Package {i}").row()
+                        for i in range(6))
+        data = f"LUI1\t6\t6\t{zlib.crc32(body):08X}\n".encode() + body
+        self.args.library_index.write_bytes(data)
+        return data
+
+    def test_library_profile_requires_opt_in_and_only_copies_metadata(self):
+        self.assertFalse((self.prefs / "cemu-library.test").exists())
+        self.assertFalse((self.prefs / "library-v1.tsv").exists())
+        data = self.library_profile()
+        self.args.fast = True
+        self.args.audio = "both"
+        (self.args.root.parent / "Package 1").mkdir()
+        (self.args.root.parent / "Package 1/title.tmd").write_bytes(b"never copy")
+        with redirect_stdout(io.StringIO()):
+            cemu.prepare(self.args)
+        profile = self.args.root / "portable"
+        prefs = profile / "sdcard/wiiu/launchiine"
+        self.assertIn("WUP-N-JZ13", (profile / "mlc01/usr/title/00050000/fa00000d/meta/meta.xml").read_text())
+        self.assertTrue((prefs / "cemu-library.test").is_file())
+        self.assertEqual((prefs / "library-v1.tsv").read_bytes(), data)
+        self.assertEqual((prefs / "covers/AMKE01.lcv").read_bytes(), cemu.poster(1))
+        self.assertEqual((prefs / "emulator-art/nes.lcv").read_bytes(), cemu.poster(2))
+        self.assertTrue((prefs / "emulator-v1.tsv").read_bytes().startswith(b"LUE1\t2\t"))
+        self.assertEqual((profile / "sdcard/roms/nes/Example.nes").read_bytes(), b"fixture")
+        self.assertFalse((profile / "sdcard/roms/gba/Missing.gba").exists())
+        self.assertFalse(list(profile.rglob("*.tmd")))
+        self.assertFalse(list(profile.rglob("*.rpx")))
+        self.assertEqual(len(list(profile.rglob("iconTex.tga"))), 30)
+        with self.assertRaises(FileExistsError):
+            cemu.prepare(self.args)
+        self.assertEqual(self.args.library_index.read_bytes(), data)
+
+    def test_max_emulator_profile_has_ten_thousand_distinct_rows(self):
+        header, body = cemu.emulator_fixture(1000).split(b"\n", 1)
+        self.assertEqual(header, f"LUE1\t10000\t{zlib.crc32(body):08X}".encode())
+        self.assertEqual(len({row.split(b"\t")[0] for row in body.splitlines()}), 10000)
+        self.assertEqual(body.count(b"\tFamily\t"), 1)
+        self.assertLess(len(body), 4 * 1024 * 1024)
+
+    def test_library_rejects_incompatible_profiles_before_creating_root(self):
+        data = self.library_profile()
+        for key, value in (("count", 29), ("count", 1001), ("layout", "rows"), ("recovery", True),
+                           ("stress", True), ("usb", True), ("lifecycle", True), ("warm", True),
+                           ("manual", True), ("pin", "Fixture")):
+            args = SimpleNamespace(**vars(self.args))
+            setattr(args, key, value)
+            with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                cemu.prepare(args)
+            self.assertFalse(args.root.exists())
+        for bad in (b"wrong format", data[:-1], data.replace(b"Demo", b"Test"),
+                    data.replace(b"LUI1\t6\t6", b"LUI1\t6\t5")):
+            self.args.library_index.write_bytes(bad)
+            with self.assertRaises(ValueError):
+                cemu.prepare(self.args)
+            self.assertFalse(self.args.root.exists())
+        self.args.library_index.write_bytes(data)
+        alias = self.args.root.parent / "linked.tsv"
+        alias.symlink_to(self.args.library_index)
+        self.args.library_index = alias
+        with self.assertRaisesRegex(ValueError, "symlink"):
+            cemu.prepare(self.args)
+        self.assertFalse(self.args.root.exists())
+
+    def test_library_driver_logs_cannot_pass_standard_verification(self):
+        log = self.log.read_text()
+        for line in ("Universal test begin", "Universal test FAIL", "Universal test PASS"):
+            self.log.write_text(log + line)
+            with self.assertRaisesRegex(ValueError, "verify_library"):
+                cemu.verify(self.args)
+
+    def test_lifecycle_requires_ordered_returns_and_clean_exit(self):
+        log = self.log.read_text() + "PROCUI_STATUS_IN_FOREGROUND\nCemu lifecycle build, titles=30\n"
+        for phase, samples in (("idle", 60), ("navigation", 60), ("dialogs", 80)):
+            log += (f"Lifecycle phase={phase} intervals={samples} fps_x10=598 p95_us=16990 peak_us=21445 "
+                    "slow=1 work_p95_us=8200 work_peak_us=10100\n")
+        for index in (1, 2):
+            log += ("SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
+                    f"Lifecycle restored={index} dialog={index - 1}\nEnabled TV and GamePad on first frame\n"
+                    "Menu first restored frame in 12 ms\n")
+        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1 scenes=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
+                "Menu workers stopped in 20 ms\nStop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
+        with redirect_stdout(io.StringIO()):
+            cemu.check_lifecycle(log, 30)
+        for bad in (log.replace("restored=2", "restored=1"), log.replace("dialog=1", "dialog=0"),
+                    log.replace("fps_x10=598", "fps_x10=0"), log.replace("intervals=80", "intervals=79"),
+                    log.replace("coreinit.exit(0)", ""), log.replace("stopped (0)", "stopped (1)"),
+                    log.replace("Launch failed", "Lifecycle FAIL"), log + "AXFreeVoice() called on free voice",
+                    log + "Audio frame still running", log + "Launch preparation took 1 ms", log + log):
+            with self.assertRaises(ValueError):
+                cemu.check_lifecycle(bad, 30)
+        self.log.write_text(log)
+        with self.assertRaises(ValueError):
+            cemu.verify(self.args)
 
     def test_isolation_and_complete_evidence(self):
         with self.assertRaises(FileExistsError):
@@ -107,6 +232,112 @@ class EmulatorTest(unittest.TestCase):
             marker.write_bytes(b"")
             with self.assertRaisesRegex(ValueError, "recovery marker"):
                 cemu.verify(self.args)
+
+    def test_plaza_requires_successful_asset_load_and_honors_motion(self):
+        original = self.log.read_text()
+        for mode in ("both", "companion", "background"):
+            self.args.plaza = mode
+            self.args.motion = mode == "both"
+            data = cemu.preferences(self.args)
+            self.assertTrue(data.startswith(b"quick-v5\nlayout=classic\nfirst=favorites\nplaza="))
+            (self.prefs / "quick-settings.txt").write_bytes(data)
+            self.log.write_text(original)
+            with self.assertRaisesRegex(ValueError, "View ready"):
+                cemu.verify(self.args)
+            base = original + f"View ready mode={cemu.PLAZA[mode]} motion={int(self.args.motion)}\n"
+            if mode != "background":
+                self.log.write_text(base)
+                with self.assertRaisesRegex(ValueError, "world ready"):
+                    cemu.verify(self.args)
+                base += "Plaza world ready=1\n"
+            self.log.write_text(base)
+            with redirect_stdout(io.StringIO()):
+                cemu.verify(self.args)
+            self.log.write_text(original + "Optional plaza artwork unavailable\n")
+            with self.assertRaisesRegex(ValueError, "assets failed"):
+                cemu.verify(self.args)
+
+    def test_residents_require_positive_evidence_and_explicit_fallback(self):
+        original = self.log.read_text()
+        self.args.plaza = "companion"
+        base = original + "View ready mode=2 motion=0 portrait=0\nPlaza world ready=1\n"
+        pack = self.prefs / "residents.lpr"
+        pack.write_bytes(resident_pack(1))
+        for cast, code in (("heroes", 1), ("mixed", 2), ("custom", 3)):
+            self.args.residents = cast
+            data = cemu.preferences(self.args)
+            self.assertIn(f"plaza=companion\nresidents={cast}\n".encode(), data)
+            self.assertTrue(data.startswith(b"quick-v6\n"))
+            (self.prefs / "quick-settings.txt").write_bytes(data)
+            self.log.write_text(base)
+            with self.assertRaisesRegex(ValueError, "residents ready"):
+                cemu.verify(self.args)
+            self.log.write_text(base + f"Plaza residents ready={code} still=0\n")
+            with redirect_stdout(io.StringIO()):
+                cemu.verify(self.args)
+        pack.unlink()
+        with self.assertRaisesRegex(ValueError, "Missing custom pack"):
+            cemu.verify(self.args)
+        self.log.write_text(base + "Plaza residents unavailable=3, using visitors\n")
+        with self.assertRaisesRegex(ValueError, "fallback state"):
+            cemu.verify(self.args)
+        self.args.expect_pack_fallback = True
+        with redirect_stdout(io.StringIO()):
+            cemu.verify(self.args)
+        self.log.write_text(self.log.read_text() + "Plaza residents ready=3\n")
+        with self.assertRaisesRegex(ValueError, "Invalid pack"):
+            cemu.verify(self.args)
+
+    def test_scene_precedence_and_required_prop(self):
+        self.args.plaza = "companion"
+        self.args.residents = "custom"
+        base = self.log.read_text() + "View ready mode=2 motion=0\nPlaza residents ready=3 still=1\n"
+        for version in (2, 3):
+            with self.subTest(version=version), redirect_stdout(io.StringIO()):
+                self.args.world = "market"
+                data = cemu.preferences(self.args)
+                self.assertTrue(data.startswith(b"quick-v7\n"))
+                self.assertIn(b"residents=custom\nworld=market\n", data)
+                (self.prefs / "quick-settings.txt").write_bytes(data)
+                (self.prefs / "residents.lpr").write_bytes(resident_pack(version, 3, 1))
+                self.log.write_text(base + "Plaza world ready=2\n")
+                with self.assertRaisesRegex(ValueError, "prop ready"):
+                    cemu.verify(self.args)
+                self.log.write_text(base + "Plaza world ready=2\nPlaza prop ready=2\n")
+                cemu.verify(self.args)
+                self.args.world = "auto"
+                (self.prefs / "quick-settings.txt").write_bytes(cemu.preferences(self.args))
+                with self.assertRaisesRegex(ValueError, "Expected world"):
+                    cemu.verify(self.args)
+                self.log.write_text(base + "Plaza world ready=4\nPlaza prop ready=4\n")
+                cemu.verify(self.args)
+
+    def test_background_pack_still_flag_required_without_landscape(self):
+        self.args.plaza = "background"
+        self.args.residents = "custom"
+        self.args.motion = True
+        (self.prefs / "quick-settings.txt").write_bytes(cemu.preferences(self.args))
+        pack = self.prefs / "residents.lpr"
+        base = self.log.read_text() + "View ready mode=1 motion=1\nPlaza residents ready=3"
+        for version, still in ((1, 0), (2, 1), (3, 0), (3, 1)):
+            with self.subTest(version=version, still=still), redirect_stdout(io.StringIO()):
+                pack.write_bytes(resident_pack(version, 2, still))
+                self.log.write_text(base + f" still={still}\n")
+                cemu.verify(self.args)
+                for wrong in ("", f" still={1 - still}", f" still={still}\nPlaza residents ready=3 still={1 - still}"):
+                    self.log.write_text(base + wrong + "\n")
+                    with self.assertRaisesRegex(ValueError, "still flag"):
+                        cemu.verify(self.args)
+
+    def test_bad_pack_header_cannot_pass_as_legacy(self):
+        pack = self.prefs / "residents.lpr"
+        data = resident_pack(3, 3, 1)
+        for invalid in (data[:11], data[:15], b"LPR4" + data[4:], data[:4] + bytes(4) + data[8:],
+                        data[:12] + bytes([4, 0, 0, 0]), data[:12] + bytes([3, 2, 0, 0]),
+                        data[:12] + bytes([3, 0, 1, 0]), data[:12] + bytes([3, 0, 0, 1])):
+            pack.write_bytes(invalid)
+            with self.assertRaisesRegex(ValueError, "Invalid custom pack"):
+                cemu.pack_settings(pack)
 
     def test_fast_start_requires_interactive_grid_and_all_titles(self):
         original = self.log.read_text()
@@ -323,7 +554,8 @@ class EmulatorTest(unittest.TestCase):
         swaps = "Icon grid on the GamePad\nIcon grid on the TV\n" * 200
         final = "Stress PASS swaps=400 dialogs=40 queries=80 jumps=200\n"
         samples = "".join(f"Stress round={n} frames=300 mean_us=5012 peak_us=31001 slow=2 "
-                          f"images=77 sounds=8 disk={n * 20} p95_us=7200 p99_us=9210 over=3\n" for n in range(1, 11))
+                          f"images=77 sounds=8 disk={n * 20} p95_us=7200 p99_us=9210 over=3\n"
+                          f"Stress cadence round={n} intervals=300 fps_x10=598 p95_us=16800 p99_us=19000 slow=3\n" for n in range(1, 11))
         dialogs = "".join(f"Stress dialog {i} open_us=1601\n" for i in range(1, 41))
         trace = "Stress trace steps=192 sorts=24 mean_us=2010 p95_us=2450 peak_us=2520\n"
         log = "Cemu stress build, synthetic input only\nStress begin\nStress desktop carousel and dashboard complete\n" + trace + swaps + dialogs + samples + final
@@ -331,6 +563,8 @@ class EmulatorTest(unittest.TestCase):
             cemu.check_workload(log, True)
         for bad in (log[:-70], log + "Stress FAIL", log.replace("round=10", "round=9"),
                     log.replace("77", "88", 1), log.replace("GamePad", "TV", 1),
+                    log.replace("intervals=300", "intervals=299"), log.replace("fps_x10=598", "fps_x10=0"),
+                    log.replace("p99_us=19000", "p99_us=20001"), log.replace("Stress cadence", "missing"),
                     log.replace("frames=300", "frames=3", 1), log.replace("disk=200", "disk=1"),
                     log.replace("mean_us=5012", "mean_us=0"), log.replace("slow=2", "slow=0"),
                     log.replace("dialog 40 ", "dialog 41 "), log.replace("Cemu stress", "invalid"),

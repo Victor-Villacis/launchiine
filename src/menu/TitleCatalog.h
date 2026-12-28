@@ -25,6 +25,7 @@ public:
     void setDisplayOrder(std::vector<uint64_t> titles);
     // Slot in the same compact layout supplied to setDisplayOrder.
     void prefetch(int32_t slot);
+    const std::vector<uint64_t> &displayOrder() const { return order; }
 
 private:
     std::map<uint64_t, std::string> keys;

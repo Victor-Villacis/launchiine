@@ -40,7 +40,7 @@ bool MainWindow::handleGridTap(const GuiController &controller) {
     const bool pad = controller.chan & GuiTrigger::CHANNEL_1;
     if (pad == gridOnTv) return false;
     if (pad ? !QuickMenu::newTouch(controller.data.touched, controller.data.validPointer, controller.lastData.touched)
-            : (!controller.data.validPointer || !(controller.data.buttons_d & GuiTrigger::BUTTON_A))) return false;
+            : (!controller.data.validPointer || controller.data.buttons_d != GuiTrigger::BUTTON_A)) return false;
     auto *grid   = activeGrid();
     const auto x = controller.data.x, y = controller.data.y;
     if (PageDots::inBand(y)) {
@@ -106,6 +106,7 @@ void MainWindow::openQuickMenu(bool fromSettings) {
     } else if (prefs.history) {
         menu.add("Recent launches   (" + std::to_string(prefs.recent.size()) + ")", [this] { openSavedTitles(true); });
     }
+    menu.add("Search library", [this] { openUniversal(); });
     menu.add("Favorites   (" + std::to_string(prefs.favorites.size()) + ")", [this] { openSavedTitles(false); });
     if (QuickMenu::eligible(id)) {
         menu.add(favoriteLabel(id), [this, id] { changeFavorite(id, [this] { openQuickMenu(quickFromSettings); }); });
@@ -121,10 +122,6 @@ void MainWindow::openQuickMenu(bool fromSettings) {
             choosePage(order);
         });
     }
-    menu.add("Search library", [this] {
-        onFolderName          = {};
-        pendingKeyboardFrames = 10;
-    });
     if (activeGrid()->isSearching()) menu.add("Refine results", [this] { openSearchTools(); });
     else if (!prefs.pinnedSearch.empty())
         menu.add("Pinned search   ·   " + prefs.pinnedSearch, [this] { applySearch(QuickSettings::get().pinnedSearch); });

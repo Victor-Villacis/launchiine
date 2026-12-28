@@ -2,9 +2,11 @@
 #include "catalog_platform.h"
 #include "game/GameDb.cpp"
 
+#include <array>
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <random>
 
 namespace {
     using Games = std::vector<std::pair<std::string, std::string>>;
@@ -140,12 +142,12 @@ namespace {
         assert(queue.takeNext().empty());
 
         // A ready selection replaces a pending one without stale network I/O.
-        assert(queue.request("obsolete", out).state == State::Pending);
+        assert(queue.request("obsolete", out).state == State::Pending && !out);
         assert(queue.request("last", out).state == State::Ready);
         assert(queue.takeNext().empty());
 
         // A changed catalog match invalidates both positive and negative hits.
-        assert(queue.request("near", out).state == State::None);
+        assert(queue.request("near", out).state == State::None && !out);
         queue.invalidate("near");
         assert(queue.request("near", out).state == State::Pending);
         assert(queue.takeNext() == "near");
@@ -156,6 +158,22 @@ namespace {
         queue.invalidate("near");
         assert(queue.takeNext() == "near");
         queue.publish("near", image);
+
+        // Re-publishing must neither pin duplicate images nor hide a positive
+        // result behind a stale negative. List iterators survive a move.
+        queue.publish("last", nullptr);
+        assert(queue.request("last", out).state == State::Ready && out == image);
+        auto replacement = std::make_shared<GameDb::Cover>();
+        queue.publish("last", replacement);
+        queue.publish("late", nullptr);
+        queue.publish("late", replacement);
+        CoverQueue moved(std::move(queue));
+        assert(moved.peek("last") == replacement);
+        assert(moved.request("late", out).state == State::Ready && out == replacement);
+        moved.invalidate("last");
+        assert(!moved.peek("last"));
+        queue = std::move(moved);
+        assert(queue.peek("late") == replacement);
 
         // Three full pages fit. A hit promotes the oldest entry before the
         // 49th insert, so the next-oldest entry is the one that needs a read.
@@ -173,11 +191,11 @@ namespace {
         assert(queue.takeNext() == "48");
         queue.publish("48", image);
         assert(queue.request("0", out).state == State::Ready);
-        assert(queue.request("1", out).state == State::Pending);
+        assert(queue.request("1", out).state == State::Pending && !out);
         assert(queue.takeNext() == "1");
         queue = CoverQueue{};
         assert(queue.takeNext().empty());
-        assert(image.use_count() == 2); // only the test and renderer retain it
+        assert(image.use_count() == 1); // stale renderer output and all cached references released
 
         // Repeated page replacement must release images, including the final
         // selected one on shutdown. Track each image through its weak owner.
@@ -203,6 +221,61 @@ namespace {
         assert(live() == 48);
         queue = CoverQueue{};
         assert(live() == 0);
+    }
+
+    // Compare the indexed cache with a deliberately simple ordered vector.
+    // Interleave invalidation, selection, replacement, passive probes and
+    // page changes so a stale iterator fails at the operation that caused it.
+    void exerciseCoverOrder() {
+        CoverQueue queue;
+        CoverQueue::Image out;
+        std::mt19937 random(2026);
+        std::vector<unsigned> oldestFirst;
+        std::array<CoverQueue::Image, 80> images{};
+        unsigned selected = images.size();
+        auto touch = [&](unsigned id) {
+            auto pos = std::find(oldestFirst.begin(), oldestFirst.end(), id);
+            if (pos != oldestFirst.end()) oldestFirst.erase(pos);
+            if (images[id]) oldestFirst.push_back(id);
+            if (oldestFirst.size() > 48) {
+                images[oldestFirst.front()].reset();
+                oldestFirst.erase(oldestFirst.begin());
+            }
+        };
+        for (unsigned step = 0; step < 10000; ++step) {
+            const unsigned id = random() % images.size();
+            const auto key = std::to_string(id);
+            switch (random() % 6) {
+                case 0:
+                    queue.invalidate(key);
+                    images[id].reset();
+                    touch(id);
+                    break;
+                case 1:
+                    selected = id;
+                    queue.request(key, out);
+                    assert(out == images[id]);
+                    touch(id);
+                    break;
+                case 2: {
+                    std::vector<std::string> page;
+                    for (unsigned i = 0; i < 15; ++i) page.push_back(std::to_string((id + i) % images.size()));
+                    queue.prefetch(page);
+                    for (unsigned i = 15; i; --i) touch((id + i - 1) % images.size());
+                    if (selected < images.size()) touch(selected);
+                    break;
+                }
+                case 3:
+                    queue.publish(key, nullptr);
+                    break;
+                default:
+                    images[id] = std::make_shared<GameDb::Cover>();
+                    queue.publish(key, images[id]);
+                    touch(id);
+            }
+            for (unsigned i = 0; i < images.size(); ++i) assert(queue.peek(std::to_string(i)) == images[i]);
+        }
+        std::cout << "PASS 10000 indexed cover operations against reference order\n";
     }
 
     void exerciseCoverFiles() {
@@ -487,6 +560,71 @@ namespace {
         std::cout << "GameTDB worker PASS\n";
     }
 
+    void exerciseOutage() {
+        using Clock = CoverQueue::Clock;
+        auto now = Clock::now();
+        ArtworkBackoff probe;
+        probe.record(CURLE_COULDNT_RESOLVE_HOST, 0, now);
+        assert(!probe.blocked(now));
+        probe.record(CURLE_OK, 404, now);
+        probe.record(CURLE_OPERATION_TIMEDOUT, 200, now);
+        assert(!probe.blocked(now)); // Even a 404 confirms connectivity.
+        probe.record(CURLE_COULDNT_CONNECT, 0, now);
+        assert(probe.blocked(now + std::chrono::seconds(59)));
+        assert(!probe.blocked(now + std::chrono::seconds(60)));
+        probe.record(CURLE_OK, 200, now);
+        assert(probe.consecutive == 0);
+
+        // Expiration alone never wakes an idle worker. A new selection or
+        // prefetch can retry, even if the same title remains highlighted.
+        CoverQueue queue;
+        CoverQueue::Image out;
+        queue.request("same", out);
+        queue.publish("same", nullptr, now + std::chrono::seconds(60));
+        assert(queue.takeNext().empty() && queue.request("same", out).state == GameDb::CoverState::None);
+        queue.publish("same", nullptr, now);
+        auto again = queue.request("same", out);
+        assert(again.state == GameDb::CoverState::Pending && again.wakeWorker);
+        queue.request("", out);
+        queue.publish("next", nullptr, now);
+        queue.prefetch({"next"});
+        assert(queue.takeNext() == "next");
+
+        // A low-memory failure after cooldown must leave the worker free to
+        // service other jobs, even without a curl handle for this request.
+        artwork.record(CURLE_COULDNT_CONNECT, 0, now - std::chrono::seconds(90));
+        Fixture::curlInitFails = true;
+        GameDb::startCoverWorker();
+        assert(!requestCover("HEAP01"));
+        assert(GameDb::metrics().failures == 1 && GameDb::metrics().requests == 0);
+        GameDb::stop();
+        assert(artwork.consecutive == 0);
+        Fixture::curlInitFails = false;
+
+        // The real worker must still serve disk artwork behind a full window
+        // of unavailable titles. Only HTTP misses can reach missing.txt.
+        Fixture::artworkDown = true;
+        const auto before = Fixture::read(MISSING_COVERS_FILE);
+        Fixture::write(coverFile("HERE01"), std::string("LCV1\0\1\0\1xy", 10));
+        std::vector<std::string> keys;
+        for (int i = 10; i < 55; ++i) keys.push_back("LOST" + std::to_string(i));
+        keys.push_back("HERE01");
+        GameDb::startCoverWorker();
+        GameDb::prefetchCovers(keys);
+        waitUntil([] { return GameDb::peekCover("HERE01") != nullptr; });
+        assert(GameDb::metrics().requests == 2 && GameDb::metrics().failures == 2 && GameDb::metrics().diskHits == 1);
+        assert(!requestCover("LOST10") && !requestCover("LOST54"));
+        assert(Fixture::read(MISSING_COVERS_FILE) == before);
+        Fixture::artworkDown = false;
+        Fixture::write(std::string(COVER_URL) + "coverHQ/US/LOST54.jpg", Fixture::jpeg());
+        Fixture::write(MANUAL_ZIP, archive(game("LOST54", "Recovered")));
+        refreshGames({{"LOST54", "Recovered"}}, true);
+        assert(requestCover("LOST54") && GameDb::metrics().downloads == 1);
+        GameDb::stop();
+        assert(Fixture::sessions == 0 && FakeImage::live == 0);
+        std::cout << "PASS artwork outage, local hits, cooldown and forced retry\n";
+    }
+
     void exerciseChurn() {
         const Games games{{"SLOW01", "Slow"}, {"FAST01", "Fast"}, {"MISS01", "Miss"}};
         Fixture::write(CACHE_FILE, "SLOW01\tSlow\t\t\t\t\t\t\tSLOW01\nFAST01\tFast\t\t\t\t\t\t\tFAST01\nMISS01\tMiss\t\t\t\t\t\t\tMISS01\n");
@@ -571,6 +709,12 @@ namespace {
 } // namespace
 
 int main(int argc, char **argv) {
+    Metadata donor;
+    donor["ABCE01"].tdbId = "wii/GABE01";
+    assert(coverSource(donor, "ABCE01") == "wii/GABE01");
+    assert(coverSource(donor, "wiiu/ABCE01") == "ABCE01");
+    assert(coverSource(donor, "wii/GABE01") == "wii/GABE01");
+    assert(coverSource(donor, "wiiu/../file").empty());
     if (argc == 3) {
         return replay(argv[1], argv[2]);
     }
@@ -579,8 +723,10 @@ int main(int argc, char **argv) {
     }
     exerciseStreaming();
     exerciseCoverQueue();
+    exerciseCoverOrder();
     exerciseCoverFiles();
     exerciseCacheLimits();
     exerciseWorker();
     exerciseChurn();
+    exerciseOutage();
 }

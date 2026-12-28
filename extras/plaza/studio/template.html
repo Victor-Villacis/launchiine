@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Plaza Studio · Launchiine</title>
+<style>/* STYLE */</style>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+ <symbol id="prev-arrow" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></symbol>
+ <symbol id="next-arrow" viewBox="0 0 24 24"><path d="m9 5 7 7-7 7"/></symbol>
+ <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+ <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8Z"/></symbol>
+ <symbol id="import" viewBox="0 0 24 24"><path d="M2 8V5q0-1 2-1h6l2 3h9v3M2 8v10q0 2 2 2h16l2-9H5l-2 8"/></symbol>
+ <symbol id="help" viewBox="0 0 24 24"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></symbol>
+ <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+ <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5L20 6"/></symbol>
+ <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+ <symbol id="undo" viewBox="0 0 24 24"><path d="m9 5-6 6 6 6M3 11h12a6 6 0 0 1 6 6v2"/></symbol>
+ <symbol id="shuffle" viewBox="0 0 24 24"><path d="M2 5c10 0 8 14 17 14h2m-3-3 3 3-3 3M2 19q4 0 7-4m6-8q2-2 6-2l-3-3m3 3-3 3"/></symbol>
+ <symbol id="save" viewBox="0 0 24 24"><path d="M12 2v13l-5-5m5 5 5-5M3 16v3q0 2 2 2h14q2 0 2-2v-3"/></symbol>
+ <symbol id="lens" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></symbol>
+</svg>
+<header>
+  <svg viewBox="0 0 60 60" width="54" height="54" aria-hidden="true">
+    <rect x="2" y="2" width="56" height="56" rx="18" fill="#1676ea"/>
+    <path fill="#a2efed" d="M13 46V25a7 7 0 0 1 14 0v21z"/>
+    <path fill="#fff" d="M24 46V18a7 7 0 0 1 14 0v28z"/>
+    <path fill="#ffcb53" d="M35 46V30a6 6 0 1 1 12 0v16z"/>
+    <circle cx="29" cy="21" r="1.25" fill="#194688"/><circle cx="33.5" cy="21" r="1.25" fill="#194688"/>
+  </svg>
+  <div><span class="brand">Launchiine</span><h1>Plaza Studio</h1></div>
+  <input id="file" type="file" accept=".lpr" hidden>
+  <button id="open" disabled title="Open a pack saved from Studio" aria-label="Open pack"><svg><use href="#import"/></svg><span>Open pack</span></button>
+  <button id="tips" title="How to use" aria-label="How to use" disabled><svg><use href="#help"/></svg><span>How to use</span></button>
+</header>
+<p id="failure" role="alert">Plaza Studio could not load. Open the original HTML with JavaScript enabled in a current browser or use a ready-made pack.</p>
+<main hidden>
+  <section id="park" aria-label="Your plaza">
+    <div id="diorama" aria-hidden="true"></div>
+    <div class="switcher" role="group" aria-label="Preview world">
+      <button id="prev" aria-label="Previous world"><svg><use href="#prev-arrow"/></svg></button>
+      <span id="world-name" aria-live="polite"></span>
+      <button id="next" aria-label="Next world"><svg><use href="#next-arrow"/></svg></button>
+    </div>
+    <button id="motion" aria-label="Pause scenery"><svg><use href="#pause"/></svg><span id="motion-label">Motion on</span></button>
+    <div id="stage"></div>
+  </section>
+  <div class="controls">
+    <button id="top" title="View your lineup"><strong id="label">Your plaza</strong><span id="count" aria-live="polite"></span></button>
+    <button id="back" title="Undo last change" aria-label="Undo last change" disabled><svg><use href="#undo"/></svg></button>
+    <button id="clear">Clear</button>
+    <button id="mix"><svg><use href="#shuffle"/></svg>Shuffle</button>
+    <button class="primary" id="download"><svg><use href="#save"/></svg>Save pack</button>
+  </div>
+  <div class="heading">
+    <div><h2>Character market</h2><p>48 free residents. Mix up to eight or take a whole set.</p></div>
+    <label><svg><use href="#lens"/></svg><input id="search" type="search" placeholder="Find a character or set" aria-label="Find a character or set"></label>
+  </div>
+  <div id="filters" role="group" aria-label="Browse collections"></div>
+  <div id="collection"></div>
+  <p id="empty" hidden>No matches. Try another name or choose All sets.</p>
+  <footer>Scenes from <a target="_blank" rel="noopener noreferrer" href="https://grab3d.com/">Grab3D</a> and characters from <a target="_blank" rel="noopener noreferrer" href="https://gobkit.com/freebies">Gobkit</a> models under <a target="_blank" rel="noopener noreferrer" href="https://creativecommons.org/publicdomain/zero/1.0/">CC0</a>. Your choices stay on this device.</footer>
+</main>
+<dialog aria-labelledby="guide">
+  <form method="dialog"><button aria-label="Close"><svg><use href="#close"/></svg></button></form>
+  <h2 id="guide">Make your plaza</h2>
+  <p>Choose one to eight characters in the order you want them to appear. Click a character again to remove it. Each set button replaces your selection. Use Undo to go back.</p>
+  <ol>
+    <li>Click <b>Save pack</b> for a local copy. Reopen a saved Studio lineup with <b>Open pack</b>. The arrows choose your scene. Motion off freezes the whole plaza. Save pack compresses your cast losslessly and includes your scene and motion choice.</li>
+    <li>With the console off, place the file on the SD card at <code>wiiu/launchiine/residents.lpr</code>. Keep your previous pack elsewhere if needed. If the browser named the download <code>residents (1).lpr</code>, rename it to <code>residents.lpr</code>.</li>
+    <li>Start the matching Launchiine build. Flick the right stick up. Choose <b>Plaza setup → My character pack</b> and <b>Living plaza on second screen</b>. Leave <b>Scene</b> on <b>From pack</b>.</li>
+  </ol>
+  <p>Only one custom pack is active at a time. To switch, change the file with the console off and restart. The TV makes room for game icons. Your grid theme stays the same.</p>
+  <h3>Using an older launcher?</h3>
+  <p>Save an uncompressed copy for the first Worlds build. For the original Studio build, choose Classic with motion on first.</p>
+  <button id="compatible">Save compatible pack</button>
+</dialog>
+<div id="notice" role="status"></div>
+<script type="module">
+/* PACK */
+/* INVENTORY */
+const scenery = /* SCENERY */;
+/* WEATHER */
+const sets = /* SETS */;
+/* LOGIC */
+</script>
+</body>
+</html>
