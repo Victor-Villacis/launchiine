@@ -3,6 +3,7 @@ const stage = select('#stage');
 const groups = [];
 let roster = [];
 const history = [];
+let revision = 0;
 
 function icon(name) {
   const badge = document.createElement('span');
@@ -32,61 +33,116 @@ let timer;
 function note(text) {
   clearTimeout(timer);
   select('#notice').textContent = text;
-  timer = setTimeout(() => { select('#notice').textContent = ''; }, 4000);
+  if (text) timer = setTimeout(() => { select('#notice').textContent = ''; }, 4000);
 }
 
-function update(next) {
-  if (next) {
-    if (next.length > 8) return note('Your plaza is full. Remove someone to make room.');
-    if (history.length >= 50) history.shift();
-    history.push(roster);
-    roster = next;
-  }
-  note('');
-  stage.replaceChildren();
-  for (const person of roster) {
-    const button = document.createElement('button');
-    button.title = 'Remove ' + person.name;
-    button.setAttribute('aria-label', button.title);
-    button.append(sprite(person.data), icon('close'));
-    button.onclick = () => {
-      const index = roster.indexOf(person);
-      update(roster.filter(p => p !== person));
-      (stage.children[Math.min(index, roster.length - 1)] || select('#back')).focus({ preventScroll: true });
-    };
-    stage.append(button);
-  }
-  for (let i = roster.length; i < 8; i++) {
-    const empty = document.createElement('div');
-    empty.className = 'vacant';
-    stage.append(empty);
+function onStage(person) {
+  const button = document.createElement('button');
+  button.title = 'Remove ' + person.name;
+  button.setAttribute('aria-label', button.title);
+  const image = document.createElement('canvas');
+  image.width = 64;
+  image.height = 96;
+  image.getContext('2d').drawImage(person.card.firstChild, 0, 0);
+  button.append(image, icon('close'));
+  button.onclick = () => {
+    const index = roster.indexOf(person);
+    toggle(person);
+    (stage.children[Math.min(index, roster.length - 1)] || select('#back')).focus({preventScroll:true});
+  };
+  return button;
+}
+
+// Keep stable controls, canvas pixels and focus for unchanged residents.
+// Each card gets at most one preview canvas, first allocated on selection.
+const vacancies = Array.from({length:8}, () => {
+  const empty = document.createElement('div');
+  empty.className = 'vacant';
+  return empty;
+});
+function paintRoster() {
+  for (let i = 0; i < 8; ++i) {
+    const who = roster[i];
+    const child = who ? (who.button ??= onStage(who)) : vacancies[i];
+    if (!stage.children[i]) stage.append(child);
+    else if (stage.children[i] !== child) stage.children[i].replaceWith(child);
   }
   let title = 'Your mix';
   for (const { set, members, load } of groups) {
     const match = roster.length === members.length && members.every((p, i) => roster[i] === p);
+    if (!load.textContent || load.disabled !== match) {
+      load.disabled = match;
+      load.textContent = match ? 'Current set' : 'Use all 8';
+      load.setAttribute('aria-label', load.textContent + ' · ' + set.title);
+    }
     if (match) title = set.title;
-    load.disabled = match;
-    load.textContent = match ? 'Current set' : 'Use all 8';
-    load.setAttribute('aria-label', load.textContent + ' · ' + set.title);
     for (const p of members) {
       const selected = roster.includes(p);
+      if (p.card.getAttribute('aria-pressed') === String(selected)) continue;
       p.card.setAttribute('aria-pressed', String(selected));
-      p.card.lastChild.replaceWith(icon(selected ? 'check' : 'plus'));
+      p.card.querySelector('use').setAttribute('href', selected ? '#check' : '#plus');
     }
   }
-  select('#label').textContent = title;
+  if (select('#label').textContent !== title) select('#label').textContent = title;
   select('#count').textContent = roster.length + ' / 8';
   select('#back').disabled = !history.length;
   select('#download').disabled = select('#clear').disabled = !roster.length;
 }
 
-// Keep the controls hidden until every group and record has been checked.
-const trays = sets.map(set => {
-  const images = unpack(Uint8Array.from(atob(set.data), c => c.charCodeAt(0)));
+function remember() {
+  if (history.length >= 50) history.shift();
+  history.push({roster, ...preview.get()});
+  revision++;
+  select('#back').disabled = false;
+}
+
+function update(next) {
+  if (next.length > 8) return note('Your plaza is full. Remove someone to make room.');
+  remember();
+  roster = next;
+  note('');
+  paintRoster();
+}
+
+function toggle(person) {
+  update(roster.includes(person) ? roster.filter(p => p !== person) : [...roster, person]);
+}
+
+// Verify the entire library before the first interactive frame. No background
+// fetches, and the browser cannot inflate an unbounded number of bytes.
+const trays = await Promise.all(sets.map(async set => {
+  const images = unpack(await expand(decode64(set.data)));
   if (images.length !== 8 || images.length !== set.names.length) throw Error('Invalid lineup');
   return { set, images };
-});
+}));
 if (!trays.length) throw Error('Missing characters');
+let category;
+function filter() {
+  const query = select('#search').value.trim().toLowerCase();
+  for (const group of groups) {
+    const { set, members, section, load } = group;
+    for (const p of members) p.card.hidden = !(p.name + ' ' + set.title).toLowerCase().includes(query);
+    section.hidden = (category && category !== group) || members.every(p => p.card.hidden);
+    load.hidden = members.some(p => p.card.hidden);
+  }
+  select('#empty').hidden = groups.some(g => !g.section.hidden);
+}
+
+function tab(title, group) {
+  const button = document.createElement('button');
+  button.textContent = title;
+  button.setAttribute('aria-pressed', String(!group));
+  button.onclick = () => {
+    select('#filters [aria-pressed=true]').setAttribute('aria-pressed', 'false');
+    button.setAttribute('aria-pressed', 'true');
+    category = group;
+    select('#search').value = '';
+    filter();
+  };
+  select('#filters').append(button);
+}
+
+tab('All sets');
 for (const { set, images } of trays) {
   const section = document.createElement('section');
   section.innerHTML = '<div class="bar"><h3></h3><button></button></div><div class="grid"></div>';
@@ -97,7 +153,7 @@ for (const { set, images } of trays) {
     card.className = 'card';
     const person = { name, data: images[i], card };
     card.append(sprite(person.data), name, icon('plus'));
-    card.onclick = () => update(roster.includes(person) ? roster.filter(p => p !== person) : [...roster, person]);
+    card.onclick = () => toggle(person);
     section.querySelector('.grid').append(card);
     return person;
   });
@@ -105,24 +161,30 @@ for (const { set, images } of trays) {
     update(members);
     note(set.title + ' selected. Use Undo to go back.');
   };
-  groups.push({ set, section, load, members });
+  const group = { set, section, load, members };
+  groups.push(group);
+  tab(set.title, group);
   select('#collection').append(section);
 }
 
 const library = groups.flatMap(g => g.members);
 select('#top').onclick = () => window.scrollTo(0, 0);
-select('#tips').onclick = () => select('dialog').showModal();
 select('#clear').onclick = () => update([]);
 select('#back').onclick = () => {
-  roster = history.pop();
-  update();
+  revision++;
+  const previous = history.pop();
+  roster = previous.roster;
+  preview.set(previous);
+  note('');
+  paintRoster();
 };
 select('#mix').onclick = () => {
   const pool = library.slice();
   update(Array.from({length: 8}, () => pool.splice(Math.floor(Math.random() * pool.length), 1)[0]));
 };
 select('#download').onclick = () => {
-  const data = pack(roster.map(p => p.data));
+  const {world, still} = preview.get();
+  const data = pack(roster.map(p => p.data), world, still);
   const link = document.createElement('a');
   link.download = 'residents.lpr';
   link.href = URL.createObjectURL(new Blob([data], {type: 'application/octet-stream'}));
@@ -132,19 +194,30 @@ select('#download').onclick = () => {
   setTimeout(() => URL.revokeObjectURL(link.href), 30000);
   note('Save as residents.lpr. See How to use for the SD path.');
 };
-select('#search').oninput = event => {
-  const query = event.target.value.trim().toLowerCase();
-  for (const { set, section, load, members } of groups) {
-    for (const p of members) p.card.hidden = !(p.name + ' ' + set.title).toLowerCase().includes(query);
-    section.hidden = members.every(p => p.card.hidden);
-    load.hidden = members.some(p => p.card.hidden);
+select('#open').onclick = () => select('#file').click();
+select('#file').onchange = async event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  const before = revision;
+  try {
+    if (file.size > 196768) throw Error('Too large');
+    const saved = readPack(new Uint8Array(await file.arrayBuffer()));
+    const next = identify(saved.images, library);
+    if (before !== revision) return note('Your mix changed. Open the file again to replace it.');
+    update(next);
+    preview.set(saved);
+    note('Studio pack opened. Use Undo to go back.');
+  } catch {
+    note('Choose a valid Studio pack with unique characters from this library. Your mix is unchanged.');
   }
-  select('#empty').hidden = groups.some(g => !g.section.hidden);
 };
+select('#search').oninput = filter;
 
-// A short mixed lineup leaves space to try adding residents on first use.
 roster = ['Corgi', 'Street Mime', 'Night Witch', 'Dino Hood Kid', 'Crowned Princess', 'Fox']
   .map(name => library.find(p => p.name === name)).filter(Boolean);
-update();
+const preview = setupWorlds(remember);
+paintRoster();
 select('#failure').hidden = true;
 select('main').hidden = false;
+select('#open').disabled = select('#tips').disabled = false;

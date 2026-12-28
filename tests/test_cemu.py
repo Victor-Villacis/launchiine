@@ -134,7 +134,7 @@ class EmulatorTest(unittest.TestCase):
             log += ("SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
                     f"Lifecycle restored={index} dialog={index - 1}\nEnabled TV and GamePad on first frame\n"
                     "Menu first restored frame in 12 ms\n")
-        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
+        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1 scenes=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
                 "Menu workers stopped in 20 ms\nStop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
         with redirect_stdout(io.StringIO()):
             cemu.check_lifecycle(log, 30)
@@ -222,7 +222,13 @@ class EmulatorTest(unittest.TestCase):
             self.log.write_text(original)
             with self.assertRaisesRegex(ValueError, "View ready"):
                 cemu.verify(self.args)
-            self.log.write_text(original + f"View ready mode={cemu.PLAZA[mode]} motion={int(self.args.motion)}\n")
+            base = original + f"View ready mode={cemu.PLAZA[mode]} motion={int(self.args.motion)}\n"
+            if mode != "background":
+                self.log.write_text(base)
+                with self.assertRaisesRegex(ValueError, "world ready"):
+                    cemu.verify(self.args)
+                base += "Plaza world ready=1\n"
+            self.log.write_text(base)
             with redirect_stdout(io.StringIO()):
                 cemu.verify(self.args)
             self.log.write_text(original + "Optional plaza artwork unavailable\n")
@@ -232,7 +238,7 @@ class EmulatorTest(unittest.TestCase):
     def test_residents_require_positive_evidence_and_explicit_fallback(self):
         original = self.log.read_text()
         self.args.plaza = "companion"
-        base = original + "View ready mode=2 motion=0 portrait=0\n"
+        base = original + "View ready mode=2 motion=0 portrait=0\nPlaza world ready=1\n"
         for cast, code in (("heroes", 1), ("mixed", 2), ("custom", 3)):
             self.args.residents = cast
             data = cemu.preferences(self.args)
@@ -253,6 +259,30 @@ class EmulatorTest(unittest.TestCase):
             cemu.verify(self.args)
         self.log.write_text(self.log.read_text() + "Plaza residents ready=3\n")
         with self.assertRaisesRegex(ValueError, "Invalid pack"):
+            cemu.verify(self.args)
+
+    def test_scene_precedence_and_required_prop(self):
+        self.args.plaza = "companion"
+        self.args.residents = "custom"
+        self.args.world = "market"
+        data = cemu.preferences(self.args)
+        self.assertTrue(data.startswith(b"quick-v7\n"))
+        self.assertIn(b"residents=custom\nworld=market\n", data)
+        (self.prefs / "quick-settings.txt").write_bytes(data)
+        (self.prefs / "residents.lpr").write_bytes(b"LPR2" + bytes(8) + bytes([3, 1, 0, 0]))
+        base = self.log.read_text() + "View ready mode=2 motion=0\nPlaza residents ready=3 still=1\n"
+        self.log.write_text(base + "Plaza world ready=2\n")
+        with self.assertRaisesRegex(ValueError, "prop ready"):
+            cemu.verify(self.args)
+        self.log.write_text(base + "Plaza world ready=2\nPlaza prop ready=2\n")
+        with redirect_stdout(io.StringIO()):
+            cemu.verify(self.args)
+        self.args.world = "auto"
+        (self.prefs / "quick-settings.txt").write_bytes(cemu.preferences(self.args))
+        with self.assertRaisesRegex(ValueError, "Expected world"):
+            cemu.verify(self.args)
+        self.log.write_text(base + "Plaza world ready=4\nPlaza prop ready=4\n")
+        with redirect_stdout(io.StringIO()):
             cemu.verify(self.args)
 
     def test_fast_start_requires_interactive_grid_and_all_titles(self):

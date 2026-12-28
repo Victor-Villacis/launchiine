@@ -1,8 +1,29 @@
 #include "gui/Plaza.h"
+#include "gui/PlazaWorld.h"
 #include <cassert>
 #include <cstdio>
 using namespace Plaza;
 int main() {
+    static_assert(sceneFor(World::Automatic, true, 1) == World::Market);
+    static_assert(sceneFor(World::Automatic, true, 2) == World::Sky);
+    static_assert(sceneFor(World::Automatic, true, 3) == World::Night);
+    static_assert(sceneFor(World::Automatic, true, 4) == World::Courtyard);
+    static_assert(sceneFor(World::Automatic, false, 1) == World::Courtyard);
+    static_assert(sceneFor(World::Market, true, 3) == World::Market);
+    static_assert(sceneFor(World::Courtyard, true, 1) == World::Courtyard);
+    static_assert(!decoration(World::Courtyard));
+    for (auto world : {World::Market, World::Sky, World::Night}) {
+        assert(decoration(world));
+        const auto first    = placement(world, 0);
+        const auto repeated = placement(world, Scene::PERIOD);
+        assert(first.x == repeated.x && first.y == repeated.y && first.degrees == repeated.degrees);
+        for (uint32_t frame = 0; frame < Scene::PERIOD; ++frame) {
+            const auto item = placement(world, frame);
+            assert(std::isfinite(item.degrees));
+            assert(std::abs(item.x) >= 360 && std::abs(item.x) < 550);
+            assert(item.y >= 278 && item.y <= 320);
+        }
+    }
     for (auto m : {Mode::Off, Mode::Background, Mode::Companion, Mode::Both, Mode::Gallery}) {
         Switcher s;
         assert(s.current(m, false) == m);

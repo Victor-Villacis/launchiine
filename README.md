@@ -21,9 +21,9 @@ See the [desktop beta guide](docs/desktop.md) for startup, account and return be
 
 **ZL → Library and layout → Dashboard and profiles** switches between **Classic**, **Rows** and **Covers**. Classic is the default. Rows gives Favorites, Recent and Library separate horizontal lists. Choose which comes first. In Rows, L/R and the side arrows move five places within the active collection. Page dots and **Jump to page** still use the full list in groups of 15. Covers shows cached posters with icon fallbacks. Use **Next** for more settings on long menus.
 
-**Keep Classic and change the other screen.** Flick the right stick left or right for game details, a [living plaza or a cover gallery](docs/plaza.md). Flick up or choose **ZL → Library and layout → Change view** to save your choice. You can also put visitors behind the grid. Choose **Plaza residents** in the same menu for the original visitors, eight arcade heroes, both groups or [your own artwork](docs/plaza.md#choose-who-walks-around-the-plaza). Existing profiles keep the original visitors.
+**Keep Classic and change the other screen.** Flick the right stick left or right for game details, a [living plaza or a cover gallery](docs/plaza.md). Flick up or choose **ZL → Library and layout → Change view** to save your choice. You can also put visitors behind the grid. Choose **Plaza setup** in the same menu for the original visitors, eight arcade heroes, both groups or [your own artwork](docs/plaza.md#choose-who-walks-around-the-plaza). Existing profiles keep the original visitors.
 
-**Build a custom cast.** [Plaza Studio](docs/plaza.md#plaza-studio) lets you preview and combine 48 characters on a computer. Download the optional **plaza-studio** artifact from a successful Build or pick one of the [six ready-made sets](extras/plaza/README.md).
+**Make the plaza yours.** In the offline [Plaza Studio](docs/plaza.md#plaza-studio), choose Classic, Market Day, Sky Islands or Lantern Lane. Pick up to eight of the 48 characters and turn motion on or off. Save the whole scene in one file. You can also choose a scene on the console with **Plaza setup → Scene** and keep the built-in visitors. Download the optional **plaza-studio** artifact from a successful Build or pick one of the [six ready-made sets](extras/plaza/README.md).
 
 | Midnight · Rows | Retro 90s · Covers |
 | --- | --- |

@@ -134,7 +134,8 @@ private:
 #endif
     void SetupMainView(void);
     void openViewSwitcher(MenuActions::Action back);
-    void openPlazaResidents(MenuActions::Action back);
+    void openPlazaSetup(MenuActions::Action back, bool focusScene = false);
+    void openPlazaScene(MenuActions::Action back);
 
     void OnOpenEffectFinish(GuiElement *element);
 

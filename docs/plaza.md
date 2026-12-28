@@ -26,7 +26,7 @@ On the grid, flick the **right stick** left or right to preview game details, pl
 
 ## Choose who walks around the plaza
 
-Open **ZL → Library and layout → Change view → Plaza residents**. Flicking the right stick up opens **Change view** directly. The menu marks the saved cast. If you started in Game details or Gallery, pick **Living plaza on second screen**, **Plaza behind grid + details** or **Plaza on both screens** after picking a cast. Your Classic, Rows or Covers layout stays in place.
+Open **ZL → Library and layout → Change view → Plaza setup**. Flicking the right stick up opens **Change view** directly. The menu marks the saved cast. If you started in Game details or Gallery, pick **Living plaza on second screen**, **Plaza behind grid + details** or **Plaza on both screens** after picking a cast. Your Classic, Rows or Covers layout stays in place.
 
 | Residents | What appears |
 | --- | --- |
@@ -51,13 +51,22 @@ The active user's portrait remains separate when available. The cast is shared o
 
 ### Plaza Studio
 
-Mix animals, townspeople and fantasy characters on a computer. Open `Plaza Studio.html` in the **plaza-studio** Build artifact, pick one to eight residents and click **Save pack**. Or choose a complete set from the download. See [pack instructions and source credits](../extras/plaza/README.md).
+Choose a **scene**, pick a **cast** and toggle **motion**. The offline Studio saves all three choices in one file. Your Classic grid stays in place.
+
+![The Studio preview cycles through Market Day, Sky Islands and Lantern Lane](screenshots/plaza-worlds.gif)
+
+1. Open `Plaza Studio.html` from the extracted **plaza-studio** Build artifact on your computer. Use the arrows above the characters to try Market Day, Sky Islands, Lantern Lane or Classic.
+2. Search or filter the 48 residents. Choose one to eight in order or take a whole set. **Shuffle** mixes them. **Undo** also restores the previous scene or motion choice.
+3. Leave motion on for a turning windmill, a drifting airship or a floating lantern. Turn it off to hold the entire plaza still. Choose **Save pack**. **Open pack** lets you edit a previously saved Studio lineup. The [pack guide](../extras/plaza/README.md) includes model credits.
+4. With the matching launcher installed and the console off, place one pack at `wiiu/launchiine/residents.lpr`. Restart. Flick the right stick up, choose **Plaza setup → My character pack** and use **Living plaza on second screen**. Leave **Scene** on **From pack**.
+
+To try a scene without a computer, choose **Plaza setup → Scene** and pick any backdrop. This overrides the pack's backdrop for that library. It also works with Visitors, Arcade heroes and the mixed cast. **From pack** falls back to the original courtyard when there is no selected custom scene. The landscape appears on the companion screen. A grid background shows the walkers only. **Game details** turns the plaza off.
 
 ![Plaza Studio showing a custom lineup with two open slots](screenshots/plaza-studio.png)
 
-The themed backdrop above is a preview. Below, the same six residents plus the chef and jester appear around 300 synthetic titles in Cemu. Each character has one pre-rendered pose and uses the existing plaza movement. Studio leaves the console executable unchanged.
+The TV composition leaves space for the game icons. Here are the same six residents plus the chef and jester in a 300-title Cemu library.
 
-![Custom mix running in Cemu](screenshots/plaza-studio-cemu.png)
+![Market Day running in Cemu](screenshots/plaza-studio-cemu.png)
 
 ### Build a custom pack on a computer
 
@@ -74,7 +83,9 @@ Build in an existing local directory. The default safe output operation needs a 
 
 ### Compatibility
 
-The original **Visitors** choice keeps the previous quick-v1 through quick-v5 settings format, depending on the other options in use. Other casts write quick-v6. Before going back to a version that understands quick-v5, save **Visitors** in each affected library. For a quick-v4 build, also save **Game details**. Recovery skips all optional cast loading and keeps the saved preferences intact.
+The new build reads both LPR1 and LPR2. Studio saves LPR1 for **Classic** with motion on. Any other choice uses LPR2, which adds four bytes of scene settings. Before rolling back to the original Studio build, set **Scene → From pack** in each library and use an LPR1 pack. An explicit scene override requires quick-v7. **From pack** keeps the prior settings format.
+
+With **From pack**, the original **Visitors** choice keeps the previous quick-v1 through quick-v5 settings format, depending on the other options in use. Other casts write quick-v6. Before going back to a version that understands quick-v5, save **Visitors** in each affected library. For a quick-v4 build, also save **Game details**. Recovery skips all optional cast loading and keeps the saved preferences intact.
 
 ## Where the people come from
 
@@ -86,8 +97,9 @@ For Nintendo's 3D Miis and original plaza, open **ZL → System apps → WaraWar
 
 ## Performance and recovery
 
+- Each themed plaza uses one 768 × 432 backdrop and one small prop. That backdrop has 36% fewer pixels than the original 960 × 540 courtyard and can look a little softer on a large TV. The console reuses the plaza animation clock and draws pre-rendered sprites. It never loads a Blender model. See the [rebuild instructions](../extras/plaza/README.md#rebuild-from-the-launchiine-repository).
 - The renderer prepares at most one new plaza sprite per frame after the grid becomes interactive. After the first visit it can reuse the textures. A missing background disables the affected view and leaves the normal controls available.
-- Custom artwork loads in one background read per menu session, only after a plaza opens with that option. The reader caps the file at 196,764 bytes and verifies its header, size, checksum, fixed texture dimensions and visible pixels before rendering. Switching casts keeps the current group visible until the next group is ready.
+- Custom artwork loads in one background read per menu session, only after a plaza opens with that option. The reader caps the file at 196,768 bytes and verifies its header, size, checksum, fixed texture dimensions and visible pixels before rendering. Switching casts keeps the current group visible until the next group is ready.
 - The plaza places 30 small visitors under five floating tiles. The optional grid layer adds six. The number of visitors does not grow with library size. Missing icons are skipped until the grid has uploaded them.
 - The gallery reuses the full-size details cover. Its four side slots use existing cached artwork, with at most one new thumbnail upload per refresh. It falls back to the game icon. Neighbor slots stop at the edge of the list. A missing side image can stay blank until the cache is filled.
 - Scene assets and a previously prepared details buffer can remain in memory until restart. Switch views only after the initial warm-up when comparing smoothness. Hiding the plaza stops its drawing work.
@@ -96,6 +108,22 @@ For Nintendo's 3D Miis and original plaza, open **ZL → System apps → WaraWar
 ## Before daily use
 
 On your console, compare Game details and Living plaza with the same user, USB drive, theme and audio settings. Check the [diagnostics](performance.md) after the library settles. Navigate a full page, a short last page, a folder and a search. Swap the screens twice, open and cancel a dialog, then close a known working game normally. Check that the same game is selected. Verify the active user's portrait after changing accounts. If motion feels uneven or controls lag, choose Game details and compare again.
+
+## Scene performance samples
+
+Cemu 2.6 on macOS with Vulkan, 300 numbered titles, Classic grid, Midnight, fast startup, motion and both audio paths. All rows used the same instrumented build, companion view and eight residents exported from Studio. Each run sampled 60 idle, 60 navigation and 80 dialog intervals and checked two simulated foreground returns, cancellation and a refused launch. These are short emulator samples. A real game, the physical GamePad and the USB drive still need console testing.
+
+| Scene | Icon cache | Idle FPS | Navigation FPS | Dialog FPS | Dialog P95 ms | Slowest dialog interval ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Classic | Cold | 60.1 | 60.1 | 56.6 | 18.4 | 99.8 |
+| Market Day | Cold | 60.1 | 60.1 | 56.6 | 19.8 | 99.8 |
+| Sky Islands | Cold | 60.1 | 60.1 | 56.6 | 17.1 | 99.8 |
+| Lantern Lane | Cold | 60.1 | 60.1 | 54.7 | 18.5 | 152.6 |
+| Lantern Lane | Warm | 60.1 | 60.1 | 56.6 | 17.1 | 99.8 |
+
+All four scenes had at least one visible dialog hitch. The longest interval occurred during the cold Lantern Lane sample. Its warm repeat matched Classic. These samples do not isolate the cause. The production build separately reached the interactive grid in 490–571 ms across the three themed packs and a still Lantern Lane pack with the Light theme. The menu executable grew by about 255 KiB. Hiding the plaza avoids rendering work but leaves embedded assets in the executable.
+
+On the Mac, the offline Studio HTML shrank from 1.60 MB to 0.99 MB. Across eight measured loads per version in headless Chromium at 1280 × 880, the median time from navigation to a populated picker fell from 124.2 to 35.2 ms. The new page took 49.7 ms including preview image decoding. These browser timings describe the editor only.
 
 ## Original visitor performance samples
 

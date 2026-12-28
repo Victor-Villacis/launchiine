@@ -38,6 +38,15 @@ namespace QuickSettings {
         Custom
     };
 
+    // Automatic follows an active character pack or uses the classic courtyard.
+    enum class World {
+        Automatic,
+        Courtyard,
+        Market,
+        Sky,
+        Night
+    };
+
     enum class FirstRow {
         Favorites,
         Recent,
@@ -55,6 +64,7 @@ namespace QuickSettings {
         bool ultraFast      = false;
         Plaza plaza         = Plaza::Off;
         Residents residents = Residents::Visitors;
+        World world         = World::Automatic;
     };
 
     // Call before reading preferences, including after an account change.
@@ -75,6 +85,7 @@ namespace QuickSettings {
     bool setLayout(Layout value);
     bool setPlaza(Plaza value);
     bool setResidents(Residents value);
+    bool setWorld(World value);
     bool setFirstRow(FirstRow value);
     // One explicit shortcut per library. Empty removes it.
     bool setPinnedSearch(const std::string &query);

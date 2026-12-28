@@ -15,6 +15,7 @@ namespace {
     const std::string path = "fs:/vol/external01/wiiu/launchiine/quick-settings.txt";
     const std::string stage = "fs:/vol/external01/wiiu/launchiine/quick-settings.tmp";
     const std::string previous = "fs:/vol/external01/wiiu/launchiine/quick-settings.prev";
+    constexpr size_t settingsLimit = 2081; // Original 2 KiB + longest residents and world fields.
     unsigned reads = 0, writes = 0, allocations = 0;
 } // namespace
 
@@ -24,7 +25,7 @@ namespace FSUtils {
     }
 
     int LoadFileToMem(const char *name, uint8_t **bytes, uint32_t *size, uint32_t maxBytes) {
-        assert(maxBytes == 2065);
+        assert(maxBytes == settingsLimit);
         ++reads;
         if (fault == Fault::Read || (fault == Fault::Verify && name == stage)) {
             errno = EIO;
@@ -160,7 +161,7 @@ namespace {
 
     void defaults() {
         const auto &state = get();
-        assert(state.plaza == Plaza::Off && state.residents == Residents::Visitors);
+        assert(state.plaza == Plaza::Off && state.residents == Residents::Visitors && state.world == World::Automatic);
         assert(!state.ultraFast && state.hints == Hints::Auto && state.music && state.effects && state.motion && state.history);
         assert(state.favorites.empty() && state.recent.empty() && state.pinnedSearch.empty());
     }
@@ -271,12 +272,12 @@ namespace {
         const auto before = allocations;
         for (const auto &source : {path, previous}) {
             files.clear();
-            files[source] = std::string(2066, 'x');
+            files[source] = std::string(settingsLimit + 1, 'x');
             restart();
             defaults();
-            assert(allocations == before && !remember(GAME) && files.at(source).size() == 2066);
+            assert(allocations == before && !remember(GAME) && files.at(source).size() == settingsLimit + 1);
         }
-        files[previous].resize(2065);
+        files[previous].resize(settingsLimit);
         restart();
         defaults();
         assert(allocations == before + 1 && !remember(GAME));
@@ -543,6 +544,76 @@ namespace {
         selectUser(0);
     }
 
+    void plazaScenes() {
+        const std::string body = "hints=always\nmusic=1\neffects=1\nmotion=0\nhistory=1\nend\n";
+        const std::string layout = "layout=classic\nfirst=favorites\n";
+        const std::string prefix = "quick-v7\n" + layout;
+        const std::string plaza = "plaza=both\n";
+        const std::string cast = "residents=custom\n";
+        const std::string fast = "fast=1\npin=@usb Café\n";
+        const std::pair<World, std::string> choices[] = {
+            {World::Courtyard, "courtyard"}, {World::Market, "market"}, {World::Sky, "sky"}, {World::Night, "night"}
+        };
+        for (const auto &legacy : {"quick-v1\n" + body, "quick-v2\nlayout=rows\nfirst=recent\n" + body,
+                                   "quick-v3\n" + layout + "pin=@usb\n" + body, "quick-v4\n" + layout + fast + body,
+                                   "quick-v5\n" + layout + plaza + body, "quick-v6\n" + layout + cast + body,
+                                   "quick-v6\n" + layout + plaza + cast + fast + body}) {
+            files = {{path, legacy}};
+            restart();
+            const auto before = writes;
+            assert(get().world == World::Automatic && setWorld(World::Automatic));
+            assert(!setWorld(static_cast<World>(5)) && writes == before);
+            for (const auto &[scene, label] : choices) {
+                assert(setWorld(scene));
+                const auto saved = writes;
+                const auto record = files.at(path);
+                const auto line = "world=" + label + "\n";
+                assert(record.find("quick-v7\n") == 0 && record.find("\n" + line) != record.npos);
+                if (legacy.find("quick-v1") == 0) assert(record == prefix + line + body);
+                if (legacy.find(plaza + cast) != legacy.npos) assert(record == prefix + plaza + cast + line + fast + body);
+                restart();
+                assert(get().world == scene && !get().motion && setWorld(scene) && writes == saved);
+                assert(setWorld(World::Automatic) && files.at(path) == legacy);
+            }
+        }
+        const auto valid = prefix + cast + "world=sky\n" + fast + body;
+        files = {{path, valid}};
+        restart();
+        assert(get().residents == Residents::Custom && get().plaza == Plaza::Off && get().world == World::Sky);
+        fault = Fault::Commit;
+        assert(!setWorld(World::Night) && files.at(path) == valid && get().world == World::Sky);
+        fault = Fault::None;
+        assert(setPlaza(Plaza::Gallery) && setResidents(Residents::Visitors));
+        restart();
+        assert(get().plaza == Plaza::Gallery && get().world == World::Sky && get().residents == Residents::Visitors);
+        assert(setPlaza(Plaza::Off) && setResidents(Residents::Custom) && files.at(path) == valid);
+        const auto before = writes;
+        for (const auto &bad : {prefix + body, prefix + "world=automatic\n" + body, prefix + "world=other\n" + body,
+                                prefix + "world=sky\nworld=market\n" + body, prefix + "world=sky\n" + cast + body,
+                                prefix + fast + "world=market\n" + body, "quick-v6\n" + valid.substr(9),
+                                "quick-v8\n" + valid.substr(9)}) {
+            files = {{path, bad}};
+            restart();
+            defaults();
+            assert(!setWorld(World::Night) && !remember(GAME) && files.at(path) == bad && writes == before);
+        }
+        files[previous] = valid;
+        for (size_t cut = 0; cut < valid.size(); ++cut) {
+            files[path] = valid.substr(0, cut);
+            restart();
+            assert(usingPrevious() && get().world == World::Sky && !setWorld(World::Automatic));
+            assert(files.at(path) == valid.substr(0, cut) && files.at(previous) == valid && writes == before);
+        }
+        files.erase(path);
+        restart();
+        assert(get().world == World::Sky && setWorld(World::Market));
+        const auto snapshot = files;
+        useRecoveryDefaults();
+        assert(get().world == World::Automatic && !setWorld(World::Night) && files == snapshot);
+        selectUser(0);
+        assert(get().world == World::Market);
+    }
+
     void privacyRollback() {
         for (bool missingPrimary : {false, true}) {
             files.clear();
@@ -595,6 +666,7 @@ namespace {
         assert(!setLayout(static_cast<Layout>(12)) && !setFirstRow(static_cast<FirstRow>(17)));
         assert(toggleFavorite(DEMO) && remember(GAME) && setMusic(false));
         assert(setPlaza(Plaza::Both) && setResidents(Residents::Mixed) && setPinnedSearch("@snes"));
+        assert(setWorld(World::Night));
         const auto shared = files.at(path);
         restart();
         selectUser(0x80000001);
@@ -606,6 +678,7 @@ namespace {
         assert(setPersonal(true) && personal() && get().recent.empty() && get().favorites.empty() && get().pinnedSearch.empty());
         assert(get().plaza == Plaza::Both && setPlaza(Plaza::Background));
         assert(get().residents == Residents::Mixed && setResidents(Residents::Visitors));
+        assert(get().world == World::Night && setWorld(World::Automatic));
         const std::string firstPin(MAX_PIN_BYTES, 'a');
         assert(setPinnedSearch(firstPin));
         assert(get().layout == Layout::Rows && get().firstRow == FirstRow::Library && !get().music);
@@ -619,6 +692,7 @@ namespace {
         const std::string account = "fs:/vol/external01/wiiu/launchiine/profiles/80000001/quick-settings.";
         assert(files.at(account + "txt").size() == 2046 && files.count(account + "prev"));
         assert(setResidents(Residents::Heroes) && files.at(account + "txt").size() == 2063);
+        assert(setWorld(World::Courtyard) && files.at(account + "txt").size() == settingsLimit - 2);
         selectUser(0x80000001);
         assert(personal() && get().residents == Residents::Heroes && get().favorites.size() == MAX_FAVORITES);
         assert(setLayout(Layout::Covers) && setFirstRow(FirstRow::Recent));
@@ -627,20 +701,23 @@ namespace {
         assert(setPersonal(true) && !get().music && get().recent.empty() && get().favorites.empty());
         assert(get().plaza == Plaza::Both && setPlaza(Plaza::Gallery));
         assert(get().residents == Residents::Mixed && setResidents(Residents::Custom));
+        assert(get().world == World::Night && setWorld(World::Sky));
         assert(get().pinnedSearch.empty() && setPinnedSearch("@gba"));
         assert(toggleFavorite(APP) && setMotion(false) && remember(DEMO));
         selectUser(0x80000001);
         assert(personal() && get().ultraFast && get().music && get().motion && get().layout == Layout::Covers && get().firstRow == FirstRow::Recent);
         assert(get().favorites.size() == MAX_FAVORITES && get().recent.size() == MAX_RECENT);
         assert(get().pinnedSearch == firstPin && get().plaza == Plaza::Background && get().residents == Residents::Heroes);
+        assert(get().world == World::Courtyard);
         assert(setPersonal(false) && !personal() && get().favorites == std::vector<uint64_t>{DEMO});
         assert(!files.count(account + "prev"));
         selectUser(0x80000001);
         assert(!personal() && setPersonal(true) && get().favorites.size() == MAX_FAVORITES);
         assert(get().pinnedSearch == firstPin && get().plaza == Plaza::Background && get().residents == Residents::Heroes);
+        assert(get().world == World::Courtyard);
         assert(files.size() == 5 && files.at(path) == shared && files.count(previous));
         selectUser(0x80000002);
-        assert(get().residents == Residents::Custom);
+        assert(get().residents == Residents::Custom && get().world == World::Sky);
         assert(personal() && get().plaza == Plaza::Gallery && !get().motion && get().favorites == std::vector<uint64_t>{APP});
         assert(get().recent == std::vector<uint64_t>{DEMO});
         const std::string playerFile = "fs:/vol/external01/wiiu/launchiine/profiles/80000002/quick-settings.txt";
@@ -752,8 +829,9 @@ int main() {
     fastBootAndFallback();
     plazaModes();
     plazaResidents();
+    plazaScenes();
     privacyRollback();
     players();
     activity();
-    std::puts("Quick settings PASS (v1-v6, plaza modes and residents, fast startup, per-account fallback, every truncated prefix, UTF-8 pins, history, failures and interrupted swaps)");
+    std::puts("Quick settings PASS (v1-v7, plaza modes, residents and scenes, fast startup, per-account fallback, every truncated prefix, UTF-8 pins, history, failures and interrupted swaps)");
 }
