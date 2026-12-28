@@ -35,6 +35,7 @@
 #include "game/WiiDisplay.h"
 #include "gui/GuiIconGrid.h"
 #include "gui/GuiTitleBrowser.h"
+#include "gui/PlazaView.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
 #include "system/Controllers.h"
@@ -155,6 +156,7 @@ void MainWindow::OnUserButtonClicked(GuiButton *button, const GuiController *con
 }
 
 void MainWindow::openAccountSelect(bool allowCancel) {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     if (accountFrame != nullptr || launchInProgress) {
         return;
     }
@@ -264,6 +266,7 @@ void MainWindow::stopTitleLoader() {
 
 MainWindow::~MainWindow() {
     stopTitleLoader();
+    plaza.reset(); // drop borrowed icons before the grid and its folders
     gameList.titleListChanged.disconnect(this);
     gameList.titleUpdated.disconnect(this);
     // Only the TV corner badge can be detached at shutdown.
@@ -284,6 +287,7 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::releaseVideo() {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     // Drain buffered confirm/touch input while the first restored frames
     // are drawn. Preserve any longer block and any outstanding handoff.
     inputCooldown = std::max(inputCooldown, 3u);
@@ -337,7 +341,22 @@ void MainWindow::process(CVideo *video) {
     if (!launchInProgress) catalog.prefetch(grid->resultPosition());
     // Keep the TV cover queue from replacing the requested edition.
     if (!menuActions.coverPreview) tvInfo->process();
-    tvInfo->prepareLayer(video);
+    bool prepareDetails = true;
+    if (!launchInProgress && !StartupHealth::session().recovering()) {
+        // No textures or artwork decode on the first interactive frame.
+        const auto &prefs = QuickSettings::get();
+        const auto mode   = views.current(prefs.plaza, QuickSettings::personal());
+        if (!plaza && mode != QuickSettings::Plaza::Off && gridInteractive() && firstGridDrawn) {
+            plaza                                          = std::make_unique<PlazaView>(userMiiData.get());
+            static_cast<GuiIconGrid *>(libraryGrid)->plaza = tvInfo->plaza = plaza.get();
+        } else if (plaza) {
+            plaza->advance(mode, prefs.motion, dialogActive(), selected, grid->resultPosition(), catalog, *static_cast<GuiIconGrid *>(libraryGrid), gameList.uploadedIcons());
+        }
+        firstGridDrawn |= gridInteractive();
+        // The details framebuffer is unnecessary while the companion warms up.
+        if (Plaza::companion(mode) || mode == Plaza::Mode::Gallery) prepareDetails = plaza && plaza->unavailable(mode);
+    }
+    if (prepareDetails) tvInfo->prepareLayer(video);
     processKeyboard();
     if (browser && !launchInProgress) browser->poll();
 }
@@ -437,6 +456,17 @@ void MainWindow::update(GuiController *controller) {
         if (activeGrid()->isSearching() && (controller->data.buttons_d || newTouch)) {
             libraryGrid->anchorSearch();
         }
+        const auto pressed = controller->data.buttons_d;
+        if (pressed & (GuiTrigger::STICK_R_RIGHT | GuiTrigger::STICK_R_LEFT | GuiTrigger::STICK_R_UP)) {
+            if (StartupHealth::session().recovering() || newTouch) return;
+            if (pressed == GuiTrigger::STICK_R_UP) openViewSwitcher([] {});
+            else if (pressed == GuiTrigger::STICK_R_RIGHT || pressed == GuiTrigger::STICK_R_LEFT) {
+                views.cycle(QuickSettings::get().plaza, QuickSettings::personal(), pressed == GuiTrigger::STICK_R_RIGHT);
+                static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
+                inputCooldown = 2;
+            }
+            return;
+        }
         if (handleGridTap(*controller)) return;
         if (controller->data.buttons_d & GuiTrigger::BUTTON_ZR) {
             if (activeGrid()->isSearching()) openSearchTools();
@@ -520,7 +550,7 @@ void MainWindow::update(GuiController *controller) {
             pad->data.y            = pointerY;
         };
         bool tvShowsInfo = !gridOnTv;
-        if (tvShowsInfo && validPointer && (pad->data.buttons_d & GuiTrigger::BUTTON_A) && idle) {
+        if (tvShowsInfo && validPointer && pad->data.buttons_d == GuiTrigger::BUTTON_A && idle) {
             //! a Wii Remote pointing at the TV while the TV only shows the game info: there is
             //! nothing to click there, and A used to launch the game selected on the GamePad.
             //! Bring the grid to the TV instead, so the pointer can select and launch.
@@ -685,6 +715,7 @@ void MainWindow::setGridOnTv(bool onTv, bool remember) {
     GuiElement *details = tvInfo;
     if (!ScreenElements::swapViews(drcElements, tvElements, onTv ? grid : details, onTv ? details : grid)) return;
     gridOnTv = onTv;
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     // Other controllers are still sampled this frame. Do not let them
     // activate a tile on the new screen before it has been drawn.
     if (remember && !inputCooldown) inputCooldown = 1;
@@ -769,6 +800,7 @@ void MainWindow::search() {
 }
 
 void MainWindow::openTextKeyboard(int32_t maxTextLength) {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     if (keyboardInstance == nullptr) {
         keyboardInstance = new KeyboardHelper();
     }
@@ -1018,6 +1050,7 @@ void MainWindow::confirmDeleteFolder(uint64_t folder, uint64_t neighbor) {
 }
 
 void MainWindow::openListMenu(const std::string &title, MenuActions actions, int32_t selection) {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     closeListMenu();
     menuActions = std::move(actions).page(selection, [this, title](MenuActions all, int32_t row) {
         openListMenu(title, std::move(all), row);

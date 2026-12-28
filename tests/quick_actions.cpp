@@ -395,6 +395,9 @@ static void tapsAndPages() {
     GuiController pointer;
     pointer.chan = 2;
     pointer.data = {false, true, GuiTrigger::BUTTON_A, 0, HintTargets::Y};
+    pointer.data.buttons_d |= 4;
+    assert(!w.handleGridTap(pointer));
+    pointer.data.buttons_d = GuiTrigger::BUTTON_A;
     assert(w.handleGridTap(pointer) && w.title == "Choose a page range");
     w.pick("19 - 21");
     w.grid.order.insert(w.grid.order.begin(), first + 500);

@@ -160,6 +160,7 @@ namespace {
 
     void defaults() {
         const auto &state = get();
+        assert(state.plaza == Plaza::Off);
         assert(!state.ultraFast && state.hints == Hints::Auto && state.music && state.effects && state.motion && state.history);
         assert(state.favorites.empty() && state.recent.empty() && state.pinnedSearch.empty());
     }
@@ -414,6 +415,75 @@ namespace {
         assert(usingPrevious() && !get().history && get().recent.empty());
     }
 
+    void plazaModes() {
+        const std::string body = "hints=auto\nmusic=1\neffects=1\nmotion=0\nhistory=1\n"
+                                 "favorite=0005000010000000\nrecent=0005000210000000\nend\n";
+        const std::string classic = "layout=classic\nfirst=favorites\n";
+        const std::string rows = "layout=rows\nfirst=recent\n";
+        const std::string covers = "layout=covers\nfirst=library\n";
+        const std::string pin = "pin=@usb Café\n";
+        const std::string fast = "fast=1\n";
+        const std::pair<Plaza, std::string> modes[] = {
+            {Plaza::Background, "background"}, {Plaza::Companion, "companion"},
+            {Plaza::Both, "both"}, {Plaza::Gallery, "gallery"}
+        };
+        // A round trip through any opt-in mode restores the original format
+        // exactly, including layout, motion, pins, history and fast startup.
+        for (const auto &legacy : {"quick-v1\n" + body, "quick-v2\n" + rows + body,
+                                   "quick-v3\n" + covers + pin + body, "quick-v4\n" + rows + fast + body,
+                                   "quick-v4\n" + classic + fast + pin + body}) {
+            files = {{path, legacy}};
+            restart();
+            const auto before = writes;
+            assert(get().plaza == Plaza::Off && setPlaza(Plaza::Off));
+            assert(!setPlaza(static_cast<Plaza>(99)) && writes == before);
+            for (const auto &[mode, word] : modes) {
+                assert(setPlaza(mode));
+                const auto saved = writes;
+                const auto record = files.at(path);
+                assert(record.find("quick-v5\nlayout=") == 0 && record.find("\nplaza=" + word + "\n") != record.npos);
+                restart();
+                assert(get().plaza == mode && !get().motion && setPlaza(mode) && writes == saved);
+                assert(get().favorites == std::vector<uint64_t>{GAME} && get().recent == std::vector<uint64_t>{DEMO});
+                assert(setPlaza(Plaza::Off) && files.at(path) == legacy);
+            }
+        }
+
+        const auto prefix = "quick-v5\n" + classic;
+        const auto valid = prefix + "plaza=gallery\n" + fast + pin + body;
+        files = {{path, valid}};
+        restart();
+        assert(get().plaza == Plaza::Gallery && get().ultraFast && get().pinnedSearch == "@usb Café");
+        fault = Fault::Commit;
+        assert(!setPlaza(Plaza::Both) && get().plaza == Plaza::Gallery && files.at(path) == valid);
+        fault = Fault::None;
+        const auto before = writes;
+        for (const auto &bad : {prefix + body, prefix + "plaza=off\n" + body, prefix + "plaza=other\n" + body,
+                                prefix + "plaza=both\nplaza=gallery\n" + body, prefix + "plaza=both\nfast=0\n" + body,
+                                prefix + fast + "plaza=both\n" + body, "quick-v6\n" + valid.substr(9),
+                                "quick-v05\n" + valid.substr(9), "quick-v4\n" + classic + "plaza=both\n" + fast + body}) {
+            files = {{path, bad}};
+            restart();
+            defaults();
+            assert(!setPlaza(Plaza::Companion) && !remember(GAME) && files.at(path) == bad && writes == before);
+        }
+        files[previous] = valid;
+        for (size_t cut = 0; cut < valid.size(); ++cut) {
+            files[path] = valid.substr(0, cut);
+            restart();
+            assert(usingPrevious() && get().plaza == Plaza::Gallery && !setPlaza(Plaza::Off));
+            assert(files.at(path) == valid.substr(0, cut) && files.at(previous) == valid && writes == before);
+        }
+        files.erase(path);
+        restart();
+        assert(get().plaza == Plaza::Gallery && setPlaza(Plaza::Companion));
+        const auto snapshot = files;
+        useRecoveryDefaults();
+        assert(get().plaza == Plaza::Off && !setPlaza(Plaza::Both) && files == snapshot);
+        selectUser(0);
+        assert(get().plaza == Plaza::Companion);
+    }
+
     void privacyRollback() {
         for (bool missingPrimary : {false, true}) {
             files.clear();
@@ -465,7 +535,7 @@ namespace {
         assert(setLayout(Layout::Rows) && setFirstRow(FirstRow::Library));
         assert(!setLayout(static_cast<Layout>(12)) && !setFirstRow(static_cast<FirstRow>(17)));
         assert(toggleFavorite(DEMO) && remember(GAME) && setMusic(false));
-        assert(setPinnedSearch("@snes"));
+        assert(setPlaza(Plaza::Both) && setPinnedSearch("@snes"));
         const auto shared = files.at(path);
         restart();
         selectUser(0x80000001);
@@ -475,6 +545,7 @@ namespace {
         fault = Fault::None;
         assert(get().pinnedSearch == "@snes");
         assert(setPersonal(true) && personal() && get().recent.empty() && get().favorites.empty() && get().pinnedSearch.empty());
+        assert(get().plaza == Plaza::Both && setPlaza(Plaza::Background));
         const std::string firstPin(MAX_PIN_BYTES, 'a');
         assert(setPinnedSearch(firstPin));
         assert(get().layout == Layout::Rows && get().firstRow == FirstRow::Library && !get().music);
@@ -483,28 +554,29 @@ namespace {
             assert(toggleFavorite(GAME + i) && remember(GAME + i));
         }
         assert(setLayout(Layout::Classic) && setFirstRow(FirstRow::Favorites) && setHints(Hints::Always));
-        // The maximum list sizes, UTF-8 pin, profile prefix and fast flag all
-        // fit the original 2 KiB cap, even with the longest field labels.
+        // The longest plaza mode, full lists, pin, fast flag and profile prefix
+        // leave two bytes under the original 2 KiB cap.
         const std::string account = "fs:/vol/external01/wiiu/launchiine/profiles/80000001/quick-settings.";
-        assert(files.at(account + "txt").size() <= 2048 && files.count(account + "prev"));
+        assert(files.at(account + "txt").size() == 2046 && files.count(account + "prev"));
         assert(setLayout(Layout::Covers) && setFirstRow(FirstRow::Recent));
         selectUser(0x80000002);
         assert(!personal() && !get().ultraFast && get().favorites == std::vector<uint64_t>{DEMO});
         assert(setPersonal(true) && !get().music && get().recent.empty() && get().favorites.empty());
+        assert(get().plaza == Plaza::Both && setPlaza(Plaza::Gallery));
         assert(get().pinnedSearch.empty() && setPinnedSearch("@gba"));
         assert(toggleFavorite(APP) && setMotion(false) && remember(DEMO));
         selectUser(0x80000001);
         assert(personal() && get().ultraFast && get().music && get().motion && get().layout == Layout::Covers && get().firstRow == FirstRow::Recent);
         assert(get().favorites.size() == MAX_FAVORITES && get().recent.size() == MAX_RECENT);
-        assert(get().pinnedSearch == firstPin);
+        assert(get().pinnedSearch == firstPin && get().plaza == Plaza::Background);
         assert(setPersonal(false) && !personal() && get().favorites == std::vector<uint64_t>{DEMO});
         assert(!files.count(account + "prev"));
         selectUser(0x80000001);
         assert(!personal() && setPersonal(true) && get().favorites.size() == MAX_FAVORITES);
-        assert(get().pinnedSearch == firstPin);
+        assert(get().pinnedSearch == firstPin && get().plaza == Plaza::Background);
         assert(files.size() == 5 && files.at(path) == shared && files.count(previous));
         selectUser(0x80000002);
-        assert(personal() && !get().motion && get().favorites == std::vector<uint64_t>{APP});
+        assert(personal() && get().plaza == Plaza::Gallery && !get().motion && get().favorites == std::vector<uint64_t>{APP});
         assert(get().recent == std::vector<uint64_t>{DEMO});
         const std::string playerFile = "fs:/vol/external01/wiiu/launchiine/profiles/80000002/quick-settings.txt";
         auto old = files.at(playerFile);
@@ -613,8 +685,9 @@ int main() {
     interruptedSwap();
     pinnedSearch();
     fastBootAndFallback();
+    plazaModes();
     privacyRollback();
     players();
     activity();
-    std::puts("Quick settings PASS (v1-v4, fast startup, per-account fallback, every truncated prefix, UTF-8 pins, history, failures and interrupted swaps)");
+    std::puts("Quick settings PASS (v1-v5, plaza modes, fast startup, per-account fallback, every truncated prefix, UTF-8 pins, history, failures and interrupted swaps)");
 }

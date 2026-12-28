@@ -177,8 +177,29 @@ void MainWindow::openControllerCenter(MenuActions::Action back) {
     if (!back) back = [this] { openSystemDashboard(); };
     menu.back   = back;
     menu.detail = Controllers::bloopairStatus();
-    menu.hint   = "Select a controller to check its buttons";
-    menu.add("Pair Bluetooth controller", [] { SYSSwitchToSyncControllerOnHBM(); });
+    menu.hint   = "Pair a controller or select one to test";
+    auto pair   = [this, back](bool bluetooth) {
+        // HOME pairing suspends this menu. Prepare a return screen first.
+        // The pinned WUT call returns void, so refresh only on user action.
+        auto refresh = [this, back] { openControllerCenter(back); };
+        MenuActions sync;
+        sync.back   = refresh;
+        sync.detail = bluetooth ? "Bloopair · Put the pad in pairing mode" : "Press SYNC on the Wii Remote or Pro pad";
+        sync.hint   = "No pairing screen? Press SYNC on the Wii U";
+        sync.add("Refresh connected devices", refresh);
+        sync.add("Pairing tips", [this, refresh, bluetooth] {
+            MenuActions tips;
+            tips.back   = refresh;
+            tips.detail = bluetooth ? "Check Bloopair in Controller Center" : "Use the red SYNC button on the remote";
+            tips.hint   = bluetooth ? "DualShock 3 needs USB pairing in Koopair" : "One steady light shows the player number";
+            tips.add("Refresh connected devices", refresh);
+            openListMenu(bluetooth ? "Bluetooth pairing" : "Wii Remote pairing", std::move(tips));
+          });
+        openListMenu(bluetooth ? "Bluetooth controller" : "Wii Remote or Wii U Pro", std::move(sync));
+        SYSSwitchToSyncControllerOnHBM();
+    };
+    menu.add("Pair Wii Remote or Wii U Pro", [pair] { pair(false); });
+    menu.add("Pair Bluetooth controller", [pair] { pair(true); });
     for (int channel = -1; channel < 4; ++channel) {
         const auto &device = Controllers::get(channel);
         if (!device.connected) continue;

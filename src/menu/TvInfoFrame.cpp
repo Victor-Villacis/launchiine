@@ -1,6 +1,7 @@
 #include "TvInfoFrame.h"
 #include "game/GameDb.h"
 #include "game/Theme.h"
+#include "gui/PlazaView.h"
 #include "resources/Resources.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/logger.h"
@@ -275,6 +276,7 @@ void TvInfoFrame::releaseLayer() {
 }
 
 void TvInfoFrame::prepareLayer(CVideo *video) {
+    if (plaza && plaza->onCompanion()) return;
     if (layerDirty && isVisible() && framesSinceTextChange >= TEXT_AFTER_FRAMES) {
         renderStaticLayer(video);
     }
@@ -346,6 +348,11 @@ void TvInfoFrame::draw(CVideo *pVideo) {
     }
     //! the background must not write depth: the icon (a 3D model) is drawn behind z = 0
     GX2SetDepthOnlyControl(GX2_DISABLE, GX2_DISABLE, GX2_COMPARE_FUNC_ALWAYS);
+    if (plaza && plaza->onCompanion()) {
+        plaza->drawCompanion(pVideo, coverImage, name);
+        GX2SetDepthOnlyControl(GX2_ENABLE, GX2_ENABLE, GX2_COMPARE_FUNC_LEQUAL);
+        return;
+    }
     if (layerValid) {
         drawStaticLayer(pVideo);
     } else {

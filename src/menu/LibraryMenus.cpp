@@ -5,6 +5,7 @@
 #include "game/GridOrder.h"
 #include "game/TitleId.h"
 #include "gui/GamePicker.h"
+#include "system/StartupHealth.h"
 #include <algorithm>
 #include <coreinit/core.h>
 #include <ctime>
@@ -52,6 +53,31 @@ std::string MainWindow::gridLabel(uint64_t id) {
     return titleIdText(id);
 }
 
+void MainWindow::openViewSwitcher(MenuActions::Action back) {
+    if (StartupHealth::session().recovering()) return showNotice("Views are off in recovery");
+    using Mode = Plaza::Mode;
+    MenuActions menu;
+    menu.back          = std::move(back);
+    const auto saved   = QuickSettings::get().plaza;
+    const auto current = views.current(saved, QuickSettings::personal());
+    menu.detail        = "Right stick left or right to preview views";
+    menu.hint          = QuickSettings::get().motion ? "Choose a view to remember it" : "Grid animation is off · Still scenes";
+    int focus          = 0;
+    auto add           = [&](Mode mode, const char *name) {
+        if (current == mode) focus = menu.size();
+        menu.add(std::string(mode == saved ? "Saved   ·   " : "") + name, [this, mode] {
+            if (QuickSettings::get().plaza != mode && !QuickSettings::setPlaza(mode)) return showNotice("Could not save view");
+            views.clear();
+                  });
+    };
+    add(Mode::Off, "Game details");
+    add(Mode::Companion, "Living plaza on second screen");
+    add(Mode::Gallery, "Cover gallery on second screen");
+    add(Mode::Background, "Plaza behind grid + details");
+    add(Mode::Both, "Plaza on both screens");
+    openListMenu("Change view", std::move(menu), focus);
+}
+
 void MainWindow::openLibraryTools() {
     MenuActions menu;
     menu.back         = [this] { openSettings(); };
@@ -60,6 +86,7 @@ void MainWindow::openLibraryTools() {
     menu.detail       = gameList.usbStatus().summary();
     menu.hint         = grid->isSearching() ? "Close search to arrange icons" : (folder ? Folders::folderName(folder) : "Main grid");
     menu.add("Dashboard and profiles", [this] { openDashboardSettings(); });
+    menu.add("Change view", [this] { openViewSwitcher([this] { openLibraryTools(); }); });
     menu.add("Emulator library", [this] { openEmulators(false); });
     menu.add("Browse by platform", [this] { openPlatforms([this] { openLibraryTools(); }); });
     const bool rows = !folder && QuickSettings::get().layout == QuickSettings::Layout::Rows;
@@ -240,7 +267,7 @@ void MainWindow::openApplets() {
                                 guide, launch, [this] { openOriginalMenu(); }, [this] { openApplets(); });
                 openListMenu(guide.label, std::move(confirmation), guide.initialRow());
                     },
-                    [] { SYSSwitchToSyncControllerOnHBM(); });
+                    [this] { openControllerCenter([this] { openApplets(); }); });
     menu.back = [this] { openSettings(); };
     menu.add("Users", [this] { openUsers(); });
     menu.add("Game updates", [this] { openUpdates(); });

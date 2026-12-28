@@ -32,6 +32,7 @@
 #include "game/Updates.h"
 #include "gui/GuiTitleBrowser.h"
 #include "gui/HintBar.h"
+#include "gui/Plaza.h"
 #include "gui/SearchBar.h"
 #include "gui/StartupFocus.h"
 #include "resources/Resources.h"
@@ -44,6 +45,7 @@
 class CVideo;
 class LibraryBrowser;
 class EmulatorBrowser;
+class PlazaView;
 
 class MainWindow : public sigslot::has_slots<> {
 public:
@@ -131,6 +133,7 @@ private:
     friend class CemuStress;
 #endif
     void SetupMainView(void);
+    void openViewSwitcher(MenuActions::Action back);
 
     void OnOpenEffectFinish(GuiElement *element);
 
@@ -291,6 +294,11 @@ private:
     QuickMenu::VisibleHints visibleHints;
     bool quickFromSettings = false;
 
+    Plaza::Switcher views;
+    // The profile badge owns this texture. Both views borrow it.
+    std::unique_ptr<GuiImageData> userMiiData;
+    std::unique_ptr<PlazaView> plaza;
+    bool firstGridDrawn          = false;
     GuiTitleBrowser *libraryGrid = nullptr;
 
     GuiImage *pointerImg[4];
@@ -342,7 +350,6 @@ private:
     void setBadgeController(bool wiiRemote);
     GuiFrame *makeBadge(GuiImageData *badgeData, GuiText *&text, int32_t alignment, float x, float y);
     GuiTrigger swapTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
-    std::unique_ptr<GuiImageData> userMiiData;
     ScreenElements::Children<GuiElement, GuiImageData, Resources> children;
     bool launchInProgress  = false;
     uint32_t inputCooldown = 0;

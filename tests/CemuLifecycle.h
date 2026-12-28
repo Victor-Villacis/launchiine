@@ -1,5 +1,6 @@
 #pragma once
 
+#include "gui/PlazaView.h"
 #include <sysapp/switch.h>
 
 // A disposable Cemu profile only. EManual queues Cemu's simulated foreground
@@ -117,7 +118,46 @@ public:
             check(!window.dialogActive(), "cancel after refusal");
         } else if (slot == 340) {
             check(window.gridInteractive() && grid.getSelectedGame() == selected, "grid after refusal");
+            window.jumpToId(FIRST + 4);
+        } else if (slot > 340 && slot < 400) {
+            const unsigned row   = (slot - 340) / 20;
+            const unsigned phase = (slot - 340) % 20;
+            const auto rightmost = FIRST + 4 + 5 * row;
+            if (!phase) window.jumpToId(rightmost);
+            if (phase == 6) {
+                press(window, GuiTrigger::BUTTON_RIGHT);
+                check(grid.getSelectedGame() == rightmost + 11, "right edge");
+            } else if (phase == 14) {
+                press(window, GuiTrigger::BUTTON_LEFT);
+                check(grid.getSelectedGame() == rightmost, "left edge");
+            } else
+                press(window, 0);
+        } else if (slot >= 400 && slot < 490) {
+            const auto saved = QuickSettings::get().plaza;
+            if (slot == 400) window.jumpToId(selected);
+            const auto phase = (slot - 400) % 30;
+            if (phase == 4) {
+                press(window, GuiTrigger::STICK_R_RIGHT);
+            } else if (phase == 29) {
+                const auto mode  = window.views.current(saved, QuickSettings::personal());
+                const auto *view = window.plaza.get();
+                check(view && !view->unavailable(mode) && view->behindGrid() == Plaza::background(mode) &&
+                              view->gallery() == (mode == Plaza::Mode::Gallery) &&
+                              view->onCompanion() == (Plaza::companion(mode) || mode == Plaza::Mode::Gallery),
+                      "view activation");
+                check((mode == saved) == (slot == 489) && grid.getSelectedGame() == selected, "view cycle");
+            } else
+                press(window, 0);
+        } else if (slot == 490) {
+            press(window, GuiTrigger::STICK_R_UP);
+            check(window.listMenu, "view chooser");
+        } else if (slot == 495) {
+            press(window, GuiTrigger::BUTTON_B);
+            check(!window.dialogActive(), "close view chooser");
+        } else if (slot == 515) {
+            check(window.gridInteractive() && grid.getSelectedGame() == selected, "selection after views");
             if (done) return;
+            DEBUG_FUNCTION_LINE("Lifecycle edges=3 views=3 chooser=1");
             DEBUG_FUNCTION_LINE("Lifecycle PASS restores=%u moves=%u dialogs=5 refusals=1", returns, changes);
             done = true;
         } else

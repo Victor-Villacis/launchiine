@@ -76,14 +76,21 @@ def title(root, title_id, index=None, virtual_console=False):
         "<publisher_en>Launchiine test</publisher_en></menu>")
 
 
+PLAZA = {"off": 0, "background": 1, "companion": 2, "both": 3, "gallery": 4}
+
+
 def preferences(args):
     music, effects = AUDIO_MODES[args.audio]
     pin = getattr(args, "pin", "")
     fast = getattr(args, "fast", False)
-    version = 4 if fast else 3 if pin else 2 if args.layout != "classic" else 1
+    mode = getattr(args, "plaza", "off")
+    motion = int(getattr(args, "motion", False))
+    version = 5 if mode != "off" else 4 if fast else 3 if pin else 2 if args.layout != "classic" else 1
     text = f"quick-v{version}\n"
     if version >= 2:
         text += f"layout={args.layout}\nfirst=favorites\n"
+    if version == 5:
+        text += f"plaza={mode}\n"
     if fast:
         text += "fast=1\n"
     if pin:
@@ -91,7 +98,7 @@ def preferences(args):
             raise ValueError("A pinned search needs 1–64 printable UTF-8 bytes")
         text += f"pin={pin}\n"
     stress = getattr(args, "stress", False)
-    text += f"hints=always\nmusic={music}\neffects={effects}\nmotion=0\nhistory={int(args.layout == 'rows' or stress)}\n"
+    text += f"hints=always\nmusic={music}\neffects={effects}\nmotion={motion}\nhistory={int(args.layout == 'rows' or stress)}\n"
     if args.layout == "rows":
         for i in range(min(args.count, 10)):
             key = "favorite" if i < 5 else "recent"
@@ -220,7 +227,7 @@ def prepare(args):
     elif args.recovery:
         for n in (1, 2):
             (prefs / f"startup-{n}.pending").write_bytes(b"launchiine startup v1\n")
-    if args.layout == "covers":
+    if args.layout == "covers" or getattr(args, "plaza", "off") == "gallery":
         (prefs / "gamedb8.txt").write_text(metadata(args.count))
         (prefs / "covers").mkdir()
         for i in posters_for(args):
@@ -360,7 +367,8 @@ def check_lifecycle(log, count):
         markers += ["SYSSwitchToEManual called", "PROCUI_STATUS_RELEASE_FOREGROUND", "PROCUI_STATUS_IN_FOREGROUND",
                     f"Lifecycle restored={index} dialog={index - 1}", "Enabled TV and GamePad on first frame",
                     "Menu first restored frame in "]
-    markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle PASS restores=2 moves=12 dialogs=5 refusals=1",
+    markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1",
+                "Lifecycle PASS restores=2 moves=12 dialogs=5 refusals=1",
                 "Menu workers stopped in ", "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
     if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 2 or
             log.count("PROCUI_STATUS_IN_FOREGROUND") != 3 or log.count("Launch failed ") != 1 or
@@ -426,6 +434,14 @@ def verify(args):
         raise ValueError("Unexpected recovery mode")
     if manual and (prefs / "safe-mode.txt").read_bytes() != MANUAL_TOKEN:
         raise ValueError("Manual recovery marker changed")
+    mode = getattr(args, "plaza", "off")
+    ready = re.findall(r"View ready mode=(\d+) motion=(\d+)", log)
+    if recovery and ready:
+        raise ValueError("Decorative view appeared in recovery")
+    if mode != "off" and not recovery:
+        expected += (f"View ready mode={PLAZA[mode]} motion={int(getattr(args, 'motion', False))}",)
+    if "Optional plaza artwork unavailable" in log:
+        raise ValueError("Decorative assets failed")
     if recovery:
         expected += ("Menu layout: classic",)
         if (prefs / "theme.txt").read_text() != args.theme + "\n":
@@ -452,7 +468,7 @@ def verify(args):
         raise ValueError("Menu layout disagrees with the requested test")
     if (prefs / "quick-settings.txt").read_bytes() != preferences(args):
         raise ValueError("Launcher preferences differ from the prepared profile")
-    if args.layout == "covers":
+    if args.layout == "covers" or getattr(args, "plaza", "off") == "gallery":
         if (prefs / "gamedb8.txt").read_text() != metadata(args.count):
             raise ValueError("The offline cover catalog changed")
         for i in posters_for(args):
@@ -507,7 +523,7 @@ def verify(args):
         print("Check the search controls, selected hit and count or empty state on both displays.")
         return
     print(f"Confirm the {args.layout} layout and Fixture {args.count:03d} on both displays.")
-    if args.layout == "covers":
+    if args.layout == "covers" or getattr(args, "plaza", "off") == "gallery":
         print("Check the numbered posters visually. Cache validation cannot confirm drawing.")
 
 
@@ -519,6 +535,8 @@ if __name__ == "__main__":
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
     parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
                         help="Exercise launcher audio at startup with host output muted (default off)")
+    parser.add_argument("--plaza", choices=PLAZA, default="off", help="Optional grid or second-screen scene")
+    parser.add_argument("--motion", action="store_true", help="Enable animation in the test profile")
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
     parser.add_argument("--recovery", action="store_true",
                         help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
