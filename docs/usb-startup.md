@@ -47,6 +47,13 @@ These tests cannot verify drive electronics, GPU memory, controller events, real
 8. If an original-menu handoff fails, check for `wiiu/launchiine/restore-men.txt` and `men.rpx.launchiine-off` alongside the menu. Never overwrite either menu file. Keep any pre-existing versions separate. The helper accepts only a matching file pair in one environment and keeps the marker on an I/O failure.
 9. If the menu hangs or regresses, power down fully before handling the SD. Rename the test `wiiu/environments/aroma/men.rpx` and remove the test helper from the active plugins folder. Restore any pre-existing versions. Leave games, saves and the USB filesystem alone.
 
+### Theme checks on the console
+
+1. Open **ZL → Themes**. Confirm the existing Light or Dark choice is marked active. Preview Midnight and Retro 90s on the GamePad and TV, then use Back to check that the prior row stays selected.
+2. Toggle between the sample grid and game details. Apply a different theme. Check that only the menu restarts, the new theme persists on the next cold boot and X still swaps screens.
+3. Check label contrast in a colored folder, a long title, a missing cover, an update badge and a user selection dialog. Verify the name bubble and Start band leave the selected icon visible. Repeat on both illustrated themes and switch back to the original choice.
+4. A theme preference failure should leave the launcher open. Return with Back. Use the normal menu rollback procedure if the test menu cannot start.
+
 ### Additional checks for this branch
 
 - Compare an existing Wii-mode inject and an ordinary game under the same account from both menus. For a title with a known working GamePad option, cancel the prompt once, then try the known setting. Record which screen or error appears. [Upstream issue 3](https://github.com/vbarros22/launchiine/issues/3) has no specific failing game to reproduce.

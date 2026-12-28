@@ -33,7 +33,7 @@
 
 GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex, bool sortByName)
     : GuiTitleBrowser(w, h, GameIndex),
-      particleBgImage(w, h, 50, 60.0f, 90.0f, 0.6f, 1.0f), folderTint(w, h, (GX2Color){0, 0, 0, 255}), buttonClickSound(Resources::GetSound("button_click.mp3")), gameTitle((char *) nullptr, 52, Theme::textStrong()), updateNotice((char *) nullptr, 26, glm::vec4(0.9f, 0.45f, 0.0f, 1.0f)), bubbleText((char *) nullptr, 34, Theme::text()), folderBarText((char *) nullptr, 30, Theme::text()),
+      particleBgImage(w, h, 50, 60.0f, 90.0f, 0.6f, 1.0f), folderTint(w, h, (GX2Color){0, 0, 0, 255}), buttonClickSound(Resources::GetSound("button_click.mp3")), gameTitle((char *) nullptr, 52, Theme::textStrong()), updateNotice((char *) nullptr, 26, Theme::updateText()), bubbleText((char *) nullptr, 34, Theme::text()), folderBarText((char *) nullptr, 30, Theme::text()),
       touchTrigger(GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH),
       wpadTouchTrigger(GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A),
       leftTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_LEFT | GuiTrigger::STICK_L_LEFT, true),
@@ -49,7 +49,7 @@ GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex, bool sortByNa
       noIcon(Resources::GetFile("noGameIcon.png"), Resources::GetFileSize("noGameIcon.png"), GX2_TEX_CLAMP_MODE_MIRROR),
       emptyIcon(Resources::GetFile("iconEmpty.png"), Resources::GetFileSize("iconEmpty.png"), GX2_TEX_CLAMP_MODE_MIRROR) {
 
-    //! light background, stored at half size
+    //! Fill the same viewport with either the classic surface or an illustrated scene.
     backgroundData  = Resources::GetImageData("background.png");
     backgroundImage = new GuiImage(backgroundData);
     backgroundImage->setScaleX((float) w / backgroundImage->getWidth());
@@ -782,7 +782,7 @@ void GuiIconGrid::process() {
         folderTint.setImageColor((GX2Color){(uint8_t) (rgb >> 16), (uint8_t) (rgb >> 8), (uint8_t) rgb, 255});
         folderTintFor = currentFolder;
     }
-    float tintTarget = currentFolder != 0 ? 0.35f : 0.0f;
+    float tintTarget = currentFolder != 0 ? (Theme::illustrated() ? 0.18f : 0.35f) : 0.0f;
     if (folderTintAlpha < tintTarget) {
         folderTintAlpha = std::min(tintTarget, folderTintAlpha + 0.035f);
     } else if (folderTintAlpha > tintTarget) {
@@ -974,7 +974,9 @@ void GuiIconGrid::draw(CVideo *pVideo) {
     //! the BG needs to be rendered to stencil
     pVideo->setStencilRender(true);
     backgroundImage->draw(pVideo);
-    particleBgImage.draw(pVideo);
+    if (!Theme::illustrated()) {
+        particleBgImage.draw(pVideo);
+    }
     //! drawn with the BG, where depth writes are off; with depth on this full screen
     //! quad would hide every icon behind it
     if (folderTintAlpha > 0.0f) {

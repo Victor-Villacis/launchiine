@@ -69,8 +69,7 @@ bool Resources::HasFile(const char *filename) {
     return false;
 }
 
-//! GetFile, GetFileSize and GetImageData give the dark theme's variant of an image
-//! (dark_<name>) when there is one, see Theme
+//! Resolve names consistently for raw files, sizes and cached textures.
 const uint8_t *Resources::GetFile(const char *requested) {
     std::string themed   = Theme::resourceName(requested);
     const char *filename = themed.c_str();

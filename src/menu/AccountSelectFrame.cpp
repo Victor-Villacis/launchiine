@@ -153,7 +153,7 @@ void AccountSelectFrame::select(int32_t index) {
         entries[i].button->setScale(isSelected ? 1.15f : 0.9f);
         entries[i].button->setAlpha(isSelected ? 1.0f : 0.6f);
         if (isSelected) {
-            entries[i].nameText->setBlurGlowColor(5.0f, glm::vec4(0.45f, 0.85f, 1.0f, 1.0f));
+            entries[i].nameText->setBlurGlowColor(5.0f, Theme::accent());
         } else {
             entries[i].nameText->setBlurGlowColor(0.0f, glm::vec4(0.0f));
         }

@@ -13,6 +13,7 @@ The loader discovers installed titles. The render thread owns visible state. A s
 | GameTDB matches, disk cache and worker | [GameDbMatch](../src/game/GameDbMatch.h), [GameDb](../src/game/GameDb.cpp) | `gamedb`, `catalog`, `threaded` |
 | Cover priority, eviction, decoding | [CoverQueue](../src/game/CoverQueue.h), [GameDb](../src/game/GameDb.cpp) | `catalog`, `covers` |
 | Dialog actions, GamePad and TV updates | [MenuActions](../src/menu/MenuActions.h), [ScreenElements](../src/menu/ScreenElements.h), [MainWindow](../src/menu/MainWindow.cpp), [LibraryMenus](../src/menu/LibraryMenus.cpp) | `menu` |
+| Theme selection, artwork and preference recovery | [Theme](../src/game/Theme.cpp), [ThemeMenu](../src/menu/ThemeMenu.h), [ListMenuFrame](../src/menu/ListMenuFrame.cpp) | `theme`, `menu`, `covers` |
 | Platform handoff and return to the menu | [TitleLauncher](../src/game/TitleLauncher.cpp), [LaunchCheck](../src/game/LaunchCheck.h), [WiiDisplay](../src/game/WiiDisplay.cpp) | `launch`, `boundary` |
 | Patch versions, cache and refresh | [Updates](../src/game/Updates.cpp), [UpdateList](../src/game/UpdateList.h), [UpdateBadges](../src/game/UpdateBadges.h) | `updates`, `updates_worker`, `threaded` |
 
@@ -36,6 +37,14 @@ The startup worker publishes USB counts under the list lock. Device enumeration 
 Keep manual folder decisions separate from generated storage groups. Apply saved order to browse results only. Store IDs, including slots temporarily absent from the library. Verify the destination against the displayed order before writing. The new layout file is independent of the older folder file.
 
 The pinned build exposes profile selection and system overlays. The menu uses them for navigation. Neither a version list nor a Download Management shortcut provides a verified transaction for installing software. This branch leaves installation and account changes to the system UI.
+
+## Theme artwork and switching
+
+Select a theme once per launch, before constructing any textures. The picker reads only its four thumbnails and the preview the user opens. It never changes the resource mapping while cached tiles or text layers are live. A successful preference write requests a fresh menu. A failed write leaves the current screens and workers running. A missing illustrated control falls back to its dark variant and then the base image.
+
+The [art generator](../tools/themes/build.mjs) emits PNGs into the flat `data/images` directory. The normal build embeds these files and needs no generator. For artwork changes, run `node tools/themes/build.mjs` with Node.js 22 and librsvg's `rsvg-convert` available. The gallery under `docs/themes` uses the same scenes and illustrative sample games as the in-menu previews. Host font selection can change lettering in these samples. The running title labels use the launcher's font.
+
+Keep texture names unique, with C-compatible stems. If renaming assets without changing the file count, force regeneration of the ignored `src/resources/filelist.h` before an incremental build. Use `tests/run.sh covers` with libgd to decode every embedded theme PNG, check background opacity and verify that selection overlays leave the icon centers transparent. Run `tests/run.sh menu` and `tests/run.sh theme` for navigation and interrupted preference saves.
 
 ## Refactoring practice
 

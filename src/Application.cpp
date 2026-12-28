@@ -47,7 +47,7 @@ bool Application::quitRequest                 = false;
 
 Application::Application()
     : CThread(CThread::eAttributeAffCore1 | CThread::eAttributePinnedAff, 0, 0x800000), bgMusic(nullptr), video(nullptr), mainWindow(nullptr), fontSystem(nullptr), exitCode(0) {
-    //! before any image is loaded: the dark theme uses its own images
+    //! Select the resource set before any image enters the shared texture cache.
     Theme::load();
 
     //! wireless controllers: the Wii U Menu enables them itself, so we have to as well.

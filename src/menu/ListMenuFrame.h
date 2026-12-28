@@ -1,11 +1,14 @@
 #pragma once
 
+#include "MenuActions.h"
+#include "resources/Resources.h"
 #include <gui/GuiButton.h>
 #include <gui/GuiFrame.h>
 #include <gui/GuiImage.h>
 #include <gui/GuiText.h>
 #include <gui/GuiTrigger.h>
 #include <gui/sigslot.h>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -16,7 +19,7 @@
  */
 class ListMenuFrame : public GuiFrame, public sigslot::has_slots<> {
 public:
-    ListMenuFrame(int32_t w, int32_t h, const std::string &title, const std::vector<std::string> &options, int32_t initialSelection, const std::string &detail, const std::string &hint);
+    ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection);
 
     ~ListMenuFrame() override;
 
@@ -32,7 +35,16 @@ private:
     void OnConfirm(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
     void OnCancel(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
 
+    struct Artwork {
+        GuiImage *load(const std::string &name, int32_t width, int32_t height);
+
+        // Destroy the drawable before releasing its reference to the texture.
+        std::unique_ptr<GuiImageData, decltype(&Resources::RemoveImageData)> data{nullptr, &Resources::RemoveImageData};
+        std::unique_ptr<GuiImage> image;
+    };
+
     struct Option {
+        Artwork thumbnail;
         GuiImage *background = nullptr;
         GuiText *text        = nullptr;
         GuiButton *button    = nullptr;
@@ -47,7 +59,8 @@ private:
     GuiImage panelTop, panelMid, panelBottom;
     GuiImage selectImage;
     GuiText titleText, detailText, hintText;
-    int32_t noteHeight;
+    Artwork illustration;
+    int32_t contentHeight = 0;
     GuiImage backImage;
     GuiText backText;
     GuiButton backButton;

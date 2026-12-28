@@ -4,20 +4,23 @@
 #include "resources/Resources.h"
 #include "utils/logger.h"
 #include <algorithm>
+#include <gui/GuiImageData.h>
 
 namespace {
     //! layout units; the textures are 1.5x for 1080p
-    constexpr float TEX_SCALE  = 1.0f / 1.5f;
-    constexpr int32_t ROW_W    = 560;
-    constexpr int32_t ROW_H    = 62;
-    constexpr int32_t ROW_GAP  = 14;
-    constexpr int32_t MAX_ROWS = 6; // more than that does not fit, the list scrolls with the selection
-    constexpr int32_t NOTE_H   = 30;
-    constexpr int32_t HEADER_H = 64;
-    constexpr int32_t BOTTOM_H = 40;
-    constexpr int32_t BACK_H   = 56;
-    constexpr int32_t PADDING  = 24;
-    constexpr int32_t BACK_GAP = 30;
+    constexpr float TEX_SCALE   = 1.0f / 1.5f;
+    constexpr int32_t ROW_W     = 560;
+    constexpr int32_t ROW_H     = 62;
+    constexpr int32_t ROW_GAP   = 14;
+    constexpr int32_t MAX_ROWS  = 6; // more than that does not fit, the list scrolls with the selection
+    constexpr int32_t NOTE_H    = 30;
+    constexpr int32_t HEADER_H  = 64;
+    constexpr int32_t BOTTOM_H  = 40;
+    constexpr int32_t BACK_H    = 56;
+    constexpr int32_t PADDING   = 24;
+    constexpr int32_t BACK_GAP  = 30;
+    constexpr int32_t PREVIEW_W = 512;
+    constexpr int32_t PREVIEW_H = 288;
 
     GX2Color rgba(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
         GX2Color c;
@@ -28,13 +31,32 @@ namespace {
         return c;
     }
 
-    int32_t panelHeight(size_t count) {
-        int32_t rows = (int32_t) std::min<size_t>(std::max<size_t>(count, 1), MAX_ROWS);
-        return HEADER_H + PADDING + rows * (ROW_H + ROW_GAP) - ROW_GAP + BACK_GAP + BACK_H + PADDING;
+    constexpr int32_t panelHeight(size_t count) {
+        int32_t rows = (int32_t) std::min<size_t>(count, MAX_ROWS);
+        int32_t list = rows ? rows * (ROW_H + ROW_GAP) - ROW_GAP : 0;
+        return HEADER_H + PADDING + list + BACK_GAP + BACK_H + PADDING;
     }
+
+    static_assert(panelHeight(MAX_ROWS) + 2 * NOTE_H <= 700);
+    static_assert(panelHeight(2) + 2 * NOTE_H + PREVIEW_H + ROW_GAP <= 700);
 } // namespace
 
-ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const std::vector<std::string> &labels, int32_t initialSelection, const std::string &detail, const std::string &hint)
+GuiImage *ListMenuFrame::Artwork::load(const std::string &name, int32_t width, int32_t height) {
+    if (name.empty()) {
+        return nullptr;
+    }
+    data.reset(Resources::GetImageData(name.c_str()));
+    if (!data || !data->getTexture() || data->getWidth() <= 0 || data->getHeight() <= 0) {
+        return nullptr;
+    }
+    image = std::make_unique<GuiImage>(data.get());
+    image->setScaleX((float) width / data->getWidth());
+    image->setScaleY((float) height / data->getHeight());
+    image->setAlignment(ALIGN_CENTER | ALIGN_MIDDLE);
+    return image.get();
+}
+
+ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection)
     : GuiFrame(w, h),
       topData(Resources::GetImageData("dialogTop.png")), midData(Resources::GetImageData("dialogMid.png")),
       bottomData(Resources::GetImageData("dialogBottom.png")), rowData(Resources::GetImageData("dialogRow.png")),
@@ -42,8 +64,7 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
       dim(w, h, rgba(40, 46, 52, 120)),
       panelTop(topData), panelMid(midData), panelBottom(bottomData), selectImage(selectData),
       titleText(title.c_str(), 30, glm::vec4(1.0f)),
-      detailText(detail.c_str(), 23, Theme::textStrong()), hintText(hint.c_str(), 22, Theme::textMuted()),
-      noteHeight((!detail.empty() + !hint.empty()) * NOTE_H),
+      detailText(menu.detail.c_str(), 23, Theme::textStrong()), hintText(menu.hint.c_str(), 22, Theme::textMuted()),
       backImage(backData), backText("Back", 30, glm::vec4(1.0f)), backButton(ROW_W, BACK_H),
       touchTrigger(GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH),
       wpadTouchTrigger(GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A),
@@ -55,8 +76,18 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
 
     append(&dim);
 
-    //! panel: header, a white middle stretched to the height, rounded bottom
-    float height = (float) panelHeight(labels.size()) + noteHeight;
+    const bool hasPreview = !menu.illustration.empty() && menu.size() <= 2;
+    auto *preview         = hasPreview ? illustration.load(menu.illustration, PREVIEW_W, PREVIEW_H) : nullptr;
+    const bool missing    = hasPreview && !preview;
+    if (missing) {
+        detailText.setText("Preview unavailable");
+    }
+    const bool showDetail = missing || !menu.detail.empty();
+    const int32_t notes   = (showDetail + !menu.hint.empty()) * NOTE_H;
+    contentHeight         = notes + (preview ? PREVIEW_H + ROW_GAP : 0);
+
+    //! panel: header, a middle stretched to the height, rounded bottom
+    float height = (float) panelHeight(menu.size()) + contentHeight;
     float top    = height * 0.5f;
     panelTop.setScale(TEX_SCALE);
     panelTop.setPosition(0, top - HEADER_H * 0.5f);
@@ -81,23 +112,35 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
         append(&line);
         noteY -= NOTE_H;
     };
-    if (!detail.empty()) addLine(detailText);
-    if (!hint.empty()) addLine(hintText);
+    if (showDetail) addLine(detailText);
+    if (!menu.hint.empty()) addLine(hintText);
+    if (preview) {
+        preview->setPosition(0, top - HEADER_H - PADDING - notes - PREVIEW_H * 0.5f);
+        append(preview);
+    }
 
-    for (size_t i = 0; i < labels.size(); i++) {
-        Option option;
+    options.reserve(menu.size());
+    for (size_t i = 0; i < menu.size(); i++) {
+        options.emplace_back();
+        auto &option      = options.back();
         option.button     = new GuiButton(ROW_W, ROW_H);
         option.background = new GuiImage(rowData);
         option.background->setScale(TEX_SCALE);
         option.button->setImage(option.background);
-        option.text = new GuiText(labels[i].c_str(), 30, Theme::textStrong());
-        option.text->setMaxWidth(ROW_W - 30, GuiText::DOTTED);
+        option.text = new GuiText(menu.label(i).c_str(), 30, Theme::textStrong());
+        if (auto *thumbnail = option.thumbnail.load(menu.thumbnail(i), 96, 54)) {
+            thumbnail->setPosition(-215, 0);
+            option.button->setIcon(thumbnail);
+            option.text->setPosition(52, 0);
+            option.text->setMaxWidth(412, GuiText::DOTTED);
+        } else {
+            option.text->setMaxWidth(ROW_W - 30, GuiText::DOTTED);
+        }
         option.button->setLabel(option.text);
         option.button->setTrigger(&touchTrigger);
         option.button->setTrigger(&wpadTouchTrigger);
         option.button->clicked.connect(this, &ListMenuFrame::OnOptionClick);
         append(option.button);
-        options.push_back(option);
     }
 
     backImage.setScale(TEX_SCALE);
@@ -130,6 +173,10 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
 }
 
 ListMenuFrame::~ListMenuFrame() {
+    if (illustration.image) {
+        remove(illustration.image.get());
+    }
+    // Detach each button and destroy it before its icon goes out of scope.
     for (auto &option : options) {
         remove(option.button);
         delete option.button;
@@ -154,7 +201,7 @@ void ListMenuFrame::select(int32_t index) {
         first = std::min(std::max(0, focus - MAX_ROWS / 2), count - MAX_ROWS);
     }
     int32_t rows = std::min(count, MAX_ROWS);
-    float top    = (panelHeight(options.size()) + noteHeight) * 0.5f - noteHeight - HEADER_H - PADDING;
+    float top    = (panelHeight(options.size()) + contentHeight) * 0.5f - contentHeight - HEADER_H - PADDING;
 
     for (int32_t i = 0; i < count; i++) {
         bool visible = i >= first && i < first + rows;

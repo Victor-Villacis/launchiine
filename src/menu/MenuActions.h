@@ -13,9 +13,17 @@ class MenuActions {
 public:
     using Action = std::function<void()>;
 
-    void add(std::string label, Action action) {
-        rows.push_back({std::move(label), std::move(action)});
+    void add(std::string label, Action action, std::string thumbnail = {}) {
+        rows.push_back({std::move(label), std::move(action), std::move(thumbnail)});
     }
+
+    size_t size() const { return rows.size(); }
+    const std::string &label(size_t index) const { return rows[index].label; }
+    const std::string &thumbnail(size_t index) const { return rows[index].thumbnail; }
+
+    // Optional 16:9 preview above at most two buttons. Resource names only,
+    // so building menu commands never decodes an image.
+    std::string illustration;
 
     // Up to two lines above the buttons. Status text never acts like a button.
     std::string detail, hint;
@@ -78,6 +86,7 @@ private:
     struct Row {
         std::string label;
         Action action;
+        std::string thumbnail;
     };
     std::vector<Row> rows;
 };
