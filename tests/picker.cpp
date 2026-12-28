@@ -1,4 +1,5 @@
 #include "gui/GamePicker.h"
+#include "gui/PickerIndex.h"
 #include <cassert>
 #include <cstdio>
 #include <numeric>
@@ -24,6 +25,86 @@ static void search() {
     assert(!Query("000500001010eczz").matches(text, id, code));
 }
 
+static void libraryOrder() {
+    constexpr auto system = Folders::FOLDER_SYSTEM;
+    constexpr auto homebrew = Folders::FOLDER_HOMEBREW;
+    constexpr auto puzzle = Folders::USER_FOLDER_BASE + 1;
+    constexpr auto action = Folders::USER_FOLDER_BASE + 2;
+    constexpr auto empty = Folders::USER_FOLDER_BASE + 3;
+    Index library;
+    std::vector<Index::Entry> entries{
+            {puzzle, 0, false, " puzzle "},
+            {empty, 0, false, " empty "},
+            {42, 0, false, " racer "},
+            {6, puzzle, false, " bricks "},
+            {32, 0, true, " settings "},
+            {4, system, true, " daily log "},
+            {homebrew, 0, false, " homebrew "},
+            {5, action, false, " adventure "},
+            {system, 0, false, " system "},
+            {7, homebrew, false, " tools "},
+            {action, 0, false, " action "},
+            {9, 0, false, " racer "},
+            {8, puzzle, false, " blocks "}};
+    library.rebuild(entries);
+    const std::vector<uint64_t> root{system, homebrew, action, puzzle, 32, 9, 42};
+    assert(library.browse(0) == root);
+    assert(!library.hasTitles(empty) && library.browse(empty).empty());
+    assert((library.browse(puzzle) == std::vector<uint64_t>{8, 6}));
+
+    // Search spans all folders. A late product code can expose a title
+    // without sorting again or changing the folder being browsed.
+    Query find("amke");
+    std::string productCode;
+    const auto searchAll = [&]() {
+        return library.search([&](uint64_t id) {
+            assert(!Folders::isFolder(id));
+            return find.matches("", id, id == 5 ? productCode : "");
+        });
+    };
+    assert(searchAll().empty());
+    productCode = "WUP-P-AMKE/0001";
+    assert((searchAll() == std::vector<uint64_t>{5}));
+    assert(library.browse(0) == root);
+    assert((library.search([](uint64_t) { return true; }) ==
+            std::vector<uint64_t>{4, 32, 5, 8, 6, 9, 42, 7}));
+
+    // Rename a folder and move the last title out of another.
+    for (auto &entry : entries) {
+        if (entry.id == puzzle) {
+            entry.name = " abc ";
+        }
+        if (entry.id == 5) {
+            entry.folder = 0;
+        }
+    }
+    library.rebuild(entries);
+    assert(!library.hasTitles(action));
+    assert((library.browse(0) == std::vector<uint64_t>{system, homebrew, puzzle, 32, 5, 9, 42}));
+    // The first late USB title makes a previously empty folder visible.
+    entries.push_back({12, action, false, " voyage "});
+    library.rebuild(entries);
+    assert((library.browse(0) == std::vector<uint64_t>{system, homebrew, puzzle, action, 32, 5, 9, 42}));
+    library.rebuild({});
+    assert(library.browse(0).empty() && !library.hasTitles(action));
+}
+
+static void focusAfterMove() {
+    Layout view;
+    assert(view.pageCount() == 1);
+    assert(view.neighborOf(4) == 0);
+    assert(view.chooseFrom({4, 7}, 10) == 0);
+    view.replace({4});
+    assert(view.neighborOf(4) == 0);
+    view.replace({4, 8, 10});
+    assert(view.neighborOf(6) == 0);
+    assert(view.neighborOf(8) == 10);
+    assert(view.neighborOf(10) == 8);
+    assert(view.chooseFrom({6, 10, 8}, 4) == 10);
+    assert(view.chooseFrom({6}, 8) == 8);
+    assert(view.chooseFrom({6}, 7) == 4);
+}
+
 static void delayedMatch() {
     Layout view;
     assert(view.choose(77) == 0);
@@ -32,12 +113,14 @@ static void delayedMatch() {
     std::vector<uint64_t> matches(15);
     std::iota(matches.begin(), matches.end(), 2);
     assert(view.replace(matches));
+    assert(view.pageCount() == 1);
     assert(view.choose(0) == 2);
     assert(view.onPage(16, 0));
     assert(!view.replace(matches));
     // A short name arrives. The already sorted first game now joins the matches.
     matches.insert(matches.begin(), 1);
     assert(view.replace(matches));
+    assert(view.pageCount() == 2);
     assert(view.choose(16) == 16);
     assert(!view.onPage(16, 0));
     assert(view.onPage(16, 1));
@@ -78,6 +161,7 @@ static void reachability(int count) {
     std::iota(titles.begin(), titles.end(), 1);
     Layout view;
     view.replace(titles);
+    assert(view.pageCount() == (titles.size() + PER_PAGE - 1) / PER_PAGE);
     std::vector<uint64_t> queue{titles.front()};
     std::vector<bool> seen(count + 1);
     seen[1] = true;
@@ -96,10 +180,12 @@ static void reachability(int count) {
 
 int main() {
     search();
+    libraryOrder();
+    focusAfterMove();
     delayedMatch();
     controls();
     for (int size : {1, 2, 5, 6, 10, 14, 15, 16, 17, 29, 30, 31, 181, 299, 300, 301, 317, 409, 700}) {
         reachability(size);
     }
-    std::puts("Picker PASS (search, delayed matches, controller navigation and reachability through 700 titles)");
+    std::puts("Picker PASS (folder order and moves, search, delayed matches, navigation and reachability through 700 titles)");
 }
