@@ -211,6 +211,8 @@ After two incomplete starts, Launchiine tries a quiet Classic menu and offers a 
 
 **For one start**, choose **ZL → Original Wii U Menu**. Launchiine saves a marker and temporarily renames its own menu to `men.rpx.launchiine-off`. The helper puts it back after the original menu starts.
 
+For an older version, [prepare a matched rollback pair offline](docs/rollback.md) on the computer from a known working ZIP and its trusted SHA-256. The tool writes a receipt after both files pass verification.
+
 **For rollback**, fully power off first. On the computer, move the test `men.rpx` and `launchiine_helper.wps` out of the active Aroma directories. Restore any previous versions you saved. Leave games, saves and the USB drive alone.
 
 **If a handoff was interrupted**, preserve `restore-men.txt` and both menu filenames before changing anything. If both files exist, do not overwrite either. Check the active environment and the helper version. The helper leaves the marker in place when it cannot safely restore the file. For a manual recovery, keep the helper disabled while you resolve the marker and restore the known-good setup. [Recovery checks](docs/usb-startup.md#console-checks-before-release)
@@ -250,6 +252,7 @@ CXX=clang++ tests/run.sh threaded
 CXX=clang++ tests/run.sh covers
 CXX=clang++ tests/run.sh player_tools "$PWD/men.rpx" "$PWD/helper_plugin/launchiine_helper.wps"
 python3 -B tests/test_prepare_update.py
+python3 -B tests/test_prepare_rollback.py
 python3 -B tests/test_cemu.py
 ```
 
