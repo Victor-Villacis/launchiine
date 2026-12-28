@@ -65,6 +65,8 @@ namespace GameDb {
         std::vector<uint16_t> pixels;
     };
 
+    std::shared_ptr<Cover> localPoster(const std::string &key);
+
     enum class CoverState { Pending,
                             Ready,
                             None };

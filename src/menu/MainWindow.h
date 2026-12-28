@@ -27,6 +27,7 @@
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
+#include "game/GameProfiles.h"
 #include "game/TitleLauncher.h"
 #include "game/Updates.h"
 #include "gui/GuiTitleBrowser.h"
@@ -42,6 +43,7 @@
 
 class CVideo;
 class LibraryBrowser;
+class EmulatorBrowser;
 
 class MainWindow : public sigslot::has_slots<> {
 public:
@@ -135,7 +137,7 @@ private:
     void OnCloseEffectFinish(GuiElement *element);
 
     void showNotice(const std::string &message);
-    void dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display = {});
+    void dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display = {}, MenuActions::Action fail = {});
     void launchFailure(uint64_t id, TitleLauncher::Result result);
 
     //! stop the background title loader and wait for it, must happen before we leave the foreground for good
@@ -195,8 +197,8 @@ private:
     void openSystemDashboard();
     void openPluginFiles();
     void openLauncherUpdates();
-    void openControllerCenter();
-    void openController(int channel);
+    void openControllerCenter(MenuActions::Action back = {});
+    void openController(int channel, MenuActions::Action back);
     bool testControllerInput(const GuiController &controller);
     int testingChannel   = -2;
     std::string badgeKey = "X";
@@ -264,6 +266,13 @@ private:
     void search();
     void openUniversal();
     friend class LibraryBrowser;
+    friend class EmulatorBrowser;
+    void openEmulators(bool fromSearch);
+    void chooseControllerProfile(std::string key, const std::string &name, MenuActions::Action back);
+    void checkControllerProfile(const std::string &key, MenuActions::Action start, MenuActions::Action back);
+    void beginTitleLaunch(uint64_t titleID);
+    GameProfiles::Store gameProfiles;
+    std::unique_ptr<EmulatorBrowser> emulators;
     std::unique_ptr<LibraryBrowser> browser;
     std::function<void(bool, const std::string &)> libraryKeyboard;
     std::string libraryPrefill;

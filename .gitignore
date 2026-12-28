@@ -17,3 +17,8 @@ library-v1.tsv
 wishlist.txt
 wishlist.prev
 wishlist.tmp
+emulator-v1.tsv
+emulator-art/
+game-profiles.tsv
+game-profiles.tsv.tmp
+game-profiles.tsv.prev

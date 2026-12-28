@@ -19,6 +19,7 @@
 #include "utils/logger.h"
 
 #include "../../helper_plugin/src/RestoreMenu.h"
+#include "EmulatorBrowser.h"
 #include "GameSplashScreen.h"
 #include "LibraryBrowser.h"
 #include "ScreenElements.h"
@@ -747,7 +748,10 @@ void MainWindow::openUniversal() {
         pendingKeyboardFrames = 10;
         return;
     }
-    if (!browser || browser->needsReset()) browser = std::make_unique<LibraryBrowser>(*this);
+    if (!browser || browser->needsReset()) {
+        emulators.reset();
+        browser = std::make_unique<LibraryBrowser>(*this);
+    }
     browser->open(activeGrid()->filterText());
 }
 
@@ -947,7 +951,7 @@ void MainWindow::OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleI
 
     MenuActions options;
     auto destination = [&](const std::string &label, uint64_t folder) {
-        options.add(label, [this, titleId, folder, neighbor] { moveTitle(titleId, folder, neighbor); });
+        options.add("Move to " + label, [this, titleId, folder, neighbor] { moveTitle(titleId, folder, neighbor); });
     };
     const auto current = Folders::folderOf(titleId);
     const auto natural = Folders::naturalFolder(titleId);
@@ -962,13 +966,18 @@ void MainWindow::OnFolderMenuRequested(GuiTitleBrowser *element, uint64_t titleI
             destination(folder.name, folder.id);
         }
     }
+    if (isCatalogTitleId(titleId) && !StartupHealth::session().recovering()) {
+        options.add("Controller profile", [this, titleId] {
+            chooseControllerProfile("T:" + titleIdText(titleId), gridLabel(titleId), [] {});
+        });
+    }
     options.add("New folder...", [this, titleId, neighbor] {
         requestFolderName([this, titleId, neighbor](const std::string &name) {
             moveTitle(titleId, Folders::createFolder(name), neighbor);
         });
     });
     const auto *info = gameList.getGameInfo(titleId);
-    openListMenu(!info || info->name.empty() ? "Move to" : "Move \"" + info->name + "\" to", std::move(options));
+    openListMenu(!info || info->name.empty() ? "Game options" : info->name, std::move(options));
 }
 
 void MainWindow::openFolderSettings(uint64_t folder, uint64_t neighbor) {
@@ -1081,6 +1090,14 @@ void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t tit
         DEBUG_FUNCTION_LINE("Launch already in progress, ignoring %016llX", titleID);
         return;
     }
+    if (isCatalogTitleId(titleID) && !StartupHealth::session().recovering()) {
+        return checkControllerProfile(
+                "T:" + titleIdText(titleID), [this, titleID] { beginTitleLaunch(titleID); }, [] {});
+    }
+    beginTitleLaunch(titleID);
+}
+
+void MainWindow::beginTitleLaunch(uint64_t titleID) {
     auto *info = gameList.getGameInfo(titleID);
     if (!info) {
         launchFailure(titleID, TitleLauncher::Result::Unavailable);
@@ -1156,7 +1173,7 @@ void MainWindow::showNotice(const std::string &message) {
     libraryGrid->showMessage(message);
 }
 
-void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display) {
+void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display, MenuActions::Action fail) {
     const auto id    = plan.id;
     launchInProgress = true;
     gameList.setPaused(true);
@@ -1180,6 +1197,7 @@ void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisp
     gameList.setPaused(false);
     inputCooldown = 15;
     if (result != TitleLauncher::Result::ResumeMenu) {
+        if (fail) return fail();
         launchFailure(id, result);
     }
 }

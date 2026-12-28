@@ -22,7 +22,7 @@ if [[ "$(uname)" == Darwin ]]; then
 fi
 check=address,undefined
 case "${1:-all}" in
-    all) cases=(audio accounts system_apps controllers dashboard player_tools player_actions search_input quick_menu quick_actions quick_settings runtime startup library desktop picker order menu theme launch boundary restore updates updates_worker gamedb catalog universal library_worker wishlist package_check) ;;
+    all) cases=(audio accounts system_apps controllers dashboard player_tools player_actions search_input quick_menu quick_actions quick_settings runtime startup library desktop picker order menu theme launch boundary restore updates updates_worker gamedb catalog universal library_worker wishlist package_check emulators game_profiles emulator_actions) ;;
     threaded) cases=(audio threaded updates updates_worker catalog library_worker); check=thread ;;
     covers) cases=(covers theme_assets) ;;
     scaling)
@@ -39,8 +39,8 @@ case "${1:-all}" in
         "$tmp/bench"
         exit 0
         ;;
-    audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|universal|library_worker|wishlist|package_check) cases=("$1") ;;
-    *) echo "Usage: $0 [all|threaded|audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|universal|library_worker|wishlist|package_check|covers|scaling|cache_benchmark]" >&2; exit 2 ;;
+    audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|universal|library_worker|wishlist|package_check|emulators|game_profiles|emulator_actions) cases=("$1") ;;
+    *) echo "Usage: $0 [all|threaded|audio|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|quick_menu|quick_actions|quick_settings|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|universal|library_worker|wishlist|package_check|emulators|game_profiles|emulator_actions|covers|scaling|cache_benchmark]" >&2; exit 2 ;;
 esac
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"
@@ -49,16 +49,16 @@ for test_name in "${cases[@]}"; do
         boundary) "${CXX:-c++}" "${flags[@]}" -include boundary_platform.h -fsanitize="$check" boundary.cpp ../src/game/{GameList,TitleLauncher,WiiDisplay}.cpp -o "$tmp/test" ;;
         covers|theme_assets) "${CXX:-c++}" "${flags[@]}" -DUSE_SYSTEM_GD -fsanitize="$check" "$test_name.cpp" -lgd -lz -o "$tmp/test" ;;
         player_tools) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" player_tools.cpp -lz -o "$tmp/test" ;;
-        universal) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" universal.cpp ../src/game/OfflineLibrary.cpp -lz -o "$tmp/test" ;;
-        catalog) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -lz -o "$tmp/test" ;;
+        universal|emulator_actions) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" ../src/game/OfflineLibrary.cpp -lz -o "$tmp/test" ;;
+        catalog|emulators|game_profiles) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -lz -o "$tmp/test" ;;
         *) "${CXX:-c++}" "${flags[@]}" -fsanitize="$check" "$test_name.cpp" -o "$tmp/test" ;;
     esac
     if [[ "$test_name" == player_tools ]]; then
         python3 -B stage_test_pair.py "$tmp" "${@:2}"
         (cd "$tmp" && ./test "$tmp")
-    elif [[ "$test_name" == player_actions ]]; then
-        mkdir "$tmp/dialogs"
-        (cd "$tmp/dialogs" && ../test)
+    elif [[ "$test_name" == player_actions || "$test_name" == game_profiles || "$test_name" == emulator_actions ]]; then
+        mkdir "$tmp/dialogs-$test_name"
+        (cd "$tmp/dialogs-$test_name" && ../test)
     elif [[ "$test_name" == runtime ]]; then
         bash resources.sh
         "$tmp/test" "$tmp"

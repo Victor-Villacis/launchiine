@@ -31,9 +31,11 @@ Use one leading filter with optional words, such as `@usb mario`. The platform h
 ## System dashboard
 
 5. **Play activity**. Highlight an installed game. Open **ZL → System dashboard → Play activity**. Compare hours, minutes and count against the Wii U activity log for the current user. Confirm the ten most played entries are ordered by time, then count. Look up the same game as another user. A missing service or record should show an unavailable message. Launchiine reads the console's records on demand. Its recent-launch list records requests, which can fail after handoff.
-6. **System information**. Compare the USB, console and SD app counts before and after discovery using **Refresh**. Inspect USB storage diagnostics. Check the GamePad battery and open **Aroma plugin files**. This list shows up to 128 filenames ending in `.wps` in the Aroma plugins folder. Verify enabled status in Aroma separately. Storage numbers represent title counts.
+6. **System information**. Compare the USB, console and SD app counts before and after discovery using **Refresh**. Inspect USB storage diagnostics. Check the GamePad battery and open **Aroma plugin files**. Compare **Loaded plugins** with **Files on SD** and the pending reload status. Follow the [Aroma controls guide](plugins.md) to verify settings in the overlay. Storage numbers represent title counts.
 
 ## Controller Center
+
+Try a [per-game profile](emulators.md#controller-checks) with two controllers. Check that a changed mapping prompts before launch and that Back from pairing never starts the game.
 
 7. Open **ZL → Controller Center**. Pair through the system sync screen or open Koopair when detected. Use **Refresh connected devices** after pairing or changing a mapping. Inspect the battery and mapping source for the GamePad and each wireless channel. Select **Test buttons** or any mapping row. Press the four face buttons and both shoulder pairs. Exit with a GamePad tap or hold the two buttons mapped to Wii U A and B. A question mark marks an unassigned, unsupported or ambiguous button on an active map. If either exit button is unknown, use an available Start or Back action or tap the GamePad. Swap controllers while the hint strip is visible and verify Back in a submenu. Disconnect, reconnect and repeat.
 

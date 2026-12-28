@@ -1,4 +1,5 @@
 #include "MainWindow.h"
+#include "PluginMenu.h"
 #include "common/common.h"
 #include "game/PlayStats.h"
 #include "gui/GamePicker.h"
@@ -6,9 +7,7 @@
 #include "system/Controllers.h"
 #include "system/DashboardStatus.h"
 #include "system/StartupHealth.h"
-#include <algorithm>
 #include <cstring>
-#include <dirent.h>
 #include <sysapp/switch.h>
 
 namespace {
@@ -168,51 +167,22 @@ void MainWindow::openSystemDashboard() {
 }
 
 void MainWindow::openPluginFiles() {
-    MenuActions menu;
-    menu.back   = [this] { openSystemDashboard(); };
-    menu.detail = "Aroma · files on SD";
-    menu.hint   = "A file can be present while a plugin is off";
-    std::vector<std::string> names;
-    auto *dir = opendir("fs:/vol/external01/wiiu/environments/aroma/plugins");
-    if (dir) {
-        while (auto *entry = readdir(dir)) {
-            const std::string name(entry->d_name);
-            if (!name.empty() && name[0] != '.' && name.size() > 4 && name.substr(name.size() - 4) == ".wps") names.push_back(name);
-            if (names.size() == 128) {
-                menu.hint = "Showing the first 128 plugin files";
-                break;
-            }
-        }
-        closedir(dir);
-    } else {
-        menu.hint = "Cannot read the Aroma plugins directory";
-    }
-    std::sort(names.begin(), names.end());
-    for (const auto &name : names) {
-        menu.add(name, [this, name] {
-            MenuActions info;
-            info.detail = "wiiu/environments/aroma/plugins";
-            info.hint   = "Open Aroma settings with L + Down + Minus";
-            info.back   = [this] { openPluginFiles(); };
-            info.add("Plugin files", info.back);
-            openListMenu(name, std::move(info));
-        });
-    }
-    if (names.empty()) menu.add("Check again", [this] { openPluginFiles(); });
-    openListMenu("Plugin files   ·   " + std::to_string(names.size()), std::move(menu));
+    PluginMenu plugins([this](const std::string &name, MenuActions menu, int32_t focus) { openListMenu(name, std::move(menu), focus); }, [this] { openSystemDashboard(); }, StartupHealth::session().recovering());
+    plugins.open();
 }
 
-void MainWindow::openControllerCenter() {
+void MainWindow::openControllerCenter(MenuActions::Action back) {
     Controllers::refresh();
     MenuActions menu;
-    menu.back   = [this] { openSystemDashboard(); };
+    if (!back) back = [this] { openSystemDashboard(); };
+    menu.back   = back;
     menu.detail = Controllers::bloopairStatus();
     menu.hint   = "Select a controller to check its buttons";
     menu.add("Pair Bluetooth controller", [] { SYSSwitchToSyncControllerOnHBM(); });
     for (int channel = -1; channel < 4; ++channel) {
         const auto &device = Controllers::get(channel);
         if (!device.connected) continue;
-        menu.add(channelName(channel) + "   ·   " + device.battery, [this, channel] { openController(channel); });
+        menu.add(channelName(channel) + "   ·   " + device.battery, [this, channel, back] { openController(channel, back); });
     }
     for (const auto *game : gameList.snapshot()) {
         if (isHomebrewTitle(game->titleId) && GamePicker::normalizeForSearch(game->name) == " koopair ") {
@@ -220,25 +190,25 @@ void MainWindow::openControllerCenter() {
             break;
         }
     }
-    menu.add("Refresh connected devices", [this] { openControllerCenter(); });
+    menu.add("Refresh connected devices", [this, back] { openControllerCenter(back); });
     openListMenu("Controller Center", std::move(menu));
 }
 
-void MainWindow::openController(int channel) {
+void MainWindow::openController(int channel, MenuActions::Action back) {
     const auto &device = Controllers::get(channel);
-    if (!device.connected) return openControllerCenter();
+    if (!device.connected) return openControllerCenter(back);
     MenuActions menu;
-    menu.back        = [this] { openControllerCenter(); };
+    menu.back        = [this, back] { openControllerCenter(back); };
     menu.detail      = device.battery + "   ·   " + device.source;
     menu.hint        = std::string("Start  ") + device.key(Button::A) + "    Back  " + device.key(Button::B);
-    auto testButtons = [this, channel] {
+    auto testButtons = [this, channel, back] {
         MenuActions test;
         test.detail     = "Press a button on this controller";
         const auto &pad = Controllers::get(channel);
-        if (!pad.connected) return openControllerCenter();
+        if (!pad.connected) return openControllerCenter(back);
         test.hint = pad.hasExitChord() ? std::string("Hold ") + pad.key(Button::A) + " and " + pad.key(Button::B) + " or tap to exit"
                                        : "Tap GamePad or use Start or Back to exit";
-        test.back = [this, channel] { openController(channel); };
+        test.back = [this, channel, back] { openController(channel, back); };
         test.add("Finish test", test.back);
         openListMenu(channelName(channel), std::move(test));
         testingChannel = channel;

@@ -835,6 +835,11 @@ void GameDb::submit(const std::vector<std::pair<std::string, std::string>> &game
     wake.notify_one();
 }
 
+std::shared_ptr<GameDb::Cover> GameDb::localPoster(const std::string &key) {
+    if (key.empty() || key.size() > 16 || key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") != key.npos) return nullptr;
+    return loadCover("fs:/vol/external01/wiiu/launchiine/emulator-art/" + key + ".lcv");
+}
+
 void GameDb::startCoverWorker() {
     if (!worker.valid()) {
         stopRequested = false;

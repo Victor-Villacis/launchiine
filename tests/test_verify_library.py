@@ -18,7 +18,7 @@ EVENTS = (
     "Universal results scope=2 hits=6 us=15331",
     "Universal results scope=2 hits=1 us=1539",
     "Search frames count=300 fps_x10=599 p95_us=16908 peak_us=34152 cpu_p95_us=5829",
-    "Universal test PASS pages=2 detail=1 wishlist=2 query=3 package=1 poster=1 cancel=1",
+    "Universal test PASS pages=2 detail=1 wishlist=2 query=3 package=1 poster=1 cancel=1 emulators=2 vc=1 profiles=1 plugins=1",
     "Menu workers stopped in 6 ms",
     "Main application stopped (0)",
     "The title terminated the process by calling coreinit.exit(0)",

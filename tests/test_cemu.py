@@ -72,15 +72,27 @@ class EmulatorTest(unittest.TestCase):
             cemu.prepare(self.args)
         profile = self.args.root / "portable"
         prefs = profile / "sdcard/wiiu/launchiine"
+        self.assertIn("WUP-N-JZ13", (profile / "mlc01/usr/title/00050000/fa00000d/meta/meta.xml").read_text())
         self.assertTrue((prefs / "cemu-library.test").is_file())
         self.assertEqual((prefs / "library-v1.tsv").read_bytes(), data)
         self.assertEqual((prefs / "covers/AMKE01.lcv").read_bytes(), cemu.poster(1))
+        self.assertEqual((prefs / "emulator-art/nes.lcv").read_bytes(), cemu.poster(2))
+        self.assertTrue((prefs / "emulator-v1.tsv").read_bytes().startswith(b"LUE1\t2\t"))
+        self.assertEqual((profile / "sdcard/roms/nes/Example.nes").read_bytes(), b"fixture")
+        self.assertFalse((profile / "sdcard/roms/gba/Missing.gba").exists())
         self.assertFalse(list(profile.rglob("*.tmd")))
         self.assertFalse(list(profile.rglob("*.rpx")))
         self.assertEqual(len(list(profile.rglob("iconTex.tga"))), 30)
         with self.assertRaises(FileExistsError):
             cemu.prepare(self.args)
         self.assertEqual(self.args.library_index.read_bytes(), data)
+
+    def test_max_emulator_profile_has_ten_thousand_distinct_rows(self):
+        header, body = cemu.emulator_fixture(1000).split(b"\n", 1)
+        self.assertEqual(header, f"LUE1\t10000\t{zlib.crc32(body):08X}".encode())
+        self.assertEqual(len({row.split(b"\t")[0] for row in body.splitlines()}), 10000)
+        self.assertEqual(body.count(b"\tFamily\t"), 1)
+        self.assertLess(len(body), 4 * 1024 * 1024)
 
     def test_library_rejects_incompatible_profiles_before_creating_root(self):
         data = self.library_profile()

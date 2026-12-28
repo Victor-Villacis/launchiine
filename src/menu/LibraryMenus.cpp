@@ -60,6 +60,7 @@ void MainWindow::openLibraryTools() {
     menu.detail       = gameList.usbStatus().summary();
     menu.hint         = grid->isSearching() ? "Close search to arrange icons" : (folder ? Folders::folderName(folder) : "Main grid");
     menu.add("Dashboard and profiles", [this] { openDashboardSettings(); });
+    menu.add("Emulator library", [this] { openEmulators(false); });
     menu.add("Browse by platform", [this] { openPlatforms([this] { openLibraryTools(); }); });
     const bool rows = !folder && QuickSettings::get().layout == QuickSettings::Layout::Rows;
     if (rows && !grid->isSearching()) menu.hint = "Arrange icons in Classic or Covers";

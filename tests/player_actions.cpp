@@ -12,6 +12,67 @@
 #include <fstream>
 #include <iostream>
 
+// Resolve only the official read-only WUPS exports. A mutating lookup fails
+// the test, even if the returned function pointer is never called.
+using OSDynLoad_Module = void *;
+constexpr int OS_DYNLOAD_OK = 0;
+int OSDynLoad_Acquire(const char *, OSDynLoad_Module *);
+void OSDynLoad_Release(OSDynLoad_Module);
+int OSDynLoad_FindExport(OSDynLoad_Module, bool, const char *, void **);
+#include "system/AromaPlugins.cpp"
+
+namespace FakeWups {
+    bool available = false, queued = true;
+    uint32_t level = 3, format = 2, total = 7, acquired = 0, open = 0, reads = 0;
+    std::string missing;
+    uint32_t version(uint32_t *value) { *value = level; return 0; }
+    uint32_t pending(bool *value) { *value = queued; return 0; }
+    uint32_t count(uint32_t *value) { *value = total; return 0; }
+    uint32_t list(uint32_t *handles, uint32_t capacity, uint32_t *written, uint32_t *layout) {
+        assert(capacity <= 128 && capacity <= total);
+        for (uint32_t i = 0; i < capacity; ++i) handles[i] = capacity - i;
+        *written = capacity;
+        *layout = format;
+        return 0;
+    }
+    uint32_t metadata(const uint32_t *handle, AromaPlugins::MetadataV2 *info, uint32_t size) {
+        assert(size == 1);
+        ++reads;
+        info->format = 2;
+        std::snprintf(info->name, sizeof(info->name), "Plugin %03u", *handle);
+        std::strcpy(info->version, "v1.2");
+        std::strcpy(info->author, "Álex\r\nSmith");
+        std::strcpy(info->description, "Example\xFF");
+        if (*handle == 8) std::memset(info->name, 'B', sizeof(info->name));
+        if (*handle == 9) info->format = 3;
+        return *handle == 10;
+    }
+}
+int OSDynLoad_Acquire(const char *name, OSDynLoad_Module *handle) {
+    assert(std::string(name) == "homebrew_wupsbackend" && !FakeWups::open);
+    ++FakeWups::acquired;
+    if (!FakeWups::available) return -1;
+    ++FakeWups::open;
+    *handle = &FakeWups::open;
+    return 0;
+}
+void OSDynLoad_Release(OSDynLoad_Module handle) {
+    assert(handle == &FakeWups::open && FakeWups::open == 1);
+    --FakeWups::open;
+}
+int OSDynLoad_FindExport(OSDynLoad_Module handle, bool data, const char *symbol, void **out) {
+    assert(!data && handle == &FakeWups::open && FakeWups::open == 1);
+    const std::string name(symbol);
+    if (name == FakeWups::missing) return -1;
+    if (name == "WUPSGetAPIVersion") *out = reinterpret_cast<void *>(&FakeWups::version);
+    else if (name == "WUPSWillReloadPluginsOnNextLaunch") *out = reinterpret_cast<void *>(&FakeWups::pending);
+    else if (name == "WUPSGetNumberOfLoadedPlugins") *out = reinterpret_cast<void *>(&FakeWups::count);
+    else if (name == "WUPSGetLoadedPlugins") *out = reinterpret_cast<void *>(&FakeWups::list);
+    else if (name == "WUPSGetMetaInformation") *out = reinterpret_cast<void *>(&FakeWups::metadata);
+    else assert(false);
+    return 0;
+}
+
 constexpr uint64_t game = 0x0005000011223300ULL, app = 0x0005000F11223300ULL;
 struct Title {
     uint64_t titleId;
@@ -183,8 +244,8 @@ struct MainWindow {
     void openStatistics();
     void openGameStatistics(uint64_t);
     void openPluginFiles();
-    void openControllerCenter();
-    void openController(int);
+    void openControllerCenter(MenuActions::Action back = {});
+    void openController(int, MenuActions::Action);
     bool testControllerInput(const GuiController &);
 };
 #define _MAIN_WINDOW_H_
@@ -290,8 +351,93 @@ static void systemSnapshot() {
     assert(!DashboardStatus::freeSpace(status).usb && calls == 14 && !clients);
 }
 
+static void pluginStatus() {
+    MainWindow w;
+    auto back = [&] { w.OnListMenuCancelled(w.listMenu); };
+    w.openSystemDashboard();
+    assert(!FakeWups::acquired);
+    w.pick("Aroma plugin files");
+    assert(w.menu.detail == "Live status unavailable");
+    w.pick("Files on SD");
+    assert(w.menu.hint.find("Cannot read") != std::string::npos);
+    back();
+
+    const std::string dir = "fs:/vol/external01/wiiu/environments/aroma/plugins/";
+    assert(FileIO::ensureDirectory(dir + "folder.wps/"));
+    for (auto name : {"a.wps", "x.off", "z.wps", ".ignored.wps", "_disabled.wps"}) std::ofstream(dir + name) << "test";
+    w.pick("Files on SD");
+    assert(w.menu.size() == 3 && w.menu.label(1) == "a.wps" && w.menu.label(2) == "z.wps");
+    w.pick("_disabled.wps");
+    assert(w.menu.size() == 1 && w.menu.detail.find("Skipped") != std::string::npos);
+    back();
+    w.pick("z.wps");
+    assert(w.menu.detail.find("unknown") != std::string::npos);
+    back();
+    assert(w.menu.label(w.focus) == "z.wps");
+    back();
+    w.pick("Manage in Aroma");
+    assert(w.menu.detail.find("L + D-pad Down + Minus") != std::string::npos);
+    assert(w.menu.hint.find("B + Down + Minus") != std::string::npos);
+    w.pick("Aroma menu controls");
+    assert(w.menu.detail.find("X to manage") != std::string::npos);
+    back();
+    back();
+    assert(FakeWups::acquired == 1 && !w.launched);
+
+    FakeWups::available = true;
+    w.pick("Refresh status");
+    assert(w.menu.detail == "7 loaded by Aroma" && w.menu.hint.find("queued for next") != std::string::npos);
+    assert(!FakeWups::open && FakeWups::reads == 7);
+    w.pick("Loaded plugins");
+    assert(w.menu.label(0) == "Plugin 001   ·   v1.2");
+    w.pick("Next");
+    w.pick("Plugin 006");
+    assert(w.menu.detail == "Álex  Smith" && w.menu.hint == "Example?");
+    back();
+    assert(w.menu.label(w.focus).find("006") != std::string::npos);
+    back();
+    assert(FakeWups::reads == 7);
+    FakeWups::level = 2;
+    FakeWups::total = 0;
+    FakeWups::queued = false;
+    w.pick("Refresh status");
+    assert(w.menu.detail == "0 loaded by Aroma" && w.menu.hint == "No plugin reload queued");
+    FakeWups::total = 200;
+    FakeWups::format = 4;
+    w.pick("Refresh status");
+    w.pick("Loaded plugins");
+    assert(w.menu.hint == "Plugin metadata unavailable" && FakeWups::reads == 7);
+    back();
+    FakeWups::format = 2;
+    const auto status = AromaPlugins::status();
+    assert(status.loaded == 200 && status.entries.size() == 126 && FakeWups::reads == 135);
+    assert(status.entries.front().name == std::string(256, 'B'));
+    FakeWups::level = 4;
+    assert(!AromaPlugins::status().loaded);
+    FakeWups::level = 3;
+    FakeWups::missing = "WUPSGetMetaInformation";
+    assert(AromaPlugins::status().entries.empty());
+    FakeWups::missing = "WUPSWillReloadPluginsOnNextLaunch";
+    FakeWups::total = 1;
+    assert(!AromaPlugins::status().reload);
+    assert(!FakeWups::open && !w.launched);
+    const auto calls = FakeWups::acquired;
+    PluginMenu safe([&](const std::string &name, MenuActions menu, int32_t row) {
+        w.openListMenu(name, std::move(menu), row);
+    }, [] {}, true);
+    safe.open();
+    assert(w.menu.detail.find("Recovery mode") != std::string::npos && FakeWups::acquired == calls);
+    for (int i = 0; i < 129; ++i) std::ofstream(dir + std::to_string(i) + ".wps") << i;
+    const auto files = AromaPlugins::files();
+    assert(files.truncated && files.names.size() == 128);
+    std::string original;
+    std::ifstream(dir + "a.wps") >> original;
+    assert(original == "test");
+}
+
 int main() {
     systemSnapshot();
+    pluginStatus();
     searchTools();
     MainWindow w;
     Title a{game, "USB game", true}, b{game + 1, "Internal", false};
@@ -329,13 +475,7 @@ int main() {
     w.pick("Start game");
     assert(w.launched == game);
 
-    const std::string dir = "fs:/vol/external01/wiiu/environments/aroma/plugins/";
-    assert(FileIO::ensureDirectory(dir));
-    for (auto name : {"a.wps", "x.off", "z.wps", ".ignored.wps"}) std::ofstream(dir + name) << "test";
     w.openSystemDashboard();
-    w.pick("Aroma plugin files");
-    assert(w.menu.size() == 2 && w.menu.label(0) == "a.wps" && w.menu.label(1) == "z.wps");
-    w.OnListMenuCancelled(w.listMenu);
     auto &pad = Controllers::devices[1];
     pad.connected = true;
     Controllers::identify(pad, Controllers::Model::DualSense, nullptr, 0);
