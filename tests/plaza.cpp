@@ -45,6 +45,16 @@ int main() {
     assert(s.cycle(Mode::Both, false, false) == Mode::Both);
     assert(s.current(Mode::Gallery, false) == Mode::Gallery);
     Failures failed;
+    unsigned attempts = 0;
+    auto exhausted = [&]() -> bool {
+        ++attempts;
+        throw std::bad_alloc();
+    };
+    assert(!failed.prepare(failed.crowd, exhausted));
+    assert(!failed.prepare(failed.crowd, exhausted) && attempts == 1);
+    assert(failed.blocks(Mode::Both) && !failed.blocks(Mode::Gallery));
+    assert(failed.prepare(failed.gallery, [] { return true; }));
+    failed = {};
     failed.courtyard = true;
     assert(failed.blocks(Mode::Both) && failed.blocks(Mode::Companion));
     assert(!failed.blocks(Mode::Background) && !failed.blocks(Mode::Gallery));
@@ -71,6 +81,20 @@ int main() {
                 if (j && cards[j]) assert(cards[j] != cards[j - 1]);
             }
         }
+    }
+    // Per-visitor offsets share the same stride table. Walking back reverses
+    // lateral progress and height but preserves footwork and speech timing.
+    Scene outward, returning;
+    for (unsigned i = 0; i < 360; ++i) returning.advance(0, true, false);
+    for (unsigned i = 0; i < 360; ++i) {
+        const auto a = outward.sample(featured, 0);
+        const auto b = returning.sample(featured, 0);
+        assert(std::abs(a.x + b.x - 2 * featured.x) < .001f);
+        assert(std::abs(a.y + b.y - 2 * featured.y) < .001f);
+        assert(a.step == b.step && a.bounce == b.bounce && a.wave == b.wave && a.speech == b.speech);
+        if (i >= 255) assert(a.step == 0 && a.x == featured.x + featured.radius && a.wave >= 3.f);
+        outward.advance(0, true, false);
+        returning.advance(0, true, false);
     }
     Scene personal;
     for (unsigned i = 0; i < Scene::PERIOD; ++i) {
