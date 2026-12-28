@@ -24,24 +24,17 @@ void TitleCatalog::sync(GameList &list, bool force) {
     constexpr uint32_t SETTLE_FRAMES = 60;
     const size_t ready               = list.readyTitleCount();
     if (!force && ready <= readyCount) {
-        if (ready == 0 || nameRevision == list.nameRevision()) {
+        if (ready == 0 || nameRevision == list.readyNameRevision()) {
             return;
         }
         if (++changedFrames < SETTLE_FRAMES) {
-            return;
-        }
-        changedFrames = 0;
-        // New names increment the same revision as retries. During a new
-        // batch the old ready prefix has not changed. Its completion marker
-        // triggers an immediate rebuild, including any shared product codes.
-        if (ready < (size_t) list.size()) {
             return;
         }
     }
 
     const auto titles = list.snapshot();
     readyCount        = std::min(ready, titles.size());
-    nameRevision      = list.nameRevision();
+    nameRevision      = list.readyNameRevision();
     changedFrames     = 0;
     prefetchedPage    = -1;
     keys.clear();

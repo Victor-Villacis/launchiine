@@ -354,10 +354,12 @@ void GameList::pollEvents() {
             case PendingEvent::LIST_CHANGED:
                 titleListChanged(this);
                 break;
+            case PendingEvent::NAME_REFRESHED:
+                ++namesChanged;
+                [[fallthrough]];
             case PendingEvent::TITLE_UPDATED: {
                 gameInfo *info = event.info;
                 if (event.hasName) {
-                    ++namesChanged;
                     info->name        = event.name;
                     info->longName    = event.longName;
                     info->productCode = event.productCode;
@@ -627,7 +629,7 @@ private:
             return;
         }
         job.cachedName = false;
-        PendingEvent event{PendingEvent::TITLE_UPDATED};
+        PendingEvent event{PendingEvent::NAME_REFRESHED};
         event.info = job.info;
         lookupName(job, event);
         if (event.hasName) {

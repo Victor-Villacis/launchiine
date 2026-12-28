@@ -85,7 +85,9 @@ public:
     using SnapshotObserver         = void (*)(const MCPTitleListType *, size_t);
     SnapshotObserver observeTitles = nullptr;
 
-    uint32_t nameRevision() const {
+    //! Render thread only. First reads are covered by readyTitleCount().
+    //! Track later corrections independently, even during the next USB batch.
+    uint32_t readyNameRevision() const {
         return namesChanged;
     }
 
@@ -172,6 +174,7 @@ private:
             LIST_CHANGED,
             DETAILS_READY,
             TITLE_UPDATED,
+            NAME_REFRESHED,
         } type;
         gameInfo *info          = nullptr;
         std::string name        = "";

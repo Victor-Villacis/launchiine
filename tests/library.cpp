@@ -28,7 +28,36 @@ namespace GameDb {
     }
 } // namespace GameDb
 
+// A name can become readable after DETAILS_READY and just before another
+// scan. It must reach the catalog even while the next batch is still loading.
+static void retryDuringDiscovery() {
+    using namespace sim;
+    filesAvailableAt = 1500;
+    active           = [] { return ms < 4000 ? Scenario{1, 1, 0} : Scenario{100, 100, 0}; };
+    GameList list;
+    TitleCatalog catalog;
+    bool refreshed = false;
+    step           = [&] {
+        list.pollEvents();
+        catalog.sync(list);
+        if (catalog.keyFor(gameId(0)) == "GAME00" && list.size() == 100 && list.readyTitleCount() == 1) {
+            refreshed = true;
+        }
+    };
+    list.load();
+    step = {};
+    list.pollEvents();
+    catalog.sync(list);
+    assert(refreshed && submissions.size() == 2);
+    assert(submissions.front().size() == 1 && submissions.back().size() == 100);
+    assert(catalog.size() == 100);
+    submissions.clear();
+    files.clear();
+    ms = filesAvailableAt = 0;
+}
+
 int main() {
+    retryDuringDiscovery();
     using namespace sim;
     assert(TitleCatalog::eligible(gameId(0)));
     assert(TitleCatalog::eligible(0x0005000212345678ULL));  // demo
