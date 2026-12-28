@@ -1,5 +1,9 @@
 # Roadmap
 
+## Desktop beta
+
+Test the [desktop changes](docs/desktop.md) on the same console before making them a daily default. The priority is startup and return safety, then smooth browsing. Compare the normal and optional fast paths, verify delayed folder selection, exercise [Continue Playing](docs/continue-playing.md), and try the [system guides](docs/system-integration.md). Include [manual recovery and preference fallback](docs/recovery.md) on spare media.
+
 ## Player dashboard beta
 
 The first implementation of each item is on this branch. Work down the list on one paired menu and helper build. Start with the [USB baseline](docs/usb-startup.md#console-checks-before-release) and record the commit and controller used. Run the [player acceptance checks](docs/player-dashboard.md) before approving a release.

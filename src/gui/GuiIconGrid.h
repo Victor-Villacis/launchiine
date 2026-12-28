@@ -68,6 +68,7 @@ public:
 
     const std::string &filterText() const override { return filterLabel; }
     const std::string &searchNotice() const override { return messageText; }
+    const std::vector<uint64_t> &visibleIds() const override { return visibleTitles; }
     size_t resultCount() const override { return layout.ids().size(); }
     int resultPosition() const override { return selectedSlot; }
     SearchUi::Order resultOrder() const override { return order; }

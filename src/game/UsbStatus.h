@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -21,6 +22,10 @@ struct UsbStatus {
         InvalidCount
     };
 
+    // Avoid heap allocation when copying the scan status each frame. An
+    // empty path means no single, unambiguous volume can be queried.
+    using MountPath = std::array<char, 32>;
+    MountPath mountPath{};
     Volume volume            = Volume::Unknown;
     unsigned scans           = 0;
     unsigned successfulScans = 0;

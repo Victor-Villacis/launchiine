@@ -54,6 +54,18 @@
 
 MainWindow::MainWindow(int32_t w, int32_t h)
     : width(w), height(h) {
+    // Polling starts only once construction finishes. The worker can scan
+    // during UI creation, but it never touches controls or creates textures.
+    const auto last = loadLastTitle();
+    if (QuickSettings::usesSharedStore()) sharedLaunchId = last;
+    startupFocus.arm(last, !QuickSettings::get().pinnedSearch.empty());
+    if (QuickSettings::get().ultraFast) gameList.deferIcons();
+    gameList.titleListChanged.connect(this, &MainWindow::OnGameTitleListChanged);
+    gameList.titleUpdated.connect(this, &MainWindow::OnGameTitleUpdated);
+    gameList.observeTitles = Updates::observe;
+    if (!StartupHealth::session().recovering()) Updates::start();
+    titleLoader = std::async(std::launch::async, [this, last] { gameList.load(last); });
+
     for (int32_t i = 0; i < 4; i++) {
         std::string filename = "player" + std::to_string(i + 1) + "_point.png";
         pointerImg[i]        = children.make<GuiImage>(children.texture(filename.c_str()));
@@ -61,13 +73,6 @@ MainWindow::MainWindow(int32_t w, int32_t h)
         pointerValid[i] = false;
     }
     SetupMainView();
-    gameList.titleListChanged.connect(this, &MainWindow::OnGameTitleListChanged);
-    gameList.titleUpdated.connect(this, &MainWindow::OnGameTitleUpdated);
-    // Join the loader before launching a title.
-    gameList.observeTitles = Updates::observe;
-    if (!StartupHealth::session().recovering()) Updates::start();
-    titleLoader = std::async(std::launch::async, [this] { gameList.load(startTitle); });
-
     setupUserButton();
     //! like the Wii U Menu: no default user, ask who is playing (once per boot)
     auto chooseUser = [this] {
@@ -221,7 +226,7 @@ uint64_t MainWindow::loadLastTitle() {
     }
     std::string text((const char *) buffer, size);
     free(buffer);
-    uint64_t titleId = strtoull(text.c_str(), nullptr, 16);
+    uint64_t titleId = StartupFocus::parse(text);
     DEBUG_FUNCTION_LINE("Last title: %016llX", titleId);
     return titleId;
 }
@@ -285,9 +290,10 @@ void MainWindow::updateEffects() {
 
 void MainWindow::process(CVideo *video) {
     //! apply results of the background title loader on this (the render) thread
+    auto *grid        = activeGrid();
+    const auto before = grid->getSelectedGame();
     gameList.pollEvents();
     flushScreenSettings();
-    auto *grid = activeGrid();
     // Give the first usable grid its full hint interval, even on slow boots.
     hintTimer.advance(dialogActive() || !grid->canShowHints());
     if (inputCooldown > 0) {
@@ -313,6 +319,8 @@ void MainWindow::process(CVideo *video) {
     // A grid rebuild can change the selection during process(). Only copy
     // strings or take the title-list lock when a displayed field may differ.
     const auto selected = grid->getSelectedGame();
+    if (StartupFocus::changedBeforeDraw(before, selected) && !dialogActive()) inputCooldown = std::max(inputCooldown, 1u);
+    gameList.uploadVisible(selected, grid->visibleIds());
     if (detailsDirty || detailsTitle != selected) {
         updateTvInfo(selected);
         detailsTitle = selected;
@@ -364,6 +372,26 @@ bool MainWindow::isKeyboardOpen() const {
 void MainWindow::OnGameTitleListChanged(GameList *list) {
     detailsDirty = true;
     libraryGrid->OnGameTitleListUpdated(list);
+    const auto id = startupFocus.pending();
+    if (!id || libraryGrid->isSearching() || !list->getGameInfo(id)) return;
+    if (libraryGrid->getSelectedGame() != id) {
+        // Rows can show a favorite outside its folder. With history off
+        // the saved game may only be accessible from inside that folder.
+        libraryGrid->jumpTo(id);
+        if (libraryGrid->getSelectedGame() != id) {
+            libraryGrid->openFolder(Folders::folderOf(id));
+            libraryGrid->jumpTo(id);
+        }
+    }
+    if (libraryGrid->getSelectedGame() == id) {
+        gameList.setFocusTitle(id);
+        startupFocus.cancel();
+    }
+}
+
+void MainWindow::resetStartupFocus() {
+    startupFocus.cancel();
+    sharedLaunchId = 0;
 }
 
 void MainWindow::OnGameTitleUpdated(gameInfo *info) {
@@ -375,6 +403,7 @@ void MainWindow::update(GuiController *controller) {
     //! the switch button badge follows the controller used last
     const bool newTouch = (controller->chan & GuiTrigger::CHANNEL_1) && QuickMenu::newTouch(controller->data.touched, controller->data.validPointer, controller->lastData.touched);
     if (controller->data.buttons_d != 0 || newTouch) {
+        startupFocus.cancel();
         hintTimer.wake();
         lastWpadChannel = (controller->chan & GuiTrigger::CHANNEL_1) ? -1 : controller->chanIdx - 1;
         if (!StartupHealth::session().recovering()) Controllers::activate(lastWpadChannel);
@@ -429,6 +458,12 @@ void MainWindow::update(GuiController *controller) {
         //! the user picker takes all input while it is open
         accountFrame->update(controller);
     } else if (listMenu != nullptr) {
+        const auto direction = controller->data.buttons_d;
+        if ((menuActions.leftRow >= 0 || menuActions.rightRow >= 0) && (direction & (GuiTrigger::BUTTON_LEFT | GuiTrigger::BUTTON_RIGHT))) {
+            const auto row = menuActions.horizontal(direction == GuiTrigger::BUTTON_LEFT, direction == GuiTrigger::BUTTON_RIGHT);
+            if (row >= 0 && !newTouch) OnListMenuChosen(listMenu, row);
+            return; // A mixed direction/confirm must not reach the Start button.
+        }
         listMenu->update(controller);
     } else if (controller->chan & GuiTrigger::CHANNEL_1) {
         const bool startedOnTv = gridOnTv;
@@ -538,15 +573,14 @@ void MainWindow::drawTv(CVideo *video) {
 
 void MainWindow::SetupMainView() {
     //! start on the title that was launched last
-    uint64_t lastTitle = loadLastTitle();
-    startTitle         = lastTitle;
-    if (QuickSettings::usesSharedStore()) sharedLaunchId = lastTitle;
-
-    auto *grid = new GuiIconGrid(width, height, lastTitle);
+    auto *grid = new GuiIconGrid(width, height, startupFocus.pending());
     grid->setCatalog(&catalog);
-    grid->setEffect(EFFECT_FADE, 10, 255);
-    grid->setState(GuiElement::STATE_DISABLED);
-    grid->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
+    gridOpening = QuickSettings::get().motion && !QuickSettings::get().ultraFast && !StartupHealth::session().recovering();
+    if (gridOpening) {
+        grid->setEffect(EFFECT_FADE, 10, 255);
+        grid->setState(GuiElement::STATE_DISABLED);
+        grid->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
+    }
     libraryGrid = grid;
     connectGridSignals();
     const auto &pinned = QuickSettings::get().pinnedSearch;
@@ -719,6 +753,7 @@ void MainWindow::openTextKeyboard(int32_t maxTextLength) {
 
 void MainWindow::OnOpenEffectFinish(GuiElement *element) {
     //! once the menu is open reset its state and allow it to be "clicked/hold"
+    if (element == libraryGrid) gridOpening = false;
     element->effectFinished.disconnect(this);
     element->clearState(GuiElement::STATE_DISABLED);
 }
@@ -1023,7 +1058,7 @@ void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t tit
     DEBUG_FUNCTION_LINE("Launch check route %d in %lld ms", (int) plan.route, OSTicksToMilliseconds(OSGetTime() - before));
     if (plan.route == TitleLauncher::Route::Homebrew) {
         Sounds::play(Sounds::Id::Launch);
-        if (QuickSettings::get().motion) startHomebrew(info);
+        if (QuickSettings::get().motion && !QuickSettings::get().ultraFast) startHomebrew(info);
         else
             dispatch(plan);
         return;

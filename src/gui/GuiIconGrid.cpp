@@ -618,10 +618,12 @@ void GuiIconGrid::OnGameTitleListUpdated(GameList *gameList) {
 
     //! Only the initial list should open the last launched title's folder. A search
     //! may select a title in another folder while USB titles are still appearing.
-    if (firstList && !isSearching() && !inRows()) {
+    if (firstList && !isSearching() && !inRows() && gameList->getGameInfo(selectedGame)) {
         currentFolder = Folders::folderOf(selectedGame);
     }
-    afterFolderChange(selectedGame);
+    // Warm cached names may already be complete on the list event.
+    // Follow a better late match only while the player has not navigated.
+    afterFolderChange(isSearching() && searchFocus.followFirst ? 0 : selectedGame);
 
     //! show the page of the selected title right away, without scrolling there
     viewport.select(curPage, false);

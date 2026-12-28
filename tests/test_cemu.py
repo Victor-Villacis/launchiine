@@ -79,6 +79,97 @@ class EmulatorTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "preferences"):
                 cemu.verify(self.args)
 
+    def test_manual_recovery_overrides_fast_settings(self):
+        self.args.manual = self.args.fast = True
+        self.args.layout = "rows"
+        self.args.audio = "both"
+        self.args.root = self.root.parent / "manual"
+        with redirect_stdout(io.StringIO()):
+            cemu.prepare(self.args)
+            profile = self.args.root / "portable"
+            prefs = profile / "sdcard/wiiu/launchiine"
+            marker = prefs / "safe-mode.txt"
+            self.assertEqual(marker.read_bytes(), b"launchiine safe v1\n")
+            self.assertFalse(list(prefs.glob("startup-*.pending")))
+            for name in ("icons.bin", "names.txt"):
+                (prefs / name).write_bytes((self.prefs / name).read_bytes())
+            log = profile / "log.txt"
+            evidence = self.log.read_text().replace(
+                "Theme: midnight\nLast title: 00050000FA000003",
+                "Recovery mode from safe-mode.txt\nMenu layout: classic")
+            for bad in (evidence.replace(cemu.MANUAL_LOG, cemu.RECOVERY_LOG),
+                        evidence + cemu.RECOVERY_LOG, evidence + "Fast grid settled: 2 textures, 1 deferred"):
+                log.write_text(bad)
+                with self.assertRaises(ValueError):
+                    cemu.verify(self.args)
+            log.write_text(evidence)
+            cemu.verify(self.args)
+            marker.write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "recovery marker"):
+                cemu.verify(self.args)
+
+    def test_fast_start_requires_interactive_grid_and_all_titles(self):
+        original = self.log.read_text()
+        self.args.fast = True
+        self.args.pin = "Fixture"
+        settings = cemu.preferences(self.args)
+        self.assertTrue(settings.startswith(b"quick-v4\nlayout=classic\nfirst=favorites\nfast=1\npin=Fixture\n"))
+        (self.prefs / "quick-settings.txt").write_bytes(settings)
+        evidence = original.replace("3 textures, 196662", "1 textures, 65554")
+        interactive = "Menu first interactive grid at 38 ms\n"
+        settled = "Fast grid settled: 2 textures, 1 deferred\n"
+        good = evidence + interactive + settled
+        with redirect_stdout(io.StringIO()):
+            self.log.write_text(good)
+            cemu.verify(self.args)
+            for bad in (original, evidence + interactive, evidence + settled, good + interactive,
+                        good.replace("2 textures, 1 deferred", "0 textures, 3 deferred"),
+                        good.replace("1 deferred", "0 deferred"), good.replace("1 deferred", "2 deferred"),
+                        good.replace("Details ready: 3 titles", "Details ready: 2 titles")):
+                self.log.write_text(bad)
+                with self.assertRaises(ValueError):
+                    cemu.verify(self.args)
+            self.log.write_text(good)
+            (self.prefs / "icons.bin").write_bytes(b"LIC1")
+            with self.assertRaisesRegex(ValueError, "cached icon"):
+                cemu.verify(self.args)
+
+    def test_full_eager_upload_cannot_pass_fast_large_profile(self):
+        log = "Menu first interactive grid at 10 ms\nFast grid settled: 500 textures, 0 deferred"
+        with self.assertRaises(ValueError):
+            cemu.check_fast(log, 500)
+        with redirect_stdout(io.StringIO()):
+            cemu.check_fast(log.replace("500 textures, 0 deferred", "0 textures, 500 deferred"), 500, "NoSuchTitle")
+
+    def test_four_digit_fixture_uses_distinct_product_code_and_visible_digits(self):
+        codes = {cemu.product_code(i) for i in range(1, 1001)}
+        self.assertEqual(len(codes), 1000)
+        self.assertTrue(all(len(code) == 4 for code in codes))
+        self.assertIn("Z999", codes)
+        self.assertEqual(cemu.product_code(1000), "ZA00")
+        self.assertIn(1000, cemu.cover_indices(1000))
+        rows = cemu.metadata(1000).splitlines()
+        self.assertEqual(len(rows), 1000)
+        self.assertTrue(rows[-1].startswith("ZA00\tFixture 1000\t"))
+        self.assertTrue(rows[-1].endswith("\tZA00"))
+        last = self.root / "last"
+        cemu.title(last, cemu.FIRST + 999, 1000)
+        meta = (last / "meta/meta.xml").read_text()
+        self.assertIn("<product_code>WUP-P-ZA00</product_code>", meta)
+        self.assertIn("<shortname_en>Fixture 1000</shortname_en>", meta)
+        icon = (last / "meta/iconTex.tga").read_bytes()
+        poster = cemu.poster(1000)
+        self.assertEqual(len(icon), 18 + 128 * 128 * 4)
+        self.assertEqual(len(poster), 8 + 128 * 176 * 2)
+        # Sample the first horizontal stripe of every digit in each format.
+        for data, start, stride, size in ((icon, 18 + (128 * 39 + 7) * 4, 30, 8),
+                                          (poster, 8 + (128 * 124 + 8) * 2, 28, 7)):
+            depth = 4 if data is icon else 2
+            for digit in range(4):
+                pixels = [start + depth * (digit * stride + bit * size) for bit in range(3)]
+                self.assertEqual([data[i:i + depth] == b"\xff" * depth for i in pixels],
+                                 [False, True, False] if digit == 0 else [True, True, True])
+
     def test_audio_profiles_always_mute_host_output(self):
         for mode, music, effects in (("off", 0, 0), ("music", 1, 0), ("effects", 0, 1), ("both", 1, 1)):
             with self.subTest(mode=mode), redirect_stdout(io.StringIO()):
@@ -235,7 +326,7 @@ class EmulatorTest(unittest.TestCase):
                           f"images=77 sounds=8 disk={n * 20} p95_us=7200 p99_us=9210 over=3\n" for n in range(1, 11))
         dialogs = "".join(f"Stress dialog {i} open_us=1601\n" for i in range(1, 41))
         trace = "Stress trace steps=192 sorts=24 mean_us=2010 p95_us=2450 peak_us=2520\n"
-        log = "Cemu stress build, synthetic input only\nStress begin\n" + trace + swaps + dialogs + samples + final
+        log = "Cemu stress build, synthetic input only\nStress begin\nStress desktop carousel and dashboard complete\n" + trace + swaps + dialogs + samples + final
         with redirect_stdout(io.StringIO()):
             cemu.check_workload(log, True)
         for bad in (log[:-70], log + "Stress FAIL", log.replace("round=10", "round=9"),

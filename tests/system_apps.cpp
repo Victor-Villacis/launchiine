@@ -41,7 +41,7 @@ namespace TitleLauncher {
 } // namespace TitleLauncher
 
 struct Window {
-    uint64_t launched = 0;
+    uint64_t launched = 0, settings = 0;
     int pairs = 0, switched = 0, backs = 0;
     std::string guide;
     MenuActions dialog;
@@ -61,9 +61,10 @@ struct Window {
                 titles, [this](uint64_t id) { launched = id; },
                 [this](SystemApps::Guide g) {
                     guide = g.label;
+                    settings = g.settings;
                     show(SystemApps::confirm(
-                                 g, [this] { ++switched; }, [this] { ++backs; open(); }),
-                         SystemApps::CANCEL);
+                                 g, [this](uint64_t id) { launched = id; }, [this] { ++switched; }, [this] { ++backs; open(); }),
+                         g.initialRow());
                 },
                 [this] { ++pairs; }));
     }
@@ -72,6 +73,10 @@ struct Window {
             if (dialog.label(i).find(label) == 0) return static_cast<int>(i);
         }
         return -1;
+    }
+    void guided(const std::string &label) {
+        for (int i = 0; find(label) < 0 && i < 8; ++i) select("Next");
+        select(label);
     }
     void select(const std::string &label) {
         int index = find(label);
@@ -114,6 +119,18 @@ static void region(int region) {
     w.select("Next");
     w.select("Notifications");
     assert(w.launched == ids[SYSTEM_APP_ID_NOTIFICATIONS]);
+    for (auto guide : {SystemApps::Data, SystemApps::QuickStart}) {
+        w.launched = 0;
+        w.open();
+        w.guided(guide.label);
+        assert(w.settings == ids[SYSTEM_APP_ID_SYSTEM_SETTINGS] && w.dialog.label(0) == "Open System Settings");
+        assert(w.dialog.label(w.focus) == "Cancel" && !w.switched && !w.launched);
+        w.select("Cancel");
+        assert(!w.switched && !w.launched);
+        w.guided(guide.label);
+        w.select("Open System Settings");
+        assert(w.launched == ids[SYSTEM_APP_ID_SYSTEM_SETTINGS] && !w.switched);
+    }
     w.open();
     w.select("Next");
     w.select("Next");
@@ -123,22 +140,31 @@ static void region(int region) {
 
     // Original-menu destinations do not attempt a launch on the first press.
     w.launched = 0;
-    for (auto guide : {SystemApps::Wii, SystemApps::User, SystemApps::Plaza, SystemApps::Discs}) {
+    for (auto guide : {SystemApps::Wii, SystemApps::User, SystemApps::Plaza, SystemApps::Discs, SystemApps::Data, SystemApps::QuickStart, SystemApps::Accounts}) {
         w.open();
-        w.select(guide.label);
+        w.guided(guide.label);
+        assert(!w.settings && w.dialog.label(0) == "Open original Wii U Menu once");
         assert(w.guide == guide.label && !w.dialog.detail.empty() && !w.dialog.hint.empty());
         assert(w.dialog.label(w.focus) == "Cancel" && w.switched == 0);
         w.select("Cancel");
-        w.select(guide.label);
+        w.guided(guide.label);
         auto back = std::move(w.dialog.back);
         w.dialog  = {};
         back();
     }
-    assert(w.backs == 8 && !w.launched && !w.switched);
+    assert(w.backs == 16 && !w.launched && !w.switched);
+    w.guided(SystemApps::Home.label);
+    assert(w.dialog.size() == 1 && w.dialog.label(w.focus) == "Back" && w.dialog.detail.find("HOME") != std::string::npos);
+    w.select("Back");
+    assert(w.backs == 17 && !w.launched && !w.switched);
     w.select("Wii Menu");
     assert(w.dialog.detail.find("Wii Remote") != std::string::npos);
     w.select("Open original");
     assert(w.switched == 1 && !w.launched);
+    w.open();
+    w.guided(SystemApps::Data.label);
+    w.select("Open original");
+    assert(w.switched == 2 && !w.launched);
 }
 
 int main() {

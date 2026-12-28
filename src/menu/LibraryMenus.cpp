@@ -203,6 +203,15 @@ void MainWindow::openDiagnostics() {
         detail.add("Back to diagnostics", detail.back);
         openListMenu(std::to_string(OSGetCoreCount()) + " CPU cores · rendering on core " + std::to_string(OSGetCoreId()), std::move(detail));
     });
+    menu.add("Frame pacing and icons", [this, ms] {
+        const auto gaps = frameIntervals.snapshot();
+        MenuActions detail;
+        detail.back   = [this] { openDiagnostics(); };
+        detail.detail = "Mean " + ms(gaps.meanUs) + " · P95 " + ms(gaps.p95Us) + " · peak " + ms(gaps.peakUs);
+        detail.hint   = std::to_string(uploadedIcons()) + " icons uploaded · " + std::to_string(deferredIcons()) + " waiting for view";
+        detail.add("Back to diagnostics", detail.back);
+        openListMenu("Frame intervals including VSync", std::move(detail));
+    });
     menu.add("Cover activity", [this] { openCoverActivity(); });
     menu.add("USB status", [this] { openUsbStatus([this] { openDiagnostics(); }); });
     openListMenu("Diagnostics · recent frames", std::move(menu));
@@ -219,15 +228,18 @@ void MainWindow::openCoverActivity() {
 }
 
 void MainWindow::openApplets() {
-    auto menu = SystemApps::build(
-            gameList.snapshot(), [this](uint64_t id) { OnGameLaunchSplashScreen(nullptr, id); },
-            [this](SystemApps::Guide guide) {
+    const auto launch = [this](uint64_t id) { OnGameLaunchSplashScreen(nullptr, id); };
+    auto menu         = SystemApps::build(
+                    gameList.snapshot(), launch,
+                    [this, launch](SystemApps::Guide guide) {
                 auto confirmation = SystemApps::confirm(
-                        guide, [this] { openOriginalMenu(); }, [this] { openApplets(); });
-                openListMenu(guide.label, std::move(confirmation), SystemApps::CANCEL);
-            },
-            [] { SYSSwitchToSyncControllerOnHBM(); });
+                                guide, launch, [this] { openOriginalMenu(); }, [this] { openApplets(); });
+                openListMenu(guide.label, std::move(confirmation), guide.initialRow());
+                    },
+                    [] { SYSSwitchToSyncControllerOnHBM(); });
     menu.back = [this] { openSettings(); };
+    menu.add("Users", [this] { openUsers(); });
+    menu.add("Game updates", [this] { openUpdates(); });
     openListMenu("System apps", std::move(menu));
 }
 

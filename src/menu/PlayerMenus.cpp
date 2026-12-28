@@ -4,6 +4,7 @@
 #include "gui/GamePicker.h"
 #include "gui/SearchUi.h"
 #include "system/Controllers.h"
+#include "system/DashboardStatus.h"
 #include "system/StartupHealth.h"
 #include <algorithm>
 #include <cstring>
@@ -74,6 +75,7 @@ void MainWindow::confirmProfile() {
     menu.hint   = "Games, folders and saves stay in place";
     menu.add(personal ? "Use personal settings" : "Use shared settings", [this, personal] {
         if (!QuickSettings::setPersonal(personal)) return showNotice("Could not switch library");
+        resetStartupFocus();
         applySearch("");
         if (!QuickSettings::get().pinnedSearch.empty()) applySearch(QuickSettings::get().pinnedSearch);
         setMusicEnabled(QuickSettings::get().music);
@@ -141,10 +143,22 @@ void MainWindow::openSystemDashboard() {
     MenuActions menu;
     menu.back   = [this] { openSettings(); };
     menu.detail = "USB " + std::to_string(usb) + "   ·   Console " + std::to_string(internal) + "   ·   SD apps " + std::to_string(apps);
-    menu.hint   = "GamePad   ·   " + Controllers::get(-1).battery;
+    menu.hint   = DashboardStatus::clock() + "   ·   GamePad " + Controllers::get(-1).battery + "   ·   " + DashboardStatus::network();
     menu.add("Controller Center", [this] { openControllerCenter(); });
     menu.add("Play activity", [this] { openStatistics(); });
-    menu.add("USB storage", [this] { openUsbStatus([this] { openSystemDashboard(); }); });
+    menu.add("Storage and free space", [this] {
+        const auto status  = gameList.usbStatus();
+        const bool mounted = !status.scanFailed() && status.volume == UsbStatus::Volume::Mount;
+        const auto space   = DashboardStatus::freeSpace(status);
+        MenuActions storage;
+        storage.back   = [this] { openSystemDashboard(); };
+        storage.detail = mounted ? "USB   ·   " + DashboardStatus::format(space.usb) : status.scanFailed() ? "USB scan failed"
+                                                                                                           : status.volumeLabel();
+        storage.hint   = "Console " + DashboardStatus::format(space.console) + "   ·   SD " + DashboardStatus::format(space.sd);
+        storage.add("USB scan details", [this] { openUsbStatus([this] { openSystemDashboard(); }); });
+        storage.add("System dashboard", storage.back);
+        openListMenu("Available space", std::move(storage));
+    });
     menu.add("Aroma plugin files", [this] { openPluginFiles(); });
     menu.add("Launchiine updates", [this] { openLauncherUpdates(); });
     menu.add("Refresh", [this] { openSystemDashboard(); });

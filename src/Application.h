@@ -33,6 +33,8 @@ public:
 
 private:
     void loadMusic();
+    void startMenuAudio();
+    bool audioPending = false;
     bool procUI();
     void executeThread();
     int64_t startedAt    = 0;
