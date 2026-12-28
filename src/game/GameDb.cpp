@@ -15,7 +15,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
-#include <functional>
 #include <future>
 #include <gd.h>
 #include <map>
@@ -61,6 +60,8 @@ namespace {
     std::atomic<bool> stopRequested{false};
     std::future<void> worker;
     bool networkFailed = false;
+    bool connected     = false; // owned and released by the catalog worker
+    std::atomic<uint32_t> memoryHits{0}, diskHits{0}, downloads{0}, requests{0}, failures{0};
 
     std::string coverFile(const std::string &id) {
         return std::string(COVER_DIR) + "/" + id + ".lcv";
@@ -153,7 +154,10 @@ namespace {
         data[7] = cover.height & 0xFF;
         memcpy(&data[8], cover.pixels.data(), cover.pixels.size() * 2); // big endian, like the GPU wants
         FSUtils::CreateSubfolder(COVER_DIR);
-        FSUtils::saveBufferToFile(path.c_str(), data.data(), data.size());
+        if (FSUtils::saveBufferToFile(path.c_str(), data.data(), data.size()) != (int32_t) data.size()) {
+            ++failures;
+            DEBUG_FUNCTION_LINE("Failed to write a cached cover");
+        }
     }
 
     std::shared_ptr<GameDb::Cover> loadCover(const std::string &path) {
@@ -265,6 +269,7 @@ namespace {
         }
         FSUtils::CreateSubfolder(DIR_PATH);
         if (FSUtils::saveBufferToFile(CACHE_FILE, (void *) text.data(), text.size()) != (int32_t) text.size()) {
+            ++failures;
             DEBUG_FUNCTION_LINE("Failed to write %s", CACHE_FILE);
         }
     }
@@ -285,21 +290,27 @@ namespace {
     }
 
     bool networkUp() {
-        static bool connected = false;
         if (connected) {
             return true;
         }
         if (networkFailed) {
             return false;
         }
-        ACInitialize();
-        NNResult res = ACConnect();
-        if (NNResult_IsFailure(res)) {
-            DEBUG_FUNCTION_LINE("ACConnect failed: %08X", res.value);
+        auto init = ACInitialize();
+        if (NNResult_IsFailure(init)) {
+            DEBUG_FUNCTION_LINE("GameTDB ACInitialize failed: %08X", init.value);
+            ++failures;
             networkFailed = true;
             return false;
         }
-        if (!curlInitialized()) {
+        NNResult res = ACConnect();
+        if (stopRequested || NNResult_IsFailure(res) || !curlInitialized()) {
+            ACFinalize();
+            if (!stopRequested) {
+                DEBUG_FUNCTION_LINE("GameTDB network setup failed, ACConnect: %08X", res.value);
+                ++failures;
+                networkFailed = true;
+            }
             return false;
         }
         connected = true;
@@ -311,11 +322,12 @@ namespace {
         if (status != nullptr) {
             *status = 0;
         }
-        if (!networkUp()) {
+        if (stopRequested || !networkUp()) {
             return false;
         }
         CURL *curl = curl_easy_init();
         if (curl == nullptr) {
+            ++failures;
             return false;
         }
         out.clear();
@@ -325,63 +337,58 @@ namespace {
         curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
         curl_easy_setopt(curl, CURLOPT_PROGRESSFUNCTION, onProgress);
         curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
-        //! the Wii / GameCube database is ~3.3 MB: no fixed limit for the whole transfer (it
-        //! cut it off at 120 s), only for a stalled one
+        // Allow large catalogs more time than artwork, with a separate stall limit.
         curl_easy_setopt(curl, CURLOPT_TIMEOUT, status ? 20L : 900L);
         curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 512L);
         curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, status ? 8L : 30L);
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+        curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
         curl_easy_setopt(curl, CURLOPT_USERAGENT, "launchiine (Wii U)");
+        ++requests;
         CURLcode res  = curl_easy_perform(curl);
         long httpCode = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
         curl_easy_cleanup(curl);
-        DEBUG_FUNCTION_LINE("GET %s -> curl %d, HTTP %ld, %d bytes", url.c_str(), (int) res, httpCode, (int) out.size());
+        DEBUG_FUNCTION_LINE_VERBOSE("GET %s -> curl %d, HTTP %ld, %d bytes", url.c_str(), (int) res, httpCode, (int) out.size());
         if (status != nullptr) {
             *status = res == CURLE_OK ? httpCode : 0;
         }
-        return res == CURLE_OK && httpCode == 200 && !out.empty();
+        bool ok = res == CURLE_OK && httpCode == 200 && !out.empty();
+        if (!ok && !stopRequested && !(status && *status == 404)) {
+            ++failures;
+            DEBUG_FUNCTION_LINE("GameTDB %s failed: curl %d, HTTP %ld", status ? "cover" : "catalog", (int) res, httpCode);
+        }
+        return ok;
     }
 
     bool getArchive(const char *path, const std::string &url, std::string &zip) {
         return loadFile(path, zip) || download(url, zip);
     }
 
-    // Stream the larger Wii catalog. A record can span several inflate blocks.
-    bool forEachGameInZip(const std::string &zip, const std::function<void(const std::string &)> &onGame) {
-        std::string pending;
-        return CatalogArchive::read(
-                zip, [&](const char *data, size_t len) {
-            pending.append(data, len);
-            size_t pos = 0;
-            while (!stopRequested) {
-                size_t start = pending.find("<game ", pos);
-                if (start == std::string::npos) {
-                    if (pending.size() > 5) {
-                        pos = std::max(pos, pending.size() - 5);
-                    }
-                    break;
-                }
-                size_t end = pending.find("</game>", start);
-                if (end == std::string::npos) {
-                    pos = start;
-                    break;
-                }
-                onGame(pending.substr(start, end + 7 - start));
-                pos = end + 7;
-            }
-            pending.erase(0, pos);
-            return !stopRequested && pending.size() < 1024 * 1024; }, [] { return stopRequested.load(); });
+    // The callback builds provisional matches only. Publish after the final
+    // CRC, successful record validation and a final cancellation check.
+    template<class OnGame>
+    bool forEachGameInZip(const std::string &zip, OnGame onGame) {
+        GameDbMatch::RecordStream records;
+        auto cancelled = [] { return stopRequested.load(); };
+        auto feed      = [&](const char *data, size_t len) { return records.feed(data, len, onGame, cancelled); };
+        if (CatalogArchive::read(zip, feed, cancelled) && records.complete() && !cancelled()) {
+            return true;
+        }
+        if (!cancelled()) {
+            ++failures;
+            DEBUG_FUNCTION_LINE("Invalid GameTDB archive or game records");
+        }
+        return false;
     }
 
     void matchWiiByName(std::map<std::string, GameDb::Info> &out) {
         constexpr float MIN_SCORE = 0.75f;
         struct Wanted {
-            std::string key, name;
+            std::string key;
             std::vector<std::string> words;
             float score = 0.0f;
             int rank    = -1;
-            std::string title;
             GameDb::Info info;
         };
         std::vector<Wanted> wanted;
@@ -391,10 +398,9 @@ namespace {
             }
             Wanted w;
             w.key   = x.first;
-            w.name  = x.second;
             w.words = GameDbMatch::matchWords(x.second);
             if (!w.words.empty()) {
-                DEBUG_FUNCTION_LINE("Looking for \"%s\" in the Wii/GameCube database", x.second.c_str());
+                DEBUG_FUNCTION_LINE_VERBOSE("Looking for \"%s\" in the Wii/GameCube database", x.second.c_str());
                 wanted.push_back(std::move(w));
             }
         }
@@ -407,7 +413,7 @@ namespace {
             return;
         }
         int games = 0;
-        bool ok   = forEachGameInZip(zip, [&](const std::string &game) {
+        bool ok   = forEachGameInZip(zip, [&](const std::string &game, const std::string &tdbId) {
             games++;
             std::string name = GameDbMatch::localizedText(game, "<locale lang=\"EN\">", "title");
             if (name.empty()) {
@@ -417,17 +423,10 @@ namespace {
                 return;
             }
             auto words = GameDbMatch::matchWords(name);
-            std::string tdbId;
             for (auto &w : wanted) {
                 float score = GameDbMatch::nameScore(w.words, words);
                 if (score < MIN_SCORE || score < w.score) {
                     continue;
-                }
-                if (tdbId.empty()) {
-                    tdbId = GameDbMatch::tagText(game, "id");
-                    if (!GameDbMatch::validId(tdbId)) {
-                        return;
-                    }
                 }
                 int rank = GameDbMatch::regionRank(tdbId);
                 if (score == w.score && rank <= w.rank) {
@@ -435,7 +434,6 @@ namespace {
                 }
                 w.score = score;
                 w.rank  = rank;
-                w.title = name;
                 w.info  = GameDbMatch::readGame(game, "<locale lang=\"EN\">");
                 if (w.info.title.empty()) {
                     w.info.title = name;
@@ -443,7 +441,7 @@ namespace {
                 w.info.tdbId = "wii/" + tdbId;
             }
           });
-        if (!ok || !games) {
+        if (!ok) {
             wiiIncomplete = true;
             return;
         }
@@ -451,13 +449,13 @@ namespace {
         for (auto &w : wanted) {
             if (w.score > 0.0f) {
                 found++;
-                out[w.key] = w.info;
-                DEBUG_FUNCTION_LINE("\"%s\" -> %s \"%s\" (%d%%)", w.name.c_str(), w.info.tdbId.c_str(), w.title.c_str(), (int) (w.score * 100));
+                DEBUG_FUNCTION_LINE_VERBOSE("\"%s\" -> %s \"%s\" (%d%%)", wantedNames.at(w.key).c_str(), w.info.tdbId.c_str(), w.info.title.c_str(), (int) (w.score * 100));
+                out[w.key] = std::move(w.info);
             } else {
-                DEBUG_FUNCTION_LINE("\"%s\": not in the Wii/GameCube database", w.name.c_str());
+                DEBUG_FUNCTION_LINE_VERBOSE("\"%s\": not in the Wii/GameCube database", wantedNames.at(w.key).c_str());
             }
         }
-        DEBUG_FUNCTION_LINE("GameTDB Wii/GameCube: %d of %d found by name in %d games%s", found, (int) wanted.size(), games, ok ? "" : " (database incomplete)");
+        DEBUG_FUNCTION_LINE("GameTDB Wii/GameCube: %d of %d found by name in %d games", found, (int) wanted.size(), games);
     }
 
     bool readDatabase(const char *lang, const std::set<std::string> &ids, std::map<std::string, GameDb::Info> &out) {
@@ -465,21 +463,12 @@ namespace {
         if (!getArchive(MANUAL_ZIP, std::string(DB_URL) + lang, zip)) {
             return false;
         }
-        std::string xml;
-        if (!CatalogArchive::read(
-                    zip, [&](const char *data, size_t len) {
-            if (xml.size() + len > 32 * 1024 * 1024) {
-                return false;
-            }
-            xml.append(data, len);
-            return true; }, [] { return stopRequested.load(); }) ||
-            xml.find("</game>") == std::string::npos) {
-            DEBUG_FUNCTION_LINE("Could not unpack GameTDB");
+        std::map<std::string, GameDb::Info> pending;
+        GameDbMatch::Matcher matcher(ids, lang, wantedNames, pending);
+        if (!forEachGameInZip(zip, [&](const auto &game, const auto &id) { matcher.add(game, id); })) {
             return false;
         }
-        zip.clear();
-        zip.shrink_to_fit();
-        GameDbMatch::parseDatabase(xml, ids, lang, wantedNames, out);
+        out.swap(pending);
         DEBUG_FUNCTION_LINE("GameTDB (%s): %d of %d games found", lang, (int) out.size(), (int) ids.size());
         return true;
     }
@@ -491,13 +480,15 @@ namespace {
         if (!readDatabase("EN", ids, english)) {
             return false;
         }
-        if (lang == "EN" || stopRequested) {
+        if (stopRequested) return false;
+        if (lang == "EN") {
             out.swap(english);
             matchWiiByName(out);
             return true;
         }
         std::map<std::string, GameDb::Info> local;
         readDatabase(lang.c_str(), ids, local); // without it English is still fine
+        if (stopRequested) return false;
         out.swap(english);
         matchWiiByName(out);
         for (const auto &x : local) {
@@ -550,7 +541,10 @@ namespace {
             text += entry.first + line;
         }
         FSUtils::CreateSubfolder(COVER_DIR);
-        FSUtils::saveBufferToFile(MISSING_COVERS_FILE, (void *) text.data(), text.size());
+        if (FSUtils::saveBufferToFile(MISSING_COVERS_FILE, (void *) text.data(), text.size()) != (int32_t) text.size()) {
+            ++failures;
+            DEBUG_FUNCTION_LINE("Failed to write %s", MISSING_COVERS_FILE);
+        }
     }
 
     //! notOnServer: true when every address answered 404, so the cover does not exist (not a
@@ -590,9 +584,11 @@ namespace {
                 if (download(std::string(wii ? WII_COVER_URL : COVER_URL) + kind + "/" + r + "/" + id + (wii ? ".png" : ".jpg"), data, &status)) {
                     auto cover = jpegToCover(data, strcmp(kind, "coverfullHQ") == 0);
                     if (cover == nullptr) {
-                        DEBUG_FUNCTION_LINE("Could not decode the cover of %s", id.c_str());
+                        ++failures;
+                        DEBUG_FUNCTION_LINE("Could not decode a GameTDB cover");
                         return nullptr;
                     }
+                    ++downloads;
                     saveCover(savePath, *cover);
                     return cover;
                 }
@@ -678,8 +674,12 @@ namespace {
         }
         const std::string file = coverFile(source.rfind("wii/", 0) == 0 ? "wii-" + source.substr(4) : source);
         auto image             = loadCover(file);
-        if (image || networkFailed || coverNotOnServer.count(source)) {
+        if (image) {
+            ++diskHits;
             return image;
+        }
+        if (networkFailed || coverNotOnServer.count(source)) {
+            return nullptr;
         }
         bool notOnServer = false;
         image            = downloadCover(source, file, notOnServer);
@@ -735,6 +735,10 @@ namespace {
                 covers.publish(key, std::move(image));
                 changeCounter++;
             }
+        }
+        if (connected) {
+            ACFinalize();
+            connected = false;
         }
     }
 } // namespace
@@ -795,6 +799,10 @@ bool GameDb::hasInfo(const std::string &id) {
     return infos.count(id) != 0;
 }
 
+GameDb::Metrics GameDb::metrics() {
+    return {memoryHits, diskHits, downloads, requests, failures};
+}
+
 void GameDb::stop() {
     {
         std::lock_guard<std::mutex> guard(lock);
@@ -803,12 +811,17 @@ void GameDb::stop() {
     wake.notify_all();
     if (worker.valid()) {
         worker.wait();
-        worker = {};
+        worker            = {};
+        const auto counts = metrics();
+        DEBUG_FUNCTION_LINE("Covers: %u memory hits, %u disk hits, %u downloaded. GameTDB: %u requests, %u failures",
+                            (unsigned) counts.memoryHits, (unsigned) counts.diskHits, (unsigned) counts.downloads, (unsigned) counts.requests, (unsigned) counts.failures);
+        memoryHits = diskHits = downloads = requests = failures = 0;
         std::lock_guard<std::mutex> guard(lock);
         incomplete = false;
         pendingGames.clear();
         forceRefresh = refreshing = networkFailed = false;
         misses.clear();
+        wantedNames.clear();
         coverNotOnServer.clear();
         covers = CoverQueue{};
         infos.clear();
@@ -828,7 +841,9 @@ bool GameDb::get(const std::string &id, Info &out) {
 GameDb::CoverState GameDb::getCover(const std::string &id, std::shared_ptr<const Cover> &out) {
     std::lock_guard<std::mutex> guard(lock);
     auto request = covers.request(id, out);
-    if (request.wakeWorker) {
+    if (request.state == CoverState::Ready) {
+        ++memoryHits;
+    } else if (request.wakeWorker) {
         wake.notify_one();
     }
     return request.state;

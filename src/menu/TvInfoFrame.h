@@ -28,6 +28,8 @@ public:
     void showTitle(uint64_t titleId, const std::string &name, const std::string &gameDbId, GuiImageData *icon, const char *storage);
 
     void process() override;
+    void prepareLayer(CVideo *video);
+    void releaseLayer();
     //! GuiFrame::setVisible changes every child: keep the cover / icon / credit choice
     void setVisible(bool v) override;
     void draw(CVideo *pVideo) override;
@@ -65,7 +67,6 @@ private:
     //! shown every frame: drawing a description letter by letter took 50-80 ms per frame.
     void renderStaticLayer(CVideo *pVideo);
     void drawStaticLayer(CVideo *pVideo);
-    CVideo *video                 = nullptr;
     GX2ContextState *layerContext = nullptr;
     GX2ColorBuffer layerBuffer{};
     GX2Texture layerTexture{};

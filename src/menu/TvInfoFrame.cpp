@@ -67,8 +67,7 @@ TvInfoFrame::TvInfoFrame(int32_t w, int32_t h)
 
 TvInfoFrame::~TvInfoFrame() {
     delete background;
-    free(layerBuffer.surface.image);
-    free(layerContext);
+    releaseLayer();
     Resources::RemoveImageData(backgroundData);
     if (coverImage != nullptr) {
         remove(coverImage);
@@ -174,7 +173,7 @@ void TvInfoFrame::showTitle(uint64_t id, const std::string &titleName, const std
         showIcon(!coverLoaded && (gameDbId.empty() || framesSinceShown >= ICON_AFTER_FRAMES));
     }
     refreshText();
-    if (!sameTitle && !gameDbId.empty()) {
+    if (!sameTitle) {
         tryCover(); // usually already in memory: shown in this very frame
     }
 }
@@ -259,12 +258,26 @@ void TvInfoFrame::process() {
         }
     }
 
-    framesSinceTextChange++;
-    //! here, before this frame's GamePad and TV passes start (they set their own GPU state)
-    if (layerDirty && video != nullptr && isVisible() && framesSinceTextChange >= TEXT_AFTER_FRAMES) {
+    if (framesSinceTextChange < TEXT_AFTER_FRAMES) ++framesSinceTextChange;
+    GuiFrame::process();
+}
+
+// The display is recreated after returning from a system app. Never keep
+// its address, framebuffer dimensions or GX2 state across a foreground loss.
+void TvInfoFrame::releaseLayer() {
+    free(layerBuffer.surface.image);
+    free(layerContext);
+    layerBuffer  = {};
+    layerTexture = {};
+    layerContext = nullptr;
+    layerDirty   = true;
+    layerValid   = false;
+}
+
+void TvInfoFrame::prepareLayer(CVideo *video) {
+    if (layerDirty && isVisible() && framesSinceTextChange >= TEXT_AFTER_FRAMES) {
         renderStaticLayer(video);
     }
-    GuiFrame::process();
 }
 
 void TvInfoFrame::renderStaticLayer(CVideo *pVideo) {
@@ -331,7 +344,6 @@ void TvInfoFrame::draw(CVideo *pVideo) {
     if (!isVisible()) {
         return;
     }
-    video = pVideo;
     //! the background must not write depth: the icon (a 3D model) is drawn behind z = 0
     GX2SetDepthOnlyControl(GX2_DISABLE, GX2_DISABLE, GX2_COMPARE_FUNC_ALWAYS);
     if (layerValid) {

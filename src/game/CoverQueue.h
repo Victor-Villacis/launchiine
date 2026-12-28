@@ -21,6 +21,12 @@ public:
     };
 
     Request request(const std::string &key, Image &out) {
+        // Even a cache hit supersedes an older queued selection. Otherwise a
+        // stale request can stall the current page behind a network timeout.
+        bool changed = key != requested;
+        if (changed) {
+            requested = key;
+        }
         if (key.empty() || missing.count(key)) {
             return {GameDb::CoverState::None, false};
         }
@@ -31,11 +37,7 @@ public:
             ready.splice(ready.end(), ready, hit);
             return {GameDb::CoverState::Ready, false};
         }
-        if (key == requested) {
-            return {GameDb::CoverState::Pending, false};
-        }
-        requested = key;
-        return {GameDb::CoverState::Pending, true};
+        return {GameDb::CoverState::Pending, changed};
     }
 
     void prefetch(const std::vector<std::string> &keys) {

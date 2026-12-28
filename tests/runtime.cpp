@@ -1,0 +1,133 @@
+// Execute the production render helpers with console calls replaced in memory.
+#include "fs/FileIO.h"
+#include "gui/GameIconModel.h"
+#include <fstream>
+#include <thread>
+#include "utils/FrameMetrics.h"
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+namespace {
+    unsigned deleted = 0;
+    bool createOk = true;
+    unsigned resumes = 0, joins = 0;
+    int allocation = 0, failAt = 0;
+    void *allocate(size_t alignment, size_t bytes) {
+        if (++allocation == failAt) return nullptr;
+        void *p = nullptr;
+        return posix_memalign(&p, alignment, bytes) ? nullptr : p;
+    }
+}
+
+struct OSThread {};
+using OSThreadAttributes = uint8_t;
+constexpr auto OS_THREAD_ATTRIB_AFFINITY_CPU1 = 2;
+using OSThreadEntryPointFn = int (*)(int, const char **);
+bool OSCreateThread(OSThread *thread, OSThreadEntryPointFn, int, char *, void *top, uint32_t size, int priority, OSThreadAttributes flags) {
+    assert(thread && top && size == 0x800000 && priority == 0 && flags == 0x12);
+    return createOk;
+}
+void OSResumeThread(OSThread *) { ++resumes; }
+bool OSJoinThread(OSThread *, int *) {
+    ++joins;
+    return true;
+}
+#define memalign allocate
+#include "system/RenderThread.h"
+#undef memalign
+
+void DEBUG_FUNCTION_LINE(const char *, ...) {}
+struct GuiElement {
+    GuiElement *child = nullptr;
+    ~GuiElement();
+};
+#include "utils/AsyncExecutor.cpp"
+GuiElement::~GuiElement() {
+    ++deleted;
+    AsyncExecutor::pushForDelete(child);
+}
+
+static void testLifecycle() {
+    for (int failure : {1, 2, 0}) {
+        allocation = 0;
+        failAt = failure;
+        createOk = failure != 0;
+        assert(!RenderThread::run(nullptr, nullptr));
+        assert(!resumes && !joins);
+    }
+    createOk = true;
+    assert(RenderThread::run(nullptr, nullptr));
+    assert(resumes == 1 && joins == 1);
+
+    // Include wraparound, reentrant destruction and a foreground shutdown.
+    frame = UINT32_MAX;
+    AsyncExecutor::pushForDelete(new GuiElement{new GuiElement});
+    AsyncExecutor::processDeletes();
+    assert(deleted == 0);
+    AsyncExecutor::processDeletes();
+    assert(deleted == 1);
+    AsyncExecutor::processDeletes();
+    assert(deleted == 1);
+    AsyncExecutor::processDeletes();
+    assert(deleted == 2);
+    auto *last = new GuiElement;
+    AsyncExecutor::pushForDelete(last);
+    AsyncExecutor::abandonDeletes();
+    AsyncExecutor::processDeletes();
+    AsyncExecutor::processDeletes();
+    assert(deleted == 2);
+    delete last;
+}
+
+static void testWindow() {
+    FrameMetrics frames;
+    assert(frames.snapshot().count == 0);
+    assert(!frames.record(20000));
+    assert(frames.record(20001));
+    auto sample = frames.snapshot();
+    assert(sample.meanUs == 20000 && sample.slow == 1 && sample.peakUs == 20001);
+    for (unsigned i = 1; i < FrameMetrics::WINDOW; ++i) assert(!frames.record(UINT32_MAX));
+    assert(frames.record(UINT32_MAX));
+    sample = frames.snapshot();
+    assert(sample.slow == FrameMetrics::WINDOW && sample.count == sample.slow);
+    assert(sample.meanUs == UINT32_MAX && sample.peakUs == UINT32_MAX);
+    for (unsigned i = 0; i < FrameMetrics::WINDOW; ++i) assert(!frames.record(8000));
+    sample = frames.snapshot();
+    assert(!sample.slow && sample.meanUs == 8000 && sample.peakUs == 8000);
+}
+
+static void testFiles(const std::string &tmp) {
+    const auto dir = tmp + "/settings/covers";
+    const auto path = dir + "/test";
+    std::thread worker([&] { assert(FileIO::ensureDirectory(dir)); });
+    assert(FileIO::ensureDirectory(dir + "///"));
+    worker.join();
+    assert(!FileIO::ensureDirectory(""));
+    assert(FileIO::save(path.c_str(), "abc", 3) == 3);
+    assert(!FileIO::ensureDirectory(path));
+    assert(FileIO::save(path.c_str(), nullptr, 1) < 0);
+    assert(FileIO::save(dir.c_str(), "", 0) < 0);
+    assert(FileIO::save(path.c_str(), "x", 1) == 1);
+    std::ifstream file(path);
+    std::string text;
+    file >> text;
+    assert(text == "x");
+    file.close();
+    assert(FileIO::save(path.c_str(), "", 0) == 0);
+    assert(std::ifstream(path).peek() == EOF);
+}
+
+int main(int argc, char **argv) {
+    assert(argc == 2);
+    testFiles(argv[1]);
+    static_assert(sizeof(cfGameIconPosVtxs) / 12 == sizeof(cfGameIconTexCoords) / 8);
+    static_assert(sizeof(cfGameIconPosVtxs) % 48 == 0);
+    assert(reinterpret_cast<uintptr_t>(cfGameIconPosVtxs) % 64 == 0);
+    assert(reinterpret_cast<uintptr_t>(cfGameIconTexCoords) % 64 == 0);
+    testLifecycle();
+    testWindow();
+    std::printf("Runtime PASS (shared %zu-byte icon mesh, frame window, log cooldown, thread startup and deferred deletion)\n",
+                sizeof(cfGameIconPosVtxs) + sizeof(cfGameIconTexCoords));
+}

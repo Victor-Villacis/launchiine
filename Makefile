@@ -66,7 +66,10 @@ LIBDIRS	:= $(PORTLIBS) $(WUT_ROOT) $(WUT_ROOT)/usr
 #-------------------------------------------------------------------------------
 ifneq ($(BUILD),$(notdir $(CURDIR)))
 #-------------------------------------------------------------------------------
-FILELIST	:=	$(shell bash ./filelist.sh)
+FILELIST	:=	$(shell bash ./filelist.sh || echo failed)
+ifneq ($(strip $(FILELIST)),)
+$(error Cannot generate embedded resource table)
+endif
 export OUTPUT	:=	$(CURDIR)/$(TARGET)
 export TOPDIR	:=	$(CURDIR)
 

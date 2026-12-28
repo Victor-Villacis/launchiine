@@ -18,66 +18,29 @@
 #define _APPLICATION_H
 
 #include "menu/MainWindow.h"
-#include "system/CThread.h"
 #include <gui/video/CVideo.h>
 
 // forward declaration
 class FreeTypeGX;
 
-class Application : public CThread {
+class Application {
 public:
-    static Application *instance() {
-        if (!applicationInstance)
-            applicationInstance = new Application();
-        return applicationInstance;
-    }
-
-    static void destroyInstance() {
-        if (applicationInstance) {
-            delete applicationInstance;
-            applicationInstance = nullptr;
-        }
-    }
-
-    CVideo *getVideo(void) const {
-        return video;
-    }
-
-    MainWindow *getMainWindow(void) const {
-        return mainWindow;
-    }
-
-    GuiSound *getBgMusic(void) const {
-        return bgMusic;
-    }
-
-    int exec(void);
-
-    void fadeOut(void);
-
-    void quit(int code);
+    Application();
+    ~Application();
+    Application(const Application &) = delete;
+    Application &operator=(const Application &) = delete;
+    int exec();
 
 private:
-    Application();
-
-    virtual ~Application();
-
-    bool procUI(void);
-
-    static Application *applicationInstance;
-    static bool exitApplication;
-    static bool quitRequest;
-
-    void executeThread(void);
-
+    bool procUI();
+    void executeThread();
+    bool exitApplication = false;
     GuiSound *bgMusic;
     CVideo *video;
     MainWindow *mainWindow;
     FreeTypeGX *fontSystem;
     uint8_t *customFont = nullptr;
     GuiController *controller[5]{};
-    int exitCode;
-    BOOL sFromHBL = FALSE;
 };
 
 #endif //_APPLICATION_H

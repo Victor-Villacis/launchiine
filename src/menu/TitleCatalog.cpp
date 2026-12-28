@@ -4,31 +4,19 @@
 #include "gui/GamePicker.h"
 #include "utils/logger.h"
 #include <algorithm>
-#include <cinttypes>
-#include <cstdio>
 #include <utility>
 
-namespace {
-    // Titles sharing a base product (for example, two injects) need separate
-    // name lookups. Keep this format compatible with existing local caches.
-    std::string titleKey(uint64_t id) {
-        char text[18];
-        snprintf(text, sizeof(text), "T%016" PRIX64, id);
-        return text;
-    }
-} // namespace
-
-void TitleCatalog::sync(GameList &list, bool force) {
+bool TitleCatalog::sync(GameList &list, bool force) {
     // A new batch is ready immediately. Group retried name reads into one
     // submission per second at 60 fps, even if the count stays the same.
     constexpr uint32_t SETTLE_FRAMES = 60;
     const size_t ready               = list.readyTitleCount();
     if (!force && ready <= readyCount) {
         if (ready == 0 || nameRevision == list.readyNameRevision()) {
-            return;
+            return false;
         }
         if (++changedFrames < SETTLE_FRAMES) {
-            return;
+            return false;
         }
     }
 
@@ -67,13 +55,14 @@ void TitleCatalog::sync(GameList &list, bool force) {
         }
         const auto &key = candidate.key;
         auto &resolved  = keys[info.titleId];
-        resolved        = key.empty() || uses[key] > 1 ? titleKey(info.titleId) : key;
+        resolved        = key.empty() || uses[key] > 1 ? "T" + titleIdText(info.titleId) : key;
         games.emplace_back(resolved, name);
     }
     DEBUG_FUNCTION_LINE("GameTDB: %d games", (int) games.size());
     if (!games.empty()) {
         GameDb::submit(games, force);
     }
+    return true;
 }
 
 std::string TitleCatalog::keyFor(uint64_t titleId) const {

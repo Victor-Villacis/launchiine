@@ -1,18 +1,27 @@
-**Beta** – community continuation of [launchiine by Maschell](https://github.com/wiiu-env/launchiine), a Wii U Menu replacement for Aroma.
-Nothing is written to the NAND: deleting `men.rpx` from the SD card brings back the original Wii U Menu.
+**Launchiine beta for Aroma** builds on [Maschell’s original project](https://github.com/wiiu-env/launchiine) and the [vbarros22 continuation](https://github.com/vbarros22/launchiine).
 
-### Installation
-Extract `launchiine-v0.4.zip` to the root of the SD card (or copy `men.rpx` to `sd:/wiiu/environments/aroma/men.rpx` and `launchiine_helper.wps` to `sd:/wiiu/environments/aroma/plugins/`) and start the console as usual.
-Coming from an older version: just overwrite the files. Your folders and settings in `sd:/wiiu/launchiine/` are kept; the new `launchiine_helper.wps` plugin is only needed for the *Original Wii U Menu* option.
+## In this fork
 
-## New in v0.4
-- **Dark theme:** ZL menu → *Dark theme* (B on the main grid with the Wii Remote). Launchiine restarts with dark backgrounds, tiles, bubbles, dialogs and folder bar; *Light theme* switches back.
+- Browse large libraries, search by product code or title ID, save positions and group by storage.
+- Track delayed USB games and inspect scan timing, recent frame times and cover activity under **ZL → Library and layout**.
+- Use **ZL → Themes** to preview and switch between Light, Dark, Midnight and Retro 90s.
+- Compare patch versions, open supported system apps and review Wii display options before launch.
+- Share icon geometry, stream GameTDB records and rebuild the details layer after returning from a system app.
+
+## Installation and recovery
+
+Use the matching `men.rpx` and `launchiine_helper.wps` from the same build. Preserve any existing menu and helper first. Check for an interrupted menu handoff before replacing files. Read the [installation and rollback instructions](https://github.com/Victor-Villacis/launchiine#install-a-test-build) and [console test plan](https://github.com/Victor-Villacis/launchiine/blob/master/docs/usb-startup.md). This beta still needs hardware verification.
+
+## Earlier upstream changes
+
+### New in v0.4
+- **Dark theme:** The original Light and Dark choices remain available under **ZL → Themes**.
 - **Your own font:** `font.ttf` (or `.otf` / `.ttc`) in `sd:/wiiu/launchiine/`. A broken file or a font without Latin letters is ignored.
 - **Covers GameTDB doesn't have** are remembered for a week instead of being asked for again (up to 21 requests per game) at every start.
 - **Long descriptions** use the space down to the bottom of the screen: with a wider font (your own `font.ttf`) the text was cut off with "..." too early.
 - **Fewer SD card reads:** the covers of the page and the two next to it now all fit in memory, so paging back and forth no longer reads the same covers again.
 
-## New in v0.3.3
+### New in v0.3.3
 Fixes from the first tester feedback.
 
 - **Changing pages from any row:** right on the right column (and left on the left column) now reaches the next page from every row. Before, it only worked from the top row when the next page had fewer titles – often the last page.
@@ -23,7 +32,7 @@ Fixes from the first tester feedback.
 - **Info screen:** an empty icon tile could show over the cover for a moment; the icon is now hidden whenever a cover is shown.
 - **Pairing controllers:** the README explains it – HOME → *Controller Settings* → *Pair*, like on the original menu.
 
-## New in v0.3.2
+### New in v0.3.2
 ### Wii and GameCube games
 - **Display option like the Wii U Menu:** Wii Virtual Console titles and injects (also GameCube games through Nintendont) ask how to play before they start – GamePad as a controller, TV only, TV and GamePad, or GamePad only. The last choice of every game is remembered.
 - **Covers and info for injects:** GameCube games are found on GameTDB now (the database is downloaded with GameCube and WiiWare games), with high quality covers; names are compared word by word, so small differences ("Zero" / "0", roman numbers, missing words) don't matter.

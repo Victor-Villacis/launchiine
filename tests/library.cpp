@@ -59,6 +59,7 @@ static void retryDuringDiscovery() {
 int main() {
     retryDuringDiscovery();
     using namespace sim;
+    assert(titleIdText(0x0123456789abcdefULL) == "0123456789ABCDEF");
     assert(isCatalogTitleId(gameId(0)));
     assert(isCatalogTitleId(0x0005000212345678ULL));  // demo
     assert(!isCatalogTitleId(0x0005000E12345678ULL)); // update
@@ -67,7 +68,7 @@ int main() {
 
     GameList list;
     TitleCatalog catalog;
-    catalog.sync(list);
+    assert(!catalog.sync(list));
     assert(submissions.empty());
     active     = [] { return ms < 4000 ? Scenario{2, 2, 1} : Scenario{33, 35, 1}; };
     auto frame = [&] {
@@ -106,7 +107,8 @@ int main() {
     auto *unreadable = list.getGameInfo(gameId(18));
     unreadable->name = "<unknown>";
     unreadable->longName.clear();
-    catalog.sync(list, true);
+    assert(catalog.sync(list, true));
+    assert(!catalog.sync(list));
     assert(forced && catalog.size() == 31 && catalog.keyFor(gameId(18)).empty());
     catalog.prefetch(gameId(31));
     assert(windows.size() == 5 && windows.back().size() == 1);
@@ -117,7 +119,8 @@ int main() {
     // A missing product with a known short name still gets an independent key.
     unreadable->productCode.clear();
     unreadable->name = "Restored";
-    catalog.sync(list, true);
+    assert(catalog.sync(list, true));
+    assert(!catalog.sync(list));
     assert(catalog.keyFor(gameId(18)) == "T0005000010000012");
     assert(std::find(submissions.back().begin(), submissions.back().end(), std::make_pair(catalog.keyFor(gameId(18)), unreadable->name)) != submissions.back().end());
     std::cout << "Title catalog PASS (delayed duplicates, lookup keys, forced refresh and page order)\n";

@@ -1,187 +1,81 @@
 #include "Resources.h"
 #include "filelist.h"
-#include "fs/FSUtils.h"
 #include "game/Theme.h"
 #include "utils/AsyncExecutor.h"
 #include <gui/GuiImageData.h>
 #include <gui/GuiSound.h>
-#include <malloc.h>
-#include <string.h>
-#include <string>
-
-#include <chrono>
-#include <future>
-#include <iostream>
 #include <strings.h>
-#include <thread>
 
+namespace {
+    const ResourceFile *findFile(const char *name) {
+        for (const auto &file : resources) {
+            if (strcasecmp(name, file.name) == 0) return &file;
+        }
+        return nullptr;
+    }
+
+    template<class T>
+    T *acquire(std::map<std::string, std::pair<uint32_t, T *>> &cache, const std::string &name) {
+        auto it = cache.find(name);
+        if (it != cache.end()) {
+            ++it->second.first;
+            return it->second.second;
+        }
+        auto *file = findFile(name.c_str());
+        if (!file) return nullptr;
+        auto *item = new T(file->data, file->size);
+        cache.emplace(name, std::make_pair(1u, item));
+        return item;
+    }
+
+    template<class T>
+    void release(std::map<std::string, std::pair<uint32_t, T *>> &cache, T *item) {
+        for (auto it = cache.begin(); it != cache.end(); ++it) {
+            if (it->second.second != item) continue;
+            if (--it->second.first == 0) {
+                AsyncExecutor::pushForDelete(item);
+                cache.erase(it);
+            }
+            return;
+        }
+    }
+} // namespace
 
 Resources *Resources::instance = nullptr;
 
 void Resources::Clear() {
-    for (int32_t i = 0; RecourceList[i].filename != nullptr; ++i) {
-        if (RecourceList[i].CustomFile) {
-            free(RecourceList[i].CustomFile);
-            RecourceList[i].CustomFile = nullptr;
-        }
-
-        if (RecourceList[i].CustomFileSize != 0)
-            RecourceList[i].CustomFileSize = 0;
-    }
-
-    if (instance)
-        delete instance;
-
+    delete instance;
     instance = nullptr;
 }
 
-bool Resources::LoadFiles(const char *path) {
-    if (!path)
-        return false;
-
-    bool result = false;
-    Clear();
-
-    for (int32_t i = 0; RecourceList[i].filename != nullptr; ++i) {
-        std::string fullpath(path);
-        fullpath += "/";
-        fullpath += RecourceList[i].filename;
-
-        uint8_t *buffer   = nullptr;
-        uint32_t filesize = 0;
-
-        FSUtils::LoadFileToMem(fullpath.c_str(), &buffer, &filesize);
-
-        RecourceList[i].CustomFile     = buffer;
-        RecourceList[i].CustomFileSize = (uint32_t) filesize;
-        result |= (buffer != 0);
-    }
-
-    return result;
+bool Resources::HasFile(const char *name) {
+    return name && findFile(name);
 }
 
-bool Resources::HasFile(const char *filename) {
-    for (int32_t i = 0; RecourceList[i].filename != nullptr; ++i) {
-        if (strcasecmp(filename, RecourceList[i].filename) == 0) {
-            return true;
-        }
-    }
-    return false;
+const uint8_t *Resources::GetFile(const char *name) {
+    auto *file = findFile(Theme::resourceName(name).c_str());
+    return file ? file->data : nullptr;
 }
 
-//! Resolve names consistently for raw files, sizes and cached textures.
-const uint8_t *Resources::GetFile(const char *requested) {
-    std::string themed   = Theme::resourceName(requested);
-    const char *filename = themed.c_str();
-    for (int32_t i = 0; RecourceList[i].filename != nullptr; ++i) {
-        if (strcasecmp(filename, RecourceList[i].filename) == 0) {
-            return (RecourceList[i].CustomFile ? RecourceList[i].CustomFile : RecourceList[i].DefaultFile);
-        }
-    }
-
-    return nullptr;
+uint32_t Resources::GetFileSize(const char *name) {
+    auto *file = findFile(Theme::resourceName(name).c_str());
+    return file ? file->size : 0;
 }
 
-uint32_t Resources::GetFileSize(const char *requested) {
-    std::string themed   = Theme::resourceName(requested);
-    const char *filename = themed.c_str();
-    for (int32_t i = 0; RecourceList[i].filename != nullptr; ++i) {
-        if (strcasecmp(filename, RecourceList[i].filename) == 0) {
-            return (RecourceList[i].CustomFile ? RecourceList[i].CustomFileSize : RecourceList[i].DefaultFileSize);
-        }
-    }
-    return 0;
-}
-
-GuiImageData *Resources::GetImageData(const char *requested) {
-    if (!instance)
-        instance = new Resources;
-    std::string themed   = Theme::resourceName(requested);
-    const char *filename = themed.c_str();
-
-    std::map<std::string, std::pair<uint32_t, GuiImageData *>>::iterator itr = instance->imageDataMap.find(std::string(filename));
-    if (itr != instance->imageDataMap.end()) {
-        itr->second.first++;
-        return itr->second.second;
-    }
-
-    for (int32_t i = 0; RecourceList[i].filename != nullptr; ++i) {
-        if (strcasecmp(filename, RecourceList[i].filename) == 0) {
-            const uint8_t *buff = RecourceList[i].CustomFile ? RecourceList[i].CustomFile : RecourceList[i].DefaultFile;
-            const uint32_t size = RecourceList[i].CustomFile ? RecourceList[i].CustomFileSize : RecourceList[i].DefaultFileSize;
-
-            if (buff == nullptr)
-                return nullptr;
-
-            GuiImageData *image                                  = new GuiImageData(buff, size);
-            instance->imageDataMap[std::string(filename)].first  = 1;
-            instance->imageDataMap[std::string(filename)].second = image;
-
-            return image;
-        }
-    }
-
-    return nullptr;
+GuiImageData *Resources::GetImageData(const char *name) {
+    if (!instance) instance = new Resources;
+    return acquire(instance->imageDataMap, Theme::resourceName(name));
 }
 
 void Resources::RemoveImageData(GuiImageData *image) {
-    std::map<std::string, std::pair<uint32_t, GuiImageData *>>::iterator itr;
-
-    for (itr = instance->imageDataMap.begin(); itr != instance->imageDataMap.end(); itr++) {
-        if (itr->second.second == image) {
-            itr->second.first--;
-
-            if (itr->second.first == 0) {
-                AsyncExecutor::pushForDelete(itr->second.second);
-
-                instance->imageDataMap.erase(itr);
-            }
-            break;
-        }
-    }
+    if (instance && image) release(instance->imageDataMap, image);
 }
 
-GuiSound *Resources::GetSound(const char *filename) {
-    if (!instance)
-        instance = new Resources;
-
-    std::map<std::string, std::pair<uint32_t, GuiSound *>>::iterator itr = instance->soundDataMap.find(std::string(filename));
-    if (itr != instance->soundDataMap.end()) {
-        itr->second.first++;
-        return itr->second.second;
-    }
-
-    for (int32_t i = 0; RecourceList[i].filename != nullptr; ++i) {
-        if (strcasecmp(filename, RecourceList[i].filename) == 0) {
-            const uint8_t *buff = RecourceList[i].CustomFile ? RecourceList[i].CustomFile : RecourceList[i].DefaultFile;
-            const uint32_t size = RecourceList[i].CustomFile ? RecourceList[i].CustomFileSize : RecourceList[i].DefaultFileSize;
-
-            if (buff == nullptr)
-                return nullptr;
-
-            GuiSound *sound                                      = new GuiSound(buff, size);
-            instance->soundDataMap[std::string(filename)].first  = 1;
-            instance->soundDataMap[std::string(filename)].second = sound;
-
-            return sound;
-        }
-    }
-
-    return nullptr;
+GuiSound *Resources::GetSound(const char *name) {
+    if (!instance) instance = new Resources;
+    return acquire(instance->soundDataMap, name);
 }
 
 void Resources::RemoveSound(GuiSound *sound) {
-    std::map<std::string, std::pair<uint32_t, GuiSound *>>::iterator itr;
-
-    for (itr = instance->soundDataMap.begin(); itr != instance->soundDataMap.end(); itr++) {
-        if (itr->second.second == sound) {
-            itr->second.first--;
-
-            if (itr->second.first == 0) {
-                AsyncExecutor::pushForDelete(itr->second.second);
-                instance->soundDataMap.erase(itr);
-            }
-            break;
-        }
-    }
+    if (instance && sound) release(instance->soundDataMap, sound);
 }

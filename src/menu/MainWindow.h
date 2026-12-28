@@ -28,6 +28,7 @@
 #include "game/TitleLauncher.h"
 #include "game/Updates.h"
 #include "gui/GuiTitleBrowser.h"
+#include "utils/FrameMetrics.h"
 #include <future>
 #include <gui/Gui.h>
 #include <memory>
@@ -62,25 +63,12 @@ public:
         appendDrc(e);
     }
 
-    void insertTv(uint32_t pos, GuiElement *e) {
-        if (!e)
-            return;
-
-        removeTv(e);
-        tvElements.insert(tvElements.begin() + pos, e);
-    }
-
     void insertDrc(uint32_t pos, GuiElement *e) {
         if (!e)
             return;
 
         removeDrc(e);
         drcElements.insert(drcElements.begin() + pos, e);
-    }
-
-    void insert(uint32_t pos, GuiElement *e) {
-        insertTv(pos, e);
-        insertDrc(pos, e);
     }
 
     void removeTv(GuiElement *e) {
@@ -106,11 +94,6 @@ public:
         removeDrc(e);
     }
 
-    void removeAll() {
-        tvElements.clear();
-        drcElements.clear();
-    }
-
     void drawDrc(CVideo *video);
 
     void drawTv(CVideo *video);
@@ -119,20 +102,16 @@ public:
 
     void updateEffects();
 
-    void process();
+    void process(CVideo *video);
+    void releaseVideo();
+    bool recordFrame(uint64_t us) {
+        return frameMetrics.record(us > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(us));
+    }
 
     bool isKeyboardOpen() const;
 
     bool isInputBlocked() const {
         return launchInProgress || inputCooldown > 0;
-    }
-
-    void lockGUI() {
-        guiMutex.lock();
-    }
-
-    void unlockGUI() {
-        guiMutex.unlock();
     }
 
 private:
@@ -202,6 +181,8 @@ private:
     void confirmDeleteFolder(uint64_t folder, uint64_t neighbor);
     void requestCatalogRefresh();
     void openLibraryTools();
+    void openDiagnostics();
+    void openCoverActivity();
     void openArrange();
     using GridSnapshot = std::shared_ptr<const std::vector<uint64_t>>;
     void chooseGridPage(uint64_t folder, uint64_t id, GridSnapshot order, int32_t page = -1);
@@ -241,23 +222,15 @@ private:
     //! starts the original Wii U Menu once (needs the launchiine helper plugin to come back)
     void openOriginalMenu();
 
-    void OnLayoutSwitchClicked(GuiElement *element);
-
-    void OnLayoutSwitchEffectFinish(GuiElement *element);
-
     void OnGameListFilterButtonClicked(GuiElement *element);
 
     void OnGameTitleListChanged(GameList *list);
 
     void OnGameTitleUpdated(gameInfo *info);
 
-    void OnGameTitleAdded(gameInfo *info);
-
     int32_t width, height;
     std::vector<GuiElement *> drcElements;
     std::vector<GuiElement *> tvElements;
-
-    GuiSound *gameClickSound;
 
     MainDrcButtonsFrame *mainSwitchButtonFrame;
 
@@ -273,7 +246,6 @@ private:
     uint64_t startTitle              = 0;
     uint32_t displayOrderVersionSent = 0xFFFFFFFF;
 
-    std::recursive_mutex guiMutex;
     KeyboardHelper *keyboardInstance = nullptr;
 
     AccountSelectFrame *accountFrame = nullptr;
@@ -283,8 +255,10 @@ private:
     ListMenuFrame *listMenu = nullptr;
     //! TV: cover and description of the selected game (X puts the icon grid on the TV instead)
     class TvInfoFrame *tvInfo = nullptr;
-    bool tvInfoEnabled        = true;
-    bool reportRefresh        = false;
+    FrameMetrics frameMetrics;
+    uint64_t detailsTitle = 0;
+    bool detailsDirty     = true;
+    bool reportRefresh    = false;
     TitleCatalog catalog;
     void updateTvInfo(uint64_t titleId);
     int32_t pendingKeyboardFrames = 0; // open the keyboard after the A press is released
@@ -298,12 +272,11 @@ private:
     GuiImage *onlineBadgeImage    = nullptr;
     GuiTrigger userTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
     GuiTrigger userWpadTrigger{GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A};
-    GuiTrigger userXTrigger{GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_X, true};
 
     //! Like the Wii U Menu: X (or the button) puts the icon grid on the TV and the game info on
     //! the GamePad, for playing without looking at the GamePad. Remembered on the SD card.
     bool gridOnTv = false;
-    void setGridOnTv(bool onTv);
+    void setGridOnTv(bool onTv, bool remember = true);
     void loadScreenSettings();
     void saveScreenSettings();
     void setupSwapButton();
@@ -327,7 +300,6 @@ private:
     int32_t lastWpadChannel = -1;
     void setBadgeController(bool wiiRemote);
     GuiFrame *makeBadge(GuiImage *&image, GuiText *&text, int32_t alignment, float x, float y);
-    std::vector<GuiFrame *> badgeFrames;
     GuiTrigger swapTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
     bool launchInProgress  = false;
     uint32_t inputCooldown = 0;

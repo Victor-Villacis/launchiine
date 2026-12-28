@@ -8,7 +8,7 @@
 
 class GuiTitleBrowser : public GuiFrame {
 public:
-    GuiTitleBrowser(int32_t w, int32_t h, uint64_t GameIndex) : GuiFrame(w, h) {}
+    GuiTitleBrowser(int32_t w, int32_t h) : GuiFrame(w, h) {}
 
     virtual ~GuiTitleBrowser() {}
 

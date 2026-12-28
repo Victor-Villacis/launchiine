@@ -74,6 +74,48 @@ namespace {
         return "<game name=\"fixture\"><id>" + id + "</id><locale lang=\"EN\"><title>" + title + "</title><synopsis>One&#10;Two</synopsis></locale></game>";
     }
 
+    void exerciseStreaming() {
+        // Stored ZIP members use the same bounded callback and cancellation
+        // contract as deflated ones. Force a record across a block boundary.
+        const auto xml = std::string(128 * 1024 - 1, ' ') + game("ABCE01", "Sky");
+        std::string stored(30, 0);
+        auto write32 = [&](size_t offset, uint32_t value) {
+            for (size_t i = 0; i < 4; ++i) {
+                stored[offset + i] = (char) (value >> (8 * i));
+            }
+        };
+        write32(0, 0x04034b50);
+        write32(14, crc32(0, (const Bytef *) xml.data(), xml.size()));
+        write32(18, xml.size());
+        write32(22, xml.size());
+        stored += xml;
+        size_t blocks = 0;
+        assert(!CatalogArchive::read(stored, [&](const char *, size_t n) {
+            assert(n == 128 * 1024);
+            ++blocks;
+            return true;
+        }, [&] { return blocks != 0; }));
+        assert(blocks == 1);
+
+        // Both archive formats must report the same single valid record.
+        for (auto &zip : {stored, archive(xml, true)}) {
+            size_t seen = 0;
+            assert(forEachGameInZip(zip, [&](const auto &, const auto &id) {
+                assert(id == "ABCE01");
+                ++seen;
+            }));
+            assert(seen == 1);
+        }
+        size_t count = 0;
+        auto pair = archive(game("AAAE01", "A") + game("BBBE01", "B"));
+        assert(!forEachGameInZip(pair, [&](const auto &, const auto &) {
+            ++count;
+            stopRequested = true;
+        }));
+        stopRequested = false;
+        assert(count == 1 && GameDb::metrics().failures == 0);
+    }
+
     void exerciseCoverQueue() {
         using State = GameDb::CoverState;
         CoverQueue queue;
@@ -95,6 +137,11 @@ namespace {
         queue.publish("near", nullptr);
         assert(queue.takeNext() == "last");
         queue.publish("last", image);
+        assert(queue.takeNext().empty());
+
+        // A ready selection replaces a pending one without stale network I/O.
+        assert(queue.request("obsolete", out).state == State::Pending);
+        assert(queue.request("last", out).state == State::Ready);
         assert(queue.takeNext().empty());
 
         // A changed catalog match invalidates both positive and negative hits.
@@ -206,7 +253,11 @@ namespace {
         assert(Fixture::read(coverFile("wii-GABE01")).size() == 10);
         assert(!requestCover("FOXE01"));
         assert(Fixture::read(MISSING_COVERS_FILE).find("FOXE01 ") != std::string::npos);
+        auto firstTotals = GameDb::metrics();
+        assert(firstTotals.memoryHits == 2 && firstTotals.diskHits == 0 && firstTotals.downloads == 2);
+        assert(firstTotals.requests == Fixture::requests && firstTotals.failures == 0); // expected cover 404s
         GameDb::stop();
+        assert(GameDb::metrics().requests == 0 && GameDb::metrics().downloads == 0);
 
         // Remove the catalogs and HTTP responses. Known metadata, valid art
         // and recent misses should all survive a normal restart offline.
@@ -220,6 +271,8 @@ namespace {
         assert(requestCover("SKYEAA"));
         assert(!requestCover("FOXE01"));
         assert(Fixture::requests == previous);
+        auto offline = GameDb::metrics();
+        assert(offline.diskHits == 1 && offline.memoryHits == 1 && offline.downloads == 0 && offline.requests == 0);
 
         // An explicit refresh bypasses the per-title miss cooldown. A
         // corrupt replacement must neither publish new matches nor erase old ones.
@@ -229,6 +282,17 @@ namespace {
         assert(!GameDb::get("LOST01", ignored));
         assert(GameDb::lookupIncomplete() && GameDb::hasInfo("FOXE01"));
         assert(details("FOXE01").title == "Red Fox");
+        assert(GameDb::metrics().failures == 1);
+        // Good CRC, but an empty or unfinished catalog must not count as
+        // a successful lookup, erase a valid result or publish a partial match.
+        auto cacheBefore = Fixture::read(CACHE_FILE);
+        for (const auto &bad : {game("?", "Bogus"), base + extra + "<game name=\"unfinished\">"}) {
+            Fixture::write(MANUAL_ZIP, archive(bad));
+            refreshGames(all, true);
+            assert(!GameDb::hasInfo("LOST01") && GameDb::lookupIncomplete());
+            assert(Fixture::read(CACHE_FILE) == cacheBefore);
+        }
+        assert(GameDb::metrics().failures == 3);
         Fixture::write(MANUAL_ZIP, archive(base + extra));
         Fixture::write(MANUAL_WII_ZIP, archive(wii, true));
         Fixture::write(art + "FOXE01.jpg", "red");
@@ -277,6 +341,25 @@ namespace {
         refreshGames(all);
         assert(details("SKYEAA").title == "Sky Drift 2");
         GameDb::stop();
+        // No successful network session may leak through stop or a failed
+        // connect. A manual refresh must allow recovery in the same session.
+        assert(Fixture::sessions == 0);
+        Fixture::initFails = true;
+        refreshGames(all, true);
+        assert(GameDb::lookupIncomplete() && GameDb::metrics().failures == 1);
+        assert(Fixture::sessions == 0 && GameDb::metrics().requests == 0);
+        Fixture::initFails = false;
+        Fixture::offline = true;
+        refreshGames(all, true);
+        assert(GameDb::lookupIncomplete() && GameDb::metrics().failures == 2);
+        assert(Fixture::sessions == 0 && GameDb::metrics().requests == 0);
+        Fixture::offline = false;
+        Fixture::write(db, archive(base + extra));
+        refreshGames(all, true);
+        assert(!GameDb::lookupIncomplete() && Fixture::sessions == 1);
+        assert(GameDb::metrics().requests > 0 && GameDb::metrics().failures == 2);
+        GameDb::stop();
+        assert(Fixture::sessions == 0);
         std::cout << "GameTDB worker PASS\n";
     }
 
@@ -332,6 +415,7 @@ int main(int argc, char **argv) {
     if (argc != 1) {
         return 2;
     }
+    exerciseStreaming();
     exerciseCoverQueue();
     exerciseCoverFiles();
     exerciseWorker();

@@ -259,51 +259,85 @@ namespace GameDbMatch {
                                        : 0;
     }
 
-    inline void parseDatabase(const std::string &xml, const std::set<std::string> &ids, const std::string &lang,
-                              const std::map<std::string, std::string> &titles, std::map<std::string, GameDb::Info> &out) {
-        std::multimap<std::string, std::string> shortIds, byName;
-        for (const auto &id : ids) {
-            if (validId(id)) {
-                shortIds.emplace(id.substr(0, 4), id);
+    // Retain only the unfinished record between archive chunks. Both catalogs
+    // must include at least one valid game before misses can be cached.
+    class RecordStream {
+    public:
+        template<class OnGame, class Cancelled>
+        bool feed(const char *data, size_t len, OnGame onGame, Cancelled cancelled) {
+            pending.append(data, len);
+            size_t pos = 0;
+            while (!cancelled()) {
+                size_t start = pending.find("<game ", pos);
+                if (start == std::string::npos) {
+                    // A split opening tag can leave up to five bytes in this block.
+                    pending.erase(0, std::max(pos, pending.size() > 5 ? pending.size() - 5 : 0));
+                    return true;
+                }
+                size_t end = pending.find("</game>", start);
+                if (end == std::string::npos) {
+                    pending.erase(0, start);
+                    return pending.size() <= MAX_RECORD;
+                }
+                // A truncated record must not inherit fields from the next game.
+                start = pending.rfind("<game ", end);
+                if (end - start > MAX_RECORD) {
+                    return false;
+                }
+                auto game = pending.substr(start, end - start);
+                auto id   = tagText(game, "id");
+                if (validId(id)) {
+                    onGame(game, id);
+                    ++games;
+                }
+                pos = end + 7;
             }
-            auto title = titles.find(id);
-            if (lang == "EN" && title != titles.end()) {
-                std::string normalized = normalizeName(title->second);
-                if (normalized.size() >= 4) {
-                    byName.emplace(normalized, id);
+            return false;
+        }
+
+        bool complete() const {
+            return games != 0 && pending.find("<game ") == std::string::npos;
+        }
+
+    private:
+        static constexpr size_t MAX_RECORD = 1024 * 1024;
+        std::string pending;
+        size_t games = 0;
+    };
+
+    // Keep the lookup indices and winner rankings across all archive chunks.
+    class Matcher {
+    public:
+        Matcher(const std::set<std::string> &ids, const std::string &lang,
+                const std::map<std::string, std::string> &titles, std::map<std::string, GameDb::Info> &out)
+            : ids(ids), titles(titles), out(out), localeTag("<locale lang=\"" + lang + "\">"), english(lang == "EN") {
+            for (const auto &id : ids) {
+                if (validId(id)) {
+                    shortIds.emplace(id.substr(0, 4), id);
+                }
+                auto title = titles.find(id);
+                if (english && title != titles.end()) {
+                    std::string normalized = normalizeName(title->second);
+                    if (normalized.size() >= 4) {
+                        byName.emplace(normalized, id);
+                    }
                 }
             }
         }
 
-        // Prefer the exact product code, then the four-character eShop code,
-        // then a title match. Catalog order must not change the winner.
-        constexpr int SHORT_CODE = 5; // region scores occupy 1..4
-        constexpr int FULL_CODE  = 6;
-        std::map<std::string, int> best;
-        std::string localeTag = "<locale lang=\"" + lang + "\">";
-        size_t pos            = 0;
-        while ((pos = xml.find("<game ", pos)) != std::string::npos) {
-            size_t end = xml.find("</game>", pos);
-            if (end == std::string::npos) {
-                break;
-            }
-            std::string game = xml.substr(pos, end - pos);
-            pos              = end + 7;
-            // If a record is truncated, avoid combining its ID with the
-            // following game's name, description or release year.
-            game.erase(0, game.rfind("<game "));
-            std::string tdbId = tagText(game, "id");
-            if (!validId(tdbId)) {
-                continue;
-            }
-            std::string name = lang == "EN" ? localizedText(game, localeTag, "title") : "";
-            auto consider    = [&](const std::string &key, int priority) {
+        void add(const std::string &game, const std::string &tdbId) {
+            // Prefer the exact product code, then the four-character eShop code,
+            // then a title match. Catalog order must not change the winner.
+            constexpr int SHORT_CODE = 5; // region scores occupy 1..4
+            constexpr int FULL_CODE  = 6;
+            std::string name         = english ? localizedText(game, localeTag, "title") : "";
+            auto consider            = [&](const std::string &key, int priority) {
                 int &current = best[key];
                 if (priority < current || (priority == current && tdbId >= out.at(key).tdbId)) {
                     return;
                 }
                 auto title = titles.find(key);
-                if (lang == "EN" && priority >= SHORT_CODE && title != titles.end() && !namesFit(title->second, name)) {
+                if (english && priority >= SHORT_CODE && title != titles.end() && !namesFit(title->second, name)) {
                     return;
                 }
                 GameDb::Info info = readGame(game, localeTag);
@@ -327,5 +361,14 @@ namespace GameDbMatch {
                 }
             }
         }
-    }
+
+    private:
+        const std::set<std::string> &ids;
+        const std::map<std::string, std::string> &titles;
+        std::map<std::string, GameDb::Info> &out;
+        std::string localeTag;
+        bool english;
+        std::multimap<std::string, std::string> shortIds, byName;
+        std::map<std::string, int> best;
+    };
 } // namespace GameDbMatch

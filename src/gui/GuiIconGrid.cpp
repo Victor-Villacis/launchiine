@@ -14,7 +14,6 @@
  * You should have received a copy of the GNU General Public License
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  ****************************************************************************/
-#include "Application.h"
 #include "common/common.h"
 #include "game/Folders.h"
 #include "game/GridOrder.h"
@@ -22,6 +21,7 @@
 #include "game/Theme.h"
 #include "game/Updates.h"
 #include "gui/GameIcon.h"
+#include "resources/Resources.h"
 #include "utils/logger.h"
 #include <algorithm>
 #include <coreinit/cache.h>
@@ -31,9 +31,9 @@
 #include <map>
 #include <set>
 
-GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex, bool sortByName)
-    : GuiTitleBrowser(w, h, GameIndex),
-      particleBgImage(w, h, 50, 60.0f, 90.0f, 0.6f, 1.0f), folderTint(w, h, (GX2Color){0, 0, 0, 255}), buttonClickSound(Resources::GetSound("button_click.mp3")), gameTitle((char *) nullptr, 52, Theme::textStrong()), updateNotice((char *) nullptr, 26, Theme::updateText()), bubbleText((char *) nullptr, 34, Theme::text()), folderBarText((char *) nullptr, 30, Theme::text()),
+GuiIconGrid::GuiIconGrid(int32_t w, int32_t h, uint64_t GameIndex)
+    : GuiTitleBrowser(w, h),
+      particleBgImage(w, h, 50, 60.0f, 90.0f, 0.6f, 1.0f), folderTint(w, h, (GX2Color){0, 0, 0, 255}), gameTitle((char *) nullptr, 52, Theme::textStrong()), updateNotice((char *) nullptr, 26, Theme::updateText()), bubbleText((char *) nullptr, 34, Theme::text()), folderBarText((char *) nullptr, 30, Theme::text()),
       touchTrigger(GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH),
       wpadTouchTrigger(GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A),
       leftTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_LEFT | GuiTrigger::STICK_L_LEFT, true),
@@ -691,10 +691,7 @@ void GuiIconGrid::OnGameTitleAdded(gameInfo *info) {
         imageData = info->imageData;
     }
     GameIcon *image = new GameIcon(imageData);
-    image->setRenderReflection(false);
-    image->setStrokeRender(false);
     image->setSelected(info->titleId == selectedGame);
-    image->setRenderIconLast(true);
 
     GuiButton *button = new GuiButton(noIcon.getWidth(), noIcon.getHeight());
     button->setImage(image);
@@ -818,7 +815,9 @@ void GuiIconGrid::process() {
     }
 
     //! same spot as the messages, which win
-    bool showNotice = Updates::hasUpdate(selectedGame) && !messageShown && !inFolder;
+    // Badges already reflect this generation. Avoid a second mutex lookup every frame.
+    auto selected   = gameInfoContainers.find(selectedGame);
+    bool showNotice = !messageShown && !inFolder && selected != gameInfoContainers.end() && selected->second->badge;
     if (showNotice != noticeShown) {
         noticeShown = showNotice;
         updateNotice.setText(showNotice ? "Update available" : "");

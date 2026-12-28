@@ -1,223 +1,156 @@
-## Launchiine (community continuation, v0.4 beta)
+# Launchiine for Wii U
 
-A Wii U Menu replacement for [Aroma](https://aroma.foryour.cafe/), based on [launchiine by Maschell](https://github.com/wiiu-env/launchiine).
-This branch builds on the community continuation by vbarros22, who directed the upstream work with Claude by Anthropic.
+[![Build](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml/badge.svg?branch=master)](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml) · [Build downloads](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml) · [Console test plan](docs/usb-startup.md) · [Development guide](docs/architecture.md)
 
-> **Unreleased test branch.** The [upstream v0.4 beta](https://github.com/vbarros22/launchiine) was tested on hardware. This fork's USB, picker, catalog and launch changes have passed host tests and still need physical console testing. Read the [test and recovery plan](docs/usb-startup.md) before a trial.
+Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is running. Browse a large library on the GamePad or TV, search across folders, and see the selected game's cover and details on the other screen. Its own 15-icon pages let you browse past the original menu's 300-icon cutoff. Switching back leaves the original menu and its limit in place.
 
-### Choose your theme
-
-Open **ZL → Themes**. On a Wii Remote, press **B** on the main grid. The active theme is marked. Choose **Light**, **Dark**, **Midnight** or **Retro 90s** to preview the grid. The two illustrated themes also offer **Preview game details**. Back returns to the picker without saving. **Apply and restart menu** saves the selection and reloads Launchiine on both screens. You can switch back the same way.
+**Beta for hardware testing.** Host tests exercise navigation through 700 simulated entries and launch decisions around the 300-title boundary. This fork still needs testing on a physical Wii U. Start with your existing library and a known-working game. Listing a title cannot establish that it will launch, repair damaged data or restore a missing purchase authorization.
 
 | Midnight | Retro 90s |
 | --- | --- |
-| ![Midnight sample grid](docs/themes/midnight.png) | ![Retro 90s sample grid](docs/themes/retro90s.png) |
-| ![Midnight sample details](docs/themes/midnight-details.png) | ![Retro 90s sample details](docs/themes/retro90s-details.png) |
-| An aurora over a mountain lake with cyan highlights and glass tiles. | A sunset skyline, neon grid, striped panels and yellow selection brackets. |
+| ![Midnight grid above a mountain lake](docs/themes/midnight.png) | ![Retro 90s grid against a neon skyline](docs/themes/retro90s.png) |
+| ![Midnight game detail preview](docs/themes/midnight-details.png) | ![Retro 90s game detail preview](docs/themes/retro90s-details.png) |
 
-These are design previews with original sample icons and a fictional game. Your installed icons and covers remain in use. The artwork ships inside `men.rpx`. Switching needs no downloads or extra theme files and affects Launchiine only.
+These design previews use sample icons and a fictional game. Launchiine displays your installed icons and available covers. [Light](docs/screenshots/grid-light.png) and [Dark](docs/screenshots/grid-dark.png) are also included.
 
-The designs take inspiration from the LaunchBox community's [Pulse](https://forums.launchbox-app.com/files/file/2978-pulse/) and [New Retro Big Box](https://forums.launchbox-app.com/files/file/224-new-retro-big-box/). All new artwork is drawn from [original vector sources](tools/themes).
+[Install](#install-a-test-build) · [Controls](#controls) · [Covers](#covers-and-offline-use) · [Diagnostics](#read-the-diagnostics) · [Rollback](#return-to-the-original-menu) · [Build](#build-and-test)
 
-### What's new in this branch
+## Install a test build
 
-- **See where a game lives.** The information panel shows USB, Console or SD when known. Open ZL for the current game and USB counts. Games and demos count toward this total. System apps, Aroma homebrew, updates and DLC are excluded.
-- **Find a game from anywhere.** Press + to search across folders by short or long name, four-character product code or a full 16-digit title ID. The search bar shows your position and the number of matches. Press B to return to the previous view.
-- **Catch late USB titles.** New arrivals get their own metadata pass. Installed updates from later scans also refresh the badges. The grid keeps the selected title in view as search results change.
-- **Refresh details.** **ZL → Library and layout** shows the GameTDB match count. Choose **Refresh GameTDB** to recheck the current library and retry missing covers. Covers load on demand as you browse. A match counts a catalog entry even when no cover exists.
-- **Recover from launch errors.** A failed title lookup or homebrew check leaves browsing and background loading available. A failed user switch lets you choose again. The original menu helper preserves a pending restore if the rename fails.
+Use a Wii U that already boots a current Aroma setup, a writable SD card and a computer that can read the card for recovery. Use a 2024 or newer Aroma environment for its external storage and Quick Start support. The [Homebrew on Menu plugin](https://github.com/wiiu-env/homebrew_on_menu_plugin) supplies compatible `.wuhb` and `.rpx` apps from `sd:/wiiu/apps/`.
 
-### Using the new ZL menu
+1. Check that your USB games appear in the original menu. Keep the drive attached and powered. Fully shut down the console before handling the SD card.
+2. Choose a successful **Build** for the commit you want in [GitHub Actions](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml). Download and extract **both** artifacts from the same run.
+3. Inspect the destinations below. Preserve any existing menu and helper on the computer first. If you find `men.rpx.launchiine-off` or `wiiu/launchiine/restore-men.txt`, stop and check [recovery](#return-to-the-original-menu) before replacing anything.
+4. Copy the extracted files to their exact destinations. Leave `sd:/wiiu/launchiine/` in place to retain your preferences and caches.
+5. Safely eject the card, insert it in the console and start Aroma as usual. Launchiine should open in place of the original menu.
 
-The Wii Remote opens the same menu with **B** on the main grid. In long dialogs, use **Next** and **Previous** with a controller, touch or pointer. Back cancels the current step.
-
-| Goal | What to do |
+| Build artifact | File on the SD card |
 | --- | --- |
-| Move a game or folder | Highlight it outside search. Open **Library and layout → Arrange icons → Move selected icon**. Choose a page if needed, then a position. Other icons shift. If the list changes while you choose, try again. |
-| Group by storage | Turn on **Group games by storage** under **Arrange icons**. USB and console games with known locations get folders. Manual moves take priority. New games follow saved positions in alphabetical order. Search still crosses folders. |
-| Undo a layout | **Reset order here** clears the saved order of the current folder or main grid, including absent titles. It preserves folder membership. **Turn off storage groups** is separate. |
-| Check the drive | **Library and layout → USB status → Show latest scan** reads the latest background result. A device can appear before its mount path or games. A listed mount cannot guarantee that a specific game is readable. |
-| Check game patches | **Game updates → Check now** refreshes the version list. Choose **Show results** while a check is running. **Review games** shows each possible update and compares patch versions. A late scan can change the result. |
-| Open a system app | **System apps** links to System Settings, the system controller pairing screen and supported regional applets detected on the console. Network services may be unavailable. |
-| Manage users | **Users** shows the current and default users. Switch an existing user here. **Add a user** and **Change default user** explain the next step and offer a handoff to the original menu. |
+| `men-rpx` | `sd:/wiiu/environments/aroma/men.rpx` |
+| `launchiine-helper-plugin` | `sd:/wiiu/environments/aroma/plugins/launchiine_helper.wps` |
 
-**Launch retries.** Wii Virtual Console and Wii-mode GameCube injects use the same launch decision for the display question and system request. Only titles reporting GamePad controller support get that option. If the storage record changes or the launcher cannot read reliable metadata, retry from the error dialog. It includes the title ID and storage when known. An OS error after handoff is outside this check. This change cannot repair accounts, licenses, missing content or broken injects.
+A packaged beta ZIP may already contain these paths under `wiiu/`. Check the contents first to avoid a nested `wiiu/wiiu/` folder. Keep the matching helper enabled for the original-menu shortcut.
 
-**Updates and users.** An online version list can be reused for six hours. A failed check is labeled even if a previous list is available. “No patch seen” means the scan has not reported a separate update for that game. An empty result only covers the titles discovered and matched so far. For a game you want to update, open the **Original Wii U Menu** and start that game online if it is visible there. The system handles any offered update. **Download Management** opens the system queue. It does not enqueue the selected game. An icon outside the original menu's capacity may be inaccessible there. The launcher never installs content, creates a profile or writes the console's default user.
+## First five minutes
 
-Nintendo provides [an example of the game update flow](https://en-americas-support.nintendo.com/app/answers/detail/a_id/10625/~/how-to-update-mario-kart-8), [local user setup](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1716/p/603) and [default user settings](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1093/p/603/c/737).
+1. Press **ZL**. The heading counts games and demos, including how many are on USB. System apps, homebrew, updates and DLC are excluded. With a Wii Remote, press **B** on the main grid.
+2. Open **Library and layout → USB status**. The loader scans immediately and checks again for up to three minutes. **Show latest scan** updates the displayed numbers. Late arrivals appear while you browse.
+3. Find a known-working USB game. Press **X** to swap screens, check its cover, launch it, then use HOME to return. Repeat after the last scan. Keep your existing game count unchanged for this first check.
+4. Try **ZL → Themes** and **ZL → Original Wii U Menu**. Confirm Launchiine returns on the following menu start. Use the [full test plan](docs/usb-startup.md#console-checks-before-release) for cold starts, Wii-mode titles, larger libraries and recovery.
 
-### Upstream screenshots
-| | |
-|:---:|:---:|
-| ![Icon grid, light theme](docs/screenshots/grid-light.png)<br>Icon grid on the GamePad (light theme) | ![Icon grid, dark theme](docs/screenshots/grid-dark.png)<br>Dark theme, grid on the TV |
-| ![Game info with cover](docs/screenshots/tv-info.png)<br>Game info and cover from GameTDB | ![Wii Remote pointer](docs/screenshots/tv-grid-pointer.png)<br>Grid on the TV with the Wii Remote pointer |
-| ![Folder](docs/screenshots/folder.png)<br>Folder with its bar, back tab and wrench | ![Search](docs/screenshots/search.png)<br>Search results with the searched words |
-| ![ZL menu](docs/screenshots/menu.png)<br>ZL menu: System Settings, original Wii U Menu, theme | ![GameCube inject](docs/screenshots/inject-info.png)<br>Wii / GameCube injects get covers too |
+## Controls
 
-### What changed compared to the original
-**Tries to look like the Wii U Menu** (all graphics are new drawings, no Nintendo files are included)
-- **Alphabetical order** by full name, system apps first.
-- **Four built-in themes.** The [theme picker](#choose-your-theme) previews each look and remembers the selection in `theme.txt`.
-- **Every controller:** GamePad (buttons and touch), Wii U Pro Controller, Classic Controller and Wii Remote (with or without Nunchuk, pointer on the TV) – they control the grid wherever it is. The keyboard (search, folder names) works with them too. See [Controls](#controls).
-- **Startup cache.** Names and icons are cached on the SD card. Late USB titles appear as the system reports them.
-- Folders with a grid icon and their name, a colored background inside, name bar, folder settings (wrench) and back tab.
-- **Folders:** fixed *System* and *Homebrew* folders plus your own folders (create, move titles, rename, delete, change color).
-- **Game update notice:** titles with a newer update on Nintendo's servers get an orange badge and *Update available*.
-- **Games start with their own intro** (boot image and sound), like in the Wii U Menu.
-- Glass tiles, cyan selection with a *Start* band, name bubble over the selected icon; dialogs with a white panel, dark header and glossy buttons.
-- **Homebrew:** `.rpx` / `.wuhb` apps from `sd:/wiiu/apps` show up and start like in the original menu
-  (needs the [homebrew_on_menu](https://github.com/wiiu-env/homebrew_on_menu_plugin) plugin, included in Aroma).
-- **Menu sounds** (own ones, each replaceable) and your own background music – see [Music and sounds](#music-and-sounds).
-- Names follow the console language.
-- **Search** (+ button): matches words in the short and the full name, ignores case, accents and punctuation,
-  also finds titles inside folders. A bar at the bottom shows the searched words, B or the back tab leaves the search.
-- **Stability:** fixed the random freezes and crashes (threading in the icon loader, GPU commands sent from a second thread,
-  GUI objects deleted on another thread, file reads overwriting neighbouring memory, a hang on exit).
-- **Switch screens** (X or the button top right), like the Wii U Menu: the icon grid on the TV and the game info
-  on the GamePad, for playing with a Pro Controller or Wii Remote. The choice is remembered.
-- The menu opens on the last started title (inside its folder if needed).
-- The TV is rendered at the console resolution (1080p when set).
-- The user's Mii in the top left corner: tap it or press - to switch users; without a default account launchiine asks at boot.
-- **TV view:** the selected game's cover, publisher, year, genre, players and official description
-  from [GameTDB](https://www.gametdb.com) (console language, English where there is no translation).
-  Downloaded once and kept on the SD card.
-  Homebrew, system apps and games without a cover show their icon.
-- **Wii and GameCube games:** Wii and GameCube injects get high quality covers and info from GameTDB, found by their name.
-- **Your own font:** a `font.ttf` on the SD card replaces the built-in font – see [Your own font](#your-own-font).
-- ZL includes the **original Wii U Menu** and theme selection.
-  The original menu needs the included `launchiine_helper.wps` plugin (in `wiiu/environments/aroma/plugins/`):
-  launchiine steps aside for one start of the menu and the plugin brings it back right after,
-  so the next time the menu starts it is launchiine again.
+| Action | GamePad, Wii U Pro or Classic Controller | Wii Remote |
+| --- | --- | --- |
+| Select | D-pad, left stick or GamePad touch | D-pad, Nunchuk stick or TV pointer |
+| Start game or open folder | A or tap the selected icon | A |
+| Back, leave search or cancel | B or the back tab | B |
+| Open Launchiine settings | ZL | B on the main grid |
+| Previous or next page | L or R | − or + |
+| Move a title or edit a folder | Y | 2 |
+| Swap grid and details | X or the GamePad corner button | 1 |
+| Search | + | Use the GamePad or another supported controller |
+| Switch user | − or tap the Mii | B on the main grid → Users |
+| System HOME Menu | HOME | HOME |
 
-### Installation
-1. For this branch, use the paired menu and helper artifacts from the same successful Build run. The upstream Releases page contains earlier code.
-2. Extract `launchiine-<version>.zip` to the root of the SD card, or copy `men.rpx` to `sd:/wiiu/environments/aroma/men.rpx`
-   and `launchiine_helper.wps` to `sd:/wiiu/environments/aroma/plugins/`.
-3. Start the console as usual; launchiine shows up instead of the Wii U Menu.
+When a Wii Remote points at the TV while it shows details, pressing A first brings the grid to the TV. In a dialog, point at the desired row. Use **Next** and **Previous** for long lists.
 
-Use a 2024 or newer Aroma: the GamePad's Quick Start Menu and external storage are handled by Aroma's
-[AutobootModule](https://github.com/wiiu-env/AutobootModule), and older versions had problems with the Quick Start Menu.
+## Organize and launch games
 
-Development builds of every commit are available as the `men-rpx` artifact in the Actions tab.
+- **Search** across folders by short or long name, four-character product code or full 16-digit title ID. Search ignores case, punctuation and common Latin accents. B closes the search. [Search example](docs/screenshots/search.png)
+- **Folders** include System and Homebrew. Press Y on a title to move it or create a folder. Press Y on a folder to change its color or manage a custom folder. Deleting a custom folder returns its games to the main grid. [Folder example](docs/screenshots/folder.png)
+- **Position an icon** outside search with **ZL → Library and layout → Arrange icons → Move selected icon**. Choose a page and position. Other icons shift to make room. If the library changes during the move, choose again. **Reset order here** clears that view's saved positions, including temporarily absent titles.
+- **Group games by storage** in **Arrange icons** creates USB and console groups for known locations. Manual moves take precedence. Turning groups off keeps those moves. Layout preferences are shared across users on the same SD card.
+- **Wii and GameCube injects** appear as installed Wii U titles. Wii-mode titles can offer TV only, TV and GamePad, or GamePad screen only. Using the GamePad as a controller also requires support reported by the title. The last choice is remembered per game. The launcher rechecks the title before applying it. This feature does not load loose Wii or GameCube disc images.
+- **Launch errors** detected before handoff offer a retry and relevant storage or menu options. If the system rejects a title after handoff, compare it in the original menu under the same user and record the exact error.
 
-To go back to the original menu, delete (or rename) `men.rpx`.
+## Themes, users and system tools
 
-### Upstream hardware testing
-- Wii U with the latest system update, latest Aroma (November 2026), games on internal memory and USB.
-- Up to three user accounts, and by testers with more than 300 titles.
-- Works together with [Pretendo Network](https://pretendo.network) / Inkay.
+**ZL → Themes** marks the active theme. Preview the grid in Light, Dark, Midnight or Retro 90s. The illustrated themes also offer **Preview game details**. Choose **Apply and restart menu** to save and reload both screens. Back cancels. Artwork is embedded in the menu. You can switch back at any time.
 
-### Controls
-There are no button hints on screen, like in the Wii U Menu – only the switch button shows its button (X, or 1 when a Wii Remote was used last).
+| ZL menu | What it does |
+| --- | --- |
+| Game updates | Compares separate installed patch versions with Nintendo's regional version list. Look for the source and age of the list. **Check now** bypasses the six-hour cache. **Review games** compares versions. An offline or incomplete list can miss updates. Use the original menu for installation. |
+| System apps | Opens System Settings, controller pairing and detected applets such as Download Management. Availability varies by region and service. |
+| Users | Shows the current and default users and switches between existing users. With no default, the picker normally appears once per boot. Account creation and default changes use the original menu. |
+| Original Wii U Menu | Requests a one-time return using the matching helper. See [recovery](#return-to-the-original-menu). |
 
-| GamePad / Pro Controller / Classic Controller | Wii Remote | Action |
-|---|---|---|
-| D-pad / left stick / touch | D-pad / Nunchuk stick / pointer | Select |
-| A (or tap the selected icon) | A | Start the title / open the folder |
-| B (or the back tab) | B | Leave the folder or the search / close a dialog |
-| Y | 2 | Move the selected title (to a folder, the main grid or a new folder); on a folder: folder settings |
-| X (or the button top right) | 1 | Switch screens: icon grid on the TV, game info on the GamePad (remembered) |
-| L / R | - / + | Previous / next page |
-| + | – | Search (empty search shows everything again) |
-| - (or tap the Mii) | – | Choose the user |
-| ZL | B (on the main grid) | Library and layout, game updates, system apps, users, original Wii U Menu and Themes |
-| HOME | HOME | Wii U HOME Menu (from the system, e.g. to pair controllers) |
+## Covers and offline use
 
-**Pairing new controllers** (Wii Remote, Pro Controller) is available through **ZL → System apps → Pair controllers**. You can also press HOME to open the Wii U HOME Menu, choose *Controller Settings* → *Pair* and press the SYNC button on the controller, like on the original menu. Launchiine has no pairing screen of its own.
+Launchiine reads cached details first. The GameTDB worker prioritizes the selected cover, then the current and adjacent pages. It keeps up to 48 decoded covers in memory. Missing artwork falls back to the title icon. Name matching for injects can be approximate. [Game details example](docs/screenshots/tv-info.png)
 
-Wii games (Wii Virtual Console and injects) ask for the display option before they start, like in the Wii U Menu: GamePad as a controller, TV only, TV and GamePad, or GamePad only. The last choice of every game is remembered.
+**ZL → Library and layout → Refresh GameTDB** retries missing matches and artwork. The fraction counts metadata matches among titles ready for lookup. Cover loading can continue after the lookup finishes. Confirmed misses are normally retried after a week.
 
-### Music and sounds
-- **Music:** put your own `music.ogg`, `music.mp3` or `music.wav` in `sd:/wiiu/launchiine/` (if there are several, they are tried in that order). It loops while the menu is open. At most 5 MB (bigger files are ignored); `.ogg` is the lightest to play.
-- **Sounds:** the built-in sounds are own, synthesized ones. Any of them can be replaced with a file in `sd:/wiiu/launchiine/sounds/` (`.mp3` or `.ogg`, at most 2 MB each; `.wav` and sounds shorter than about half a second may only play once – add some silence at the end):
+To preload a compatible cache, place `gamedb8.txt` and the `covers/` directory directly under `sd:/wiiu/launchiine/`. Keep the original filenames and the `LCV1` format. Ordinary JPEG or PNG files cannot be renamed to `.lcv`. Optional local [Wii U](https://www.gametdb.com/wiiutdb.zip?LANG=EN) and [Wii/GameCube](https://www.gametdb.com/wiitdb.zip?LANG=EN&FALLBACK=TRUE&WIIWARE=TRUE&GAMECUBE=TRUE) catalog ZIPs supply metadata only. Local archives take priority even during refresh. Replace a stale or damaged archive before trying again.
 
-| File | Plays when |
-|---|---|
-| `select` | the selection moves |
-| `page` | the page changes |
-| `folder` | a folder opens |
-| `back` | a folder closes / a dialog is cancelled |
-| `launch` | a title is started |
-| `menu` | a dialog opens |
-| `open` | a dialog option is chosen |
-| `error` | something didn't work |
+**Network behavior.** Missing data can trigger HTTP requests to GameTDB, including cover IDs. The separate patch checker contacts Nintendo's version service. Preloading artwork alone does not disable networking. Diagnostics add no analytics service. The normal logger may broadcast diagnostic messages on the local network.
 
-- **Games:** like the Wii U Menu, a game starts with its own boot image and boot sound.
+## Read the diagnostics
 
-### Your own font
-Put a `font.ttf` (or `font.otf` / `font.ttc`) in `sd:/wiiu/launchiine/` and restart the menu. It must have at least the Latin letters and digits, otherwise (or if the file is broken) the built-in font is used. Letters missing in your font are left out of names, so use a font that covers the languages of your game names. At most 32 MB. The font's kerning is not used (the GUI library wraps long texts wrongly with it), so letters are spaced a little wider than in other programs.
+Open **ZL → Library and layout → Diagnostics**. Each view is a snapshot. Choose **Refresh snapshot** to update the numbers without requesting another download or drive scan.
 
-### Files on the SD card
-Launchiine stores settings and cached data in `sd:/wiiu/launchiine/`. Preserve folder preferences and any pending restore marker.
-- `names.txt` – cached title names (rebuilt automatically)
-- `icons.bin` – cached icons (rebuilt automatically)
-- `updates.txt` – latest update versions from the last check
-- `lastTitle.txt` – last started title
-- `wiidisplay.txt` – last display option of every Wii game
-- `screens.txt` – screen layout (X choice)
-- `grid-order.txt` – icon positions for each folder and optional storage grouping. The launcher verifies `grid-order.tmp` before replacing its file and can recover a pending swap from `grid-order.prev`.
-- `folders.txt` – your folders, their colors and which titles were moved
-- `accountChosen.txt` – remembers that the user was already chosen since the console was turned on
-- `theme.txt` – `light`, `dark`, `midnight` or `retro90s`. Existing light and dark preferences are supported. The launcher checks a new value in `theme.tmp` before replacing the setting and can recover from `theme.prev` if a swap is interrupted.
-- `font.ttf` / `font.otf` / `font.ttc` – optional: your own font
-- `restore-men.txt` – tracks a pending return from the original Wii U Menu and is kept if restoration fails
-- `gamedb8.txt` – GameTDB info of your games (rebuilt automatically)
-- `covers/` – downloaded covers (about 600 KB each); `covers/missing.txt` lists the games GameTDB has no cover for, asked again after a week
-- `wiiutdb.zip` and `wiitdb.zip` – optional local GameTDB archives for Wii U and Wii/GameCube. Local copies take priority, including during manual refresh. Replace or remove them to get newer records. These databases contain metadata. Cover images download separately.
+| View | How to read it |
+| --- | --- |
+| Recent frames | Mean, peak and count above 20 ms for the last 300 rendered frames or fewer during startup. Measures work before the VSync wait. Compare scrolling with an idle grid. This measurement excludes the VSync wait and cannot establish display FPS. |
+| Cover activity | RAM hits count ready cover requests. SD hits and downloads count successful cover loads, including prefetch. The same image can contribute to several counters. Requests include catalog and artwork transfers. Errors can include connection, parsing, decoding and write failures. Expected missing-cover HTTP 404s are excluded. Counters restart with the menu. |
+| USB status | Shows the device or mount reported by the system, successful queries, the most recent query duration and time to the first USB game. A failed query shows the stage that failed. The latest count can fall below the distinct titles seen so far. A listed device alone does not confirm readable games. |
 
-### USB titles at startup
-The first list is displayed immediately. During the first three minutes, the loader checks
-for additional titles in the background. Games reported late appear without restarting the
-menu. The loader keeps the names and icons of temporarily missing titles on the SD card.
-Only titles reported by the console appear on the grid.
+If titles are missing, compare the final scan with the original menu. The first record for each title ID stays on the grid for the session. Cached files cannot create installed titles. The loader reads the system’s list of titles from already connected drives. It cannot mount a drive or handle hot removal. Power off before checking cables. **Never format a drive containing your library.**
 
-This covers delayed enumeration of an already connected drive. If the original Wii U Menu
-also cannot see the drive, check the connection with the console powered off. Never format
-a drive that holds your library. See [testing and recovery](docs/usb-startup.md).
+## Return to the original menu
 
-### Known limitations
-Things launchiine itself doesn't do (yet):
-- Software updates and account changes use Nintendo’s own screens. The paired helper must be active for the original menu handoff.
-- No Wara Wara Plaza; the TV shows the selected game's info instead.
-- Some games have no cover or description on GameTDB, especially eShop titles. Wii / GameCube injects
-  are looked up by their name, so a name far from the GameTDB title is not found.
-- Starting a Wii U game shows the system's loading screen before the game's intro.
+**For one start**, choose **ZL → Original Wii U Menu**. Launchiine saves a marker and temporarily renames its own menu to `men.rpx.launchiine-off`. The helper puts it back after the original menu starts.
 
-### Roadmap
-Planned and requested features are in [ROADMAP.md](ROADMAP.md).
+**For rollback**, fully power off first. On the computer, move the test `men.rpx` and `launchiine_helper.wps` out of the active Aroma directories. Restore any previous versions you saved. Leave games, saves and the USB drive alone.
 
-### Reporting problems
-Launchiine logs over the network (UDP port 4405, the usual Aroma logging). Please attach the log when reporting a freeze.
-A PowerShell one-liner that receives and saves it:
+**If a handoff was interrupted**, preserve `restore-men.txt` and both menu filenames before changing anything. If both files exist, do not overwrite either. Check the active environment and the helper version. The helper leaves the marker in place when it cannot safely restore the file. For a manual recovery, keep the helper disabled while you resolve the marker and restore the known-good setup. [Recovery checks](docs/usb-startup.md#console-checks-before-release)
+
+## Preferences and optional files
+
+All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal settings separate from rebuildable caches.
+
+| Purpose | Files |
+| --- | --- |
+| Preferences | `folders.txt`, `grid-order.txt`, `theme.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
+| Recovery and session state | `restore-men.txt`, `accountChosen.txt`, and any `.tmp` or `.prev` theme or grid-order files left during a save |
+| Rebuildable data | `names.txt`, `icons.bin`, `updates.txt`, `gamedb8.txt`, `covers/*.lcv`, `covers/missing.txt` |
+| Optional catalogs | `wiiutdb.zip`, `wiitdb.zip` |
+| Custom font | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |
+| Menu music | `music.ogg`, `music.mp3` or `music.wav`, up to 5 MiB |
+| Sound effects | Files under `sounds/` named `select`, `page`, `open`, `folder`, `back`, `launch`, `menu` or `error`, up to 2 MiB each. Prefer MP3 or Ogg. WAV and very short clips may play only once. |
+
+## Build and test
+
+Run from the repository root with Docker. These commands build the paired menu and plugin using the pinned toolchains. Use a clean checkout or run `make clean` in the corresponding container when changing compiler flags.
+
+```sh
+docker build -t launchiine-menu .
+docker run --rm -v "$PWD:/project" launchiine-menu make
+docker build -t launchiine-helper helper_plugin
+docker run --rm -v "$PWD/helper_plugin:/project" launchiine-helper make
 ```
-$u = New-Object System.Net.Sockets.UdpClient 4405; $ep = New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any, 0); while ($true) { $l = [Text.Encoding]::UTF8.GetString($u.Receive([ref]$ep)); $l; Add-Content "$env:USERPROFILE\Downloads\launchiine-log.txt" $l }
+
+Outputs are `men.rpx` and `helper_plugin/launchiine_helper.wps`. The normal build uses checked-in PNGs. See [theme development](docs/architecture.md#theme-artwork-and-switching) for regenerating them.
+
+Host checks use Bash, a C++17 compiler with sanitizers and zlib headers. The artwork suite also needs libgd development files. Run the threaded suite separately on a host supporting ThreadSanitizer.
+
+```sh
+CXX=clang++ tests/run.sh
+CXX=clang++ tests/run.sh threaded
+CXX=clang++ tests/run.sh covers
 ```
-Builds made with `make VERBOSE=1` additionally log every title, texture and a render heartbeat.
 
-### Development and tests
+See the [test plan](docs/usb-startup.md) for individual suites, private library replays and console checks. [Roadmap](ROADMAP.md) tracks remaining work.
 
-See the [library and menu architecture](docs/architecture.md) for component responsibilities, event ordering and the tests for each change. The [host and console test plan](docs/usb-startup.md) explains how to exercise the loader, search, catalog, menu commands, title handoff and rollback.
+## Report a problem
 
-### Building
-With Docker (nothing else needed on the host):
-```
-# Build docker image (only needed once)
-docker build . -t launchiine-builder
+Include the build commit, firmware and Aroma version, exact steps, selected theme, first and final USB counts, and whether the same game works in the original menu. A photo of the diagnostics screen helps. For a freeze, include the last log lines if available.
 
-# make
-docker run -it --rm -v ${PWD}:/project launchiine-builder make
+The launcher tries the Aroma logging module first. Its fallback can send UDP logs on port 4405. On macOS, use `nc -klu 4405` on the same trusted network and press Control-C to stop. A clean build with `make VERBOSE=1` adds per-title details and a render heartbeat. Redact account, title and device information before sharing logs. Keep private console dumps, exports and caches out of issues and pull requests.
 
-# verbose logging build
-docker run -it --rm -v ${PWD}:/project launchiine-builder make VERBOSE=1
+## Credits and license
 
-# make clean
-docker run -it --rm -v ${PWD}:/project launchiine-builder make clean
-```
-Without Docker: install [wut](https://github.com/devkitPro/wut) and [libgui](https://github.com/wiiu-env/libgui), then run `make`.
+Based on [Maschell's original Launchiine](https://github.com/wiiu-env/launchiine) and the [community continuation by vbarros22](https://github.com/vbarros22/launchiine), which credits Claude for implementation assistance and its testers for hardware feedback. Thanks to Dimok for the GUI foundations, the Aroma and libgui contributors, and [GameTDB](https://www.gametdb.com/) for metadata and covers.
 
-### Credits
-- [Maschell](https://github.com/Maschell) – original launchiine, Aroma, Mocha, libgui and most of the Wii U homebrew environment
-- Dimok – the original libgui / GUI code this is built on
-- Continuation by vbarros22: direction, decisions, testing on a real Wii U and releases.
-- The new code of this continuation was written with AI – Claude by Anthropic – under that direction. Each change was built by the CI and tested on real hardware before it went into a release.
+The original vector art for Midnight and Retro 90s takes inspiration from the LaunchBox community's [Pulse](https://forums.launchbox-app.com/files/file/2978-pulse/) and [New Retro Big Box](https://forums.launchbox-app.com/files/file/224-new-retro-big-box/). See the [GNU General Public License](LICENSE) and individual source notices.

@@ -1,6 +1,6 @@
 # Roadmap
 
-Ideas and requests for the next versions. Not promises – just what's on the list.
+The next milestone is a hardware trial with the paired menu and helper.
 
 ## Done in v0.4
 - **Custom font** – `sd:/wiiu/launchiine/font.ttf` instead of the built-in one.
@@ -8,13 +8,15 @@ Ideas and requests for the next versions. Not promises – just what's on the li
 
 ## Ready for console validation
 
+- Shared icon geometry, lower startup memory use, background catalog streaming and foreground recovery.
+- Frame timing, cover activity and USB startup diagnostics. Follow the [hardware checklist](docs/usb-startup.md#diagnostics-on-the-console).
 - Midnight and Retro 90s artwork, four-way theme picker and sample grid and game details.
 - Single launch decision for Wii-mode injects with retry diagnostics.
 - Saved icon order, optional storage groups, USB scan status and system app shortcuts.
 - Game patch comparisons and user management guides with original-menu handoff.
 
 ## To check
-- **More than 300 titles** – works with 300+ titles; a tester with 700+ is trying it.
+- **More than 300 titles** — host navigation tests reach 700 entries. Verify the last page and return from a known-working title on hardware with a large library.
 - **Direct update installation** needs a verified system download interface, free-space and target checks, cancellation and failure recovery on hardware. The current launcher offers version checks and system navigation. Keep profile creation and default changes in the system UI.
 - **Covers for games GameTDB doesn't have** (homebrew, some injects) – e.g. SteamGridDB, which needs an API key per user and HTTPS.
 

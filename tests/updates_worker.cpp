@@ -18,7 +18,6 @@ int MCP_GetSysProdSettings(int, MCPSysProdSettings *settings) {
     return 0;
 }
 void MCP_Close(int) {}
-void ACFinalize() {}
 using NSSLContextHandle = int;
 using NSSLServerCertId  = int;
 enum { NSSL_SERVER_CERT_GROUP_NINTENDO_FIRST = 1,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -33,9 +34,21 @@ namespace CatalogArchive {
         if (!length || length > 64 * 1024 * 1024 || data > zip.size() || compressed > zip.size() - data || cancelled()) {
             return false;
         }
-        auto *source = (Bytef *) zip.data() + data;
+        auto *source                = (Bytef *) zip.data() + data;
+        constexpr size_t BLOCK_SIZE = 128 * 1024;
         if (method == 0) {
-            return compressed == length && crc32(0, source, length) == expected && chunk(zip.data() + data, length);
+            if (compressed != length) {
+                return false;
+            }
+            uint32_t crc = 0;
+            for (size_t pos = 0; pos < length; pos += BLOCK_SIZE) {
+                size_t count = std::min(BLOCK_SIZE, length - pos);
+                if (cancelled() || !chunk(zip.data() + data + pos, count)) {
+                    return false;
+                }
+                crc = crc32(crc, source + pos, count);
+            }
+            return crc == expected;
         }
         z_stream stream{};
         if (method != 8 || inflateInit2(&stream, -MAX_WBITS) != Z_OK) {
@@ -43,7 +56,7 @@ namespace CatalogArchive {
         }
         stream.next_in  = source;
         stream.avail_in = compressed;
-        std::vector<char> block(128 * 1024);
+        std::vector<char> block(BLOCK_SIZE);
         uint32_t crc = 0;
         bool ok      = false;
         while (!cancelled()) {

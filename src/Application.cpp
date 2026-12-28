@@ -15,11 +15,11 @@
  * along with this program.  If not, see <http://www.gnu.org/licenses/>.
  ****************************************************************************/
 #include "Application.h"
-#include "common/common.h"
 #include "game/Sounds.h"
 #include "game/Theme.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
+#include "system/RenderThread.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/CustomFont.h"
 #include "utils/logger.h"
@@ -32,21 +32,17 @@
 #include <gui/VPadController.h>
 #include <gui/memory.h>
 #include <gui/sounds/SoundHandler.hpp>
+#include <gx2/event.h>
 #include <proc_ui/procui.h>
 #include <sys/stat.h>
 #include <sysapp/launch.h>
-#include <thread>
 
 //! every screen is laid out in these units (see src/video/CVideo.cpp)
 static constexpr int32_t LAYOUT_WIDTH  = 1280;
 static constexpr int32_t LAYOUT_HEIGHT = 720;
 
-Application *Application::applicationInstance = nullptr;
-bool Application::exitApplication             = false;
-bool Application::quitRequest                 = false;
-
 Application::Application()
-    : CThread(CThread::eAttributeAffCore1 | CThread::eAttributePinnedAff, 0, 0x800000), bgMusic(nullptr), video(nullptr), mainWindow(nullptr), fontSystem(nullptr), exitCode(0) {
+    : bgMusic(nullptr), video(nullptr), mainWindow(nullptr), fontSystem(nullptr) {
     //! Select the resource set before any image enters the shared texture cache.
     Theme::load();
 
@@ -64,7 +60,6 @@ Application::Application()
 
     //! menu music: your own file on the SD card if there is one, otherwise the built-in loop
     const char *userMusic[] = {"fs:/vol/external01/wiiu/launchiine/music.ogg", "fs:/vol/external01/wiiu/launchiine/music.mp3", "fs:/vol/external01/wiiu/launchiine/music.wav"};
-    bgMusic                 = nullptr;
     for (auto *path : userMusic) {
         struct stat st {};
         if (stat(path, &st) == 0 && st.st_size > 0) {
@@ -89,9 +84,6 @@ Application::Application()
     bgMusic->Play();
     bgMusic->SetVolume(50);
 
-
-    exitApplication = false;
-
     ProcUIInit(OSSavesDone_ReadyToRelease);
 }
 
@@ -108,69 +100,25 @@ Application::~Application() {
     DEBUG_FUNCTION_LINE("Clear resources");
     Resources::Clear();
 
-    //! Resources::Clear queues its images and sounds. Never delete them now: a GuiSound
-    //! destructor waits for the sound thread (or starts a new SoundHandler) and hangs.
+    // Discard queued resources before shutdown. A sound destructor can block here.
     AsyncExecutor::abandonDeletes();
 
     DEBUG_FUNCTION_LINE("Stop sound handler");
     SoundHandler::DestroyInstance();
 
-    DEBUG_FUNCTION_LINE("Clear AsyncExecutor");
-    AsyncExecutor::destroyInstance();
-
     ProcUIShutdown();
 }
 
 int32_t Application::exec() {
-    //! start main GX2 thread
-    resumeThread();
-    //! now wait for thread to finish
-    shutdownThread();
-
-    return exitCode;
-}
-
-void Application::quit(int32_t code) {
-    exitCode        = code;
-    exitApplication = true;
-    quitRequest     = true;
-}
-
-void Application::fadeOut() {
-    GuiImage fadeOut(LAYOUT_WIDTH, LAYOUT_HEIGHT, (GX2Color){0, 0, 0, 255});
-
-    for (int32_t i = 0; i < 255; i += 10) {
-        if (i > 255)
-            i = 255;
-
-        fadeOut.setAlpha(i / 255.0f);
-
-        //! start rendering DRC
-        video->prepareDrcRendering();
-        mainWindow->drawDrc(video);
-
-        GX2SetDepthOnlyControl(GX2_DISABLE, GX2_DISABLE, GX2_COMPARE_FUNC_ALWAYS);
-        fadeOut.draw(video);
-        GX2SetDepthOnlyControl(GX2_ENABLE, GX2_ENABLE, GX2_COMPARE_FUNC_LEQUAL);
-
-        video->drcDrawDone();
-
-        //! start rendering TV
-        video->prepareTvRendering();
-
-        mainWindow->drawTv(video);
-
-        GX2SetDepthOnlyControl(GX2_DISABLE, GX2_DISABLE, GX2_COMPARE_FUNC_ALWAYS);
-        fadeOut.draw(video);
-        GX2SetDepthOnlyControl(GX2_ENABLE, GX2_ENABLE, GX2_COMPARE_FUNC_LEQUAL);
-
-        video->tvDrawDone();
-
-        //! as last point update the effects as it can drop elements
-        mainWindow->updateEffects();
-
-        video->waitForVSync();
+    if (!RenderThread::run([](int32_t, const char **context) -> int32_t {
+            reinterpret_cast<Application *>(context)->executeThread();
+            return 0;
+        },
+                           this)) {
+        DEBUG_FUNCTION_LINE("Cannot start or join GX2 render thread");
+        return EXIT_FAILURE;
     }
+    return EXIT_SUCCESS;
 }
 
 bool Application::procUI() {
@@ -179,7 +127,6 @@ bool Application::procUI() {
     switch (ProcUIProcessMessages(true)) {
         case PROCUI_STATUS_EXITING: {
             DEBUG_FUNCTION_LINE("PROCUI_STATUS_EXITING");
-            exitCode        = EXIT_SUCCESS;
             exitApplication = true;
             break;
         }
@@ -196,51 +143,47 @@ bool Application::procUI() {
                 DEBUG_FUNCTION_LINE("delete video");
                 delete video;
                 video = nullptr;
+                if (mainWindow) mainWindow->releaseVideo();
 
-                DEBUG_FUNCTION_LINE("deinitialze memory");
                 libgui_memoryRelease();
-                ProcUIDrawDoneRelease();
-            } else {
-                ProcUIDrawDoneRelease();
             }
+            ProcUIDrawDoneRelease();
             break;
         }
         case PROCUI_STATUS_IN_FOREGROUND: {
-            if (!quitRequest) {
-                if (video == nullptr) {
-                    DEBUG_FUNCTION_LINE("PROCUI_STATUS_IN_FOREGROUND");
-                    DEBUG_FUNCTION_LINE("initialze memory");
-                    libgui_memoryInitialize();
+            if (video == nullptr) {
+                DEBUG_FUNCTION_LINE("PROCUI_STATUS_IN_FOREGROUND");
+                DEBUG_FUNCTION_LINE("initialize memory");
+                libgui_memoryInitialize();
 
-                    DEBUG_FUNCTION_LINE("Initialize video");
-                    //! TV at the console's output resolution (up to 1080p), layout in 1280x720 units
-                    video = new CVideo(-1, GX2_DRC_RENDER_MODE_SINGLE);
-                    DEBUG_FUNCTION_LINE("Video size %i x %i", video->getTvWidth(), video->getTvHeight());
+                DEBUG_FUNCTION_LINE("Initialize video");
+                //! TV at the console's output resolution (up to 1080p), layout in 1280x720 units
+                video = new CVideo(-1, GX2_DRC_RENDER_MODE_SINGLE);
+                DEBUG_FUNCTION_LINE("Video size %i x %i", video->getTvWidth(), video->getTvHeight());
 
-                    //! setup default Font (only once, see PROCUI_STATUS_RELEASE_FOREGROUND)
-                    if (fontSystem == nullptr) {
-                        DEBUG_FUNCTION_LINE("Initialize main font system");
-                        uint32_t customFontSize = 0;
-                        if (CustomFont::load(&customFont, &customFontSize)) {
-                            fontSystem = new FreeTypeGX(customFont, customFontSize, true);
-                        } else {
-                            fontSystem = new FreeTypeGX(Resources::GetFile("font.ttf"), Resources::GetFileSize("font.ttf"), true);
-                        }
-                        GuiText::setPresetFont(fontSystem);
+                //! setup default Font (only once, see PROCUI_STATUS_RELEASE_FOREGROUND)
+                if (fontSystem == nullptr) {
+                    DEBUG_FUNCTION_LINE("Initialize main font system");
+                    uint32_t customFontSize = 0;
+                    if (CustomFont::load(&customFont, &customFontSize)) {
+                        fontSystem = new FreeTypeGX(customFont, customFontSize, true);
+                    } else {
+                        fontSystem = new FreeTypeGX(Resources::GetFile("font.ttf"), Resources::GetFileSize("font.ttf"), true);
                     }
-
-                    if (mainWindow == nullptr) {
-                        DEBUG_FUNCTION_LINE("Initialize main window");
-                        mainWindow            = new MainWindow(LAYOUT_WIDTH, LAYOUT_HEIGHT);
-                        mainWindow->stopMusic = [this] {
-                            if (bgMusic) {
-                                bgMusic->SetVolume(0);
-                            }
-                        };
-                    }
+                    GuiText::setPresetFont(fontSystem);
                 }
-                executeProcess = true;
+
+                if (mainWindow == nullptr) {
+                    DEBUG_FUNCTION_LINE("Initialize main window");
+                    mainWindow            = new MainWindow(LAYOUT_WIDTH, LAYOUT_HEIGHT);
+                    mainWindow->stopMusic = [this] {
+                        if (bgMusic) {
+                            bgMusic->SetVolume(0);
+                        }
+                    };
+                }
             }
+            executeProcess = true;
             break;
         }
         case PROCUI_STATUS_IN_BACKGROUND:
@@ -262,8 +205,7 @@ void Application::executeThread() {
         }
 
         OSTime frameStart = OSGetTime();
-        mainWindow->lockGUI();
-        mainWindow->process();
+        mainWindow->process(video);
         OSTime processDone = OSGetTime();
 
         //! Read out inputs. While the software keyboard is open it reads the GamePad itself;
@@ -306,11 +248,10 @@ void Application::executeThread() {
 
         //! as last point update the effects as it can drop elements
         mainWindow->updateEffects();
-        mainWindow->unlockGUI();
 
         //! a frame has ~16 ms; log the ones that make the menu stutter and where the time went
         OSTime frameEnd = OSGetTime();
-        if (OSTicksToMilliseconds(frameEnd - frameStart) > 20) {
+        if (mainWindow->recordFrame(OSTicksToMicroseconds(frameEnd - frameStart))) {
             DEBUG_FUNCTION_LINE("Slow frame: %lld ms (process %lld, input %lld, GamePad %lld, TV %lld, TV done %lld)", OSTicksToMilliseconds(frameEnd - frameStart),
                                 OSTicksToMilliseconds(processDone - frameStart), OSTicksToMilliseconds(inputDone - processDone),
                                 OSTicksToMilliseconds(drcDone - inputDone), OSTicksToMilliseconds(tvDrawn - drcDone), OSTicksToMilliseconds(frameEnd - tvDrawn));
@@ -331,6 +272,8 @@ void Application::executeThread() {
         bgMusic->SetVolume(0);
     }
 
+    // Wait for outstanding draws before freeing textures owned by the menu.
+    if (video) GX2DrawDone();
     DEBUG_FUNCTION_LINE("delete mainWindow");
     delete mainWindow;
     mainWindow = nullptr;
@@ -345,10 +288,9 @@ void Application::executeThread() {
     free(customFont);
     customFont = nullptr;
 
-    DEBUG_FUNCTION_LINE("delete video");
-    delete video;
-    video = nullptr;
-
-    DEBUG_FUNCTION_LINE("deinitialize memory");
-    libgui_memoryRelease();
+    if (video) {
+        delete video;
+        video = nullptr;
+        libgui_memoryRelease();
+    }
 }
