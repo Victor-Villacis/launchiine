@@ -54,6 +54,8 @@ namespace OfflineLibrary {
         Index &operator=(const Index &) = delete;
         bool parse(std::string bytes);
         void bind(std::vector<Live> titles);
+        // Original snapshot, including duplicates. Borrow only until the next bind or parse.
+        const std::vector<Live> &boundTitles() const;
         size_t size() const;
         size_t installers() const;
         const Entry &at(size_t i) const;

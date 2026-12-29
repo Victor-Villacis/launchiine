@@ -57,7 +57,7 @@ GuiImage *ListMenuFrame::Artwork::load(const std::string &name, int32_t width, i
     return image.get();
 }
 
-ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel)
+ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel, const Shelf::Images *images)
     : GuiFrame(w, h),
       dim(w, h, rgba(40, 46, 52, 120)),
       panelTop(panel.top), panelMid(panel.middle), panelBottom(panel.bottom), selectImage(panel.selection),
@@ -72,6 +72,11 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
       bTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_B, true),
       upButton(w, h), downButton(w, h), confirmButton(w, h), cancelButton(w, h) {
 
+    if (menu.shelf && images) {
+        shelf = std::make_unique<Shelf::View>(title, menu.detail, menu.shelf, *images);
+        append(shelf.get());
+        return;
+    }
     append(&dim);
 
     const bool hasPreview = !menu.illustration.empty() && menu.size() <= 2;
@@ -188,6 +193,7 @@ bool ListMenuFrame::setCover(uint32_t w, uint32_t h, const uint16_t *pixels) {
 }
 
 ListMenuFrame::~ListMenuFrame() {
+    if (shelf) remove(shelf.get());
     // The complete dialog is already retired through AsyncExecutor.
     if (poster) {
         remove(poster);

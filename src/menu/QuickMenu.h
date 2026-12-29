@@ -19,6 +19,10 @@ namespace QuickMenu {
         return touched && validPointer && !held;
     }
 
+    inline bool libraryVisible(QuickSettings::Layout layout, uint64_t folder, bool recovering) {
+        return layout == QuickSettings::Layout::Classic && !folder && !recovering;
+    }
+
     class HintTimer {
     public:
         void wake() { remaining = duration; }
@@ -45,6 +49,7 @@ namespace QuickMenu {
         uint64_t id = 0;
         bool remote = false, tv = false;
         uint32_t displayVersion = UINT32_MAX;
+        bool library            = false;
         bool currentGrid(bool onTv, uint32_t version) const {
             return tv == onTv && displayVersion == version;
         }

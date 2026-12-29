@@ -362,7 +362,10 @@ void MainWindow::process(CVideo *video) {
     // strings or take the title-list lock when a displayed field may differ.
     const auto selected = grid->getSelectedGame();
     if (StartupFocus::changedBeforeDraw(before, selected) && !dialogActive()) inputCooldown = std::max(inputCooldown, 1u);
-    gameList.uploadVisible(selected, grid->visibleIds());
+    if (const auto &page = menuActions.shelf) {
+        if (!page->visible.empty()) gameList.uploadVisible(page->tiles[page->local()].liveId, page->visible);
+    } else
+        gameList.uploadVisible(selected, grid->visibleIds());
     if (detailsDirty || detailsTitle != selected) {
         updateTvInfo(selected);
         detailsTitle = selected;
@@ -490,9 +493,11 @@ void MainWindow::update(GuiController *controller) {
             libraryGrid->anchorSearch();
         }
         const auto pressed = controller->data.buttons_d;
-        if (pressed & (GuiTrigger::STICK_R_RIGHT | GuiTrigger::STICK_R_LEFT | GuiTrigger::STICK_R_UP)) {
+        if (pressed & (GuiTrigger::STICK_R_RIGHT | GuiTrigger::STICK_R_LEFT | GuiTrigger::STICK_R_UP | GuiTrigger::STICK_R_DOWN)) {
             if (StartupHealth::session().recovering() || newTouch) return;
-            if (pressed == GuiTrigger::STICK_R_UP) openViewSwitcher([] {});
+            if (pressed == GuiTrigger::STICK_R_DOWN) openGameFolders();
+            else if (pressed == GuiTrigger::STICK_R_UP)
+                openViewSwitcher([] {});
             else if (pressed == GuiTrigger::STICK_R_RIGHT || pressed == GuiTrigger::STICK_R_LEFT) {
                 views.cycle(QuickSettings::get().plaza, QuickSettings::personal(), pressed == GuiTrigger::STICK_R_RIGHT);
                 static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
@@ -538,6 +543,8 @@ void MainWindow::update(GuiController *controller) {
     if (accountFrame != nullptr) {
         //! the user picker takes all input while it is open
         accountFrame->update(controller);
+    } else if (listMenu && menuActions.shelf) {
+        updateShelf(controller, newTouch);
     } else if (listMenu != nullptr) {
         const auto direction = controller->data.buttons_d;
         if ((menuActions.leftRow >= 0 || menuActions.rightRow >= 0) && (direction & (GuiTrigger::BUTTON_LEFT | GuiTrigger::BUTTON_RIGHT))) {
@@ -617,10 +624,11 @@ void MainWindow::update(GuiController *controller) {
 }
 
 void MainWindow::drawDrc(CVideo *video) {
-    for (uint32_t i = 0; i < drcElements.size(); ++i) {
-        drcElements[i]->draw(video);
+    if (menuActions.shelf && listMenu) listMenu->draw(video);
+    else {
+        for (auto *element : drcElements) element->draw(video);
+        if (!gridOnTv) drawHints(video);
     }
-    if (!gridOnTv) drawHints(video);
 
     for (int32_t i = 0; i < 4; i++) {
         if (pointerValid[i]) {
@@ -636,10 +644,11 @@ void MainWindow::drawDrc(CVideo *video) {
 }
 
 void MainWindow::drawTv(CVideo *video) {
-    for (uint32_t i = 0; i < tvElements.size(); ++i) {
-        tvElements[i]->draw(video);
+    if (menuActions.shelf && listMenu) listMenu->draw(video);
+    else {
+        for (auto *element : tvElements) element->draw(video);
+        if (gridOnTv) drawHints(video);
     }
-    if (gridOnTv) drawHints(video);
 
     for (int32_t i = 0; i < 4; i++) {
         if (pointerValid[i]) {
@@ -726,7 +735,7 @@ GuiFrame *MainWindow::makeBadge(GuiImageData *badgeData, GuiText *&text, int32_t
 void MainWindow::setBadgeController(bool wiiRemote) {
     const auto &device = Controllers::get(lastWpadChannel);
     const char *key    = wiiRemote ? "1" : device.shortKey(Controllers::Button::X);
-    if (listMenu) listMenu->setBackKey(device.key(Controllers::Button::B));
+    if (listMenu) listMenu->setKeys(device, wiiRemote);
     if ((wiiRemote == badgeWiiRemote && badgeKey == key) || !badgeText || !badgeTvText) return;
     badgeWiiRemote = wiiRemote;
     badgeKey       = key;
@@ -804,6 +813,15 @@ void MainWindow::updateTvInfo(uint64_t titleId) {
         }
     }
     tvInfo->showTitle(titleId, name, dbId, icon, storage); // cheap when nothing changed
+}
+
+void MainWindow::openGameFolders() {
+    if (StartupHealth::session().recovering() || !libraryGrid || dialogActive()) return;
+    if (!browser || browser->needsReset()) {
+        emulators.reset();
+        browser = std::make_unique<LibraryBrowser>(*this);
+    }
+    browser->open({}, true);
 }
 
 void MainWindow::openUniversal() {
@@ -1084,8 +1102,20 @@ void MainWindow::openListMenu(const std::string &title, MenuActions actions, int
     menuActions = std::move(actions).page(selection, [this, title](MenuActions all, int32_t row) {
         openListMenu(title, std::move(all), row);
     });
-    listMenu    = new ListMenuFrame(width, height, title, menuActions, selection, children.dialogImages());
-    listMenu->setBackKey(Controllers::get(lastWpadChannel).key(Controllers::Button::B));
+    if (auto &page = menuActions.shelf) {
+        if (!page->total || page->tiles.size() != menuActions.size() || page->tiles.size() != page->end() - page->first()) {
+            menuActions = {};
+            return showNotice("Library changed. Please reopen.");
+        }
+        // This screen consumes fresh edges only and rejects input before
+        // presentation. Keep the long debounce for returning to Classic.
+        inputCooldown = 1;
+        page->icon    = [this](uint64_t id) { return static_cast<GuiIconGrid *>(libraryGrid)->displayIcon(id); };
+        if (!shelfImages) shelfImages = Shelf::Images{children.texture("shelfCard.png"), children.texture("shelfFocus.png"),
+                                                      children.texture("shelfFolder.png"), children.texture("shelfCartridge.png")};
+    }
+    listMenu = new ListMenuFrame(width, height, title, menuActions, selection, children.dialogImages(), menuActions.shelf ? &*shelfImages : nullptr);
+    listMenu->setKeys(Controllers::get(lastWpadChannel), badgeWiiRemote);
     listMenu->optionChosen.connect(this, &MainWindow::OnListMenuChosen);
     listMenu->cancelled.connect(this, &MainWindow::OnListMenuCancelled);
     append(listMenu);

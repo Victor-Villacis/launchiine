@@ -1,3 +1,4 @@
+#include "game/GameSources.h"
 #include "game/OfflineLibrary.h"
 #include <algorithm>
 #include <cstdio>
@@ -210,6 +211,102 @@ namespace {
         assert(local.size() == 1 && local.at(0).liveId == title && local.search({}, {}).size() == 1);
     }
 
+    void installedSources() {
+        using GameSources::Group;
+        using Ids = std::vector<uint64_t>;
+        constexpr uint64_t game = 0x0005000010000000ULL;
+        constexpr uint64_t tool = 0x0005000F10000001ULL;
+        const auto row = [](uint64_t id, std::string product, std::string platform, std::string kind) {
+            return "U:" + product + "\t" + (id ? titleIdText(id) : "") + "\t" + product + "\tTest game\t" + platform +
+                   "\tUSA\t\t\t\t\t\t" + kind + "\t\ttest game\n";
+        };
+        // A four-letter product code can be shared across different editions.
+        const auto catalog = base + edition + addon + other +
+                             row(game + 3, "ASDE", "Wii U", "eShop") +
+                             row(game + 4, "HABC", "Wii U", "Channel") +
+                             row(game + 5, "FWAA", "NES", "VC-NES") +
+                             row(game + 6, "VAAA", "Wii", "eShop") +
+                             row(game + 7, "ACDE", "Wii U", "eShop") +
+                             row(game + 8, "AAAA", "Wii U", "eShop") +
+                             row(game + 9, "MNAA", "MSX", "VC-MSX") +
+                             row(game + 10, "WWAA", "Wii U", "eShop") +
+                             row(game + 11, "WXYZ", "Wii U", "eShop") +
+                             row(game + 12, "BAAA", "Wii U", "eShop") +
+                             row(0, "BZZZ", "Wii U", "eShop") +
+                             "T:0005000010000010\t0005000010000010\tBXYZ\tTest game\tWii U\tUSA\t\t\t\t\t\teShop\tPackage\ttest game\n";
+        Index index;
+        assert(index.parse(file(catalog, 16, 3)));
+        const std::vector<Live> live = {
+                {game + 1, "Sun game", "WUP-P-ASDE/0001", "Wii U", "USB", false, ""},
+                {game + 2, "Sun Racer", "WUP-P-ASDP", "Wii U", "Console", false, ""}, // Name + product fallback, no catalog ID.
+                {game + 3, "Zoom", "WUP-P-ASDE/0001", "Wii U", "USB", false, ""},
+                {game + 4, "Stream", "WUP-N-HABC", "Wii U", "Console", false, ""},
+                {game + 5, "Virtual", "WUP-N-FWAA", "NES", "USB", false, ""},
+                {game + 6, "Wii game", "WUP-N-VAAA", "Wii", "USB", false, ""},
+                {game + 7, "Mismatch", "WUP-N-ZZZZ", "Wii U", "USB", false, ""},
+                {game + 8, "Inject", "WUP-P-AAAA", "Wii", "USB", false, ""}, // Wii mode overrides donor metadata.
+                {game + 9, "MSX game", "WUP-N-MNAA", "Wii U", "USB", false, ""},
+                {game + 10, "Écho", "WUP-P-WWAA", "Wii U", "Console", false, ""},
+                {game + 11, "echo", "WXYZ", "Wii U", "USB", false, ""},
+                {game + 12, "Missing product", "", "Wii U", "USB", false, ""},
+                {game + 13, "Test game", "WUP-P-BZZZ", "Wii U", "USB", false, ""},
+                {game + 14, "Classic", "WUP-N-PAAE", "Game Boy Advance", "USB", false, ""},
+                {game + 16, "Package", "WUP-P-BXYZ", "Wii U", "USB", false, ""},
+                {tool, "App", "WUP-N-VAAA", "Homebrew", "SD", false, ""},
+                {game + 3, "Duplicate", "", "Wii", "USB", false, ""},
+                {0x0005001010000001ULL, "Settings", "", "Wii U", "Console", false, ""},
+                {0x0005000E10000001ULL, "Patch", "", "Wii U", "USB", false, ""},
+                {0x0005000C10000001ULL, "DLC", "", "Wii U", "USB", false, ""}};
+
+        GameSources::Library library;
+        assert(index.boundTitles().empty());
+        library.rebuild(index, live);
+        assert(library.titles(Group::Digital).empty()); // No live bindings yet.
+        auto snapshot = live;
+        const auto original = snapshot.data();
+        index.bind(std::move(snapshot));
+        assert(index.boundTitles().size() == live.size() && index.boundTitles().data() == original);
+        assert(index.boundTitles().front().product == live.front().product);
+        library.rebuild(index, index.boundTitles());
+        assert(library.titles(Group::Native) == Ids{game + 1});
+        assert(library.titles(Group::Digital) == Ids({game + 10, game + 11, game + 3}));
+        assert(library.titles(Group::VC) == Ids({game + 14, game + 9, game + 5}));
+        assert(library.titles(Group::Wii) == Ids({game + 8, game + 6}));
+        assert(library.titles(Group::Apps) == Ids({tool, game + 4}));
+        assert(library.titles(Group::Other) == Ids({game + 7, game + 12, game + 16, game + 2, game + 13}));
+        assert(library.titles(Group::Count).empty());
+
+        // A malformed code or conflicting publisher must not promote an
+        // exact title-ID match to a catalog category.
+        for (auto code : {"WUP-P-ASDE/ZZ99", "ASDE99", "WUP-P-ASDE/0?01", "WUP-P-ASDE-extra", "WUP-Q-ASDE"}) {
+            auto changed = live.front();
+            changed.product = code;
+            index.bind({changed});
+            library.rebuild(index, {changed});
+            assert(library.titles(Group::Native).empty());
+            assert(library.titles(Group::Other) == Ids{game + 1});
+        }
+        index.bind(live);
+
+        // Never retain rows from the previous scan, even if a caller supplies
+        // an older snapshot. Missing indexes still support platform browsing.
+        library.rebuild(index, {live[2]});
+        assert(library.titles(Group::Digital) == Ids{game + 3});
+        assert(library.titles(Group::Native).empty());
+        index.bind({});
+        assert(index.boundTitles().empty());
+        library.rebuild(index, live);
+        for (int i = 0; i < static_cast<int>(Group::Count); ++i) assert(library.titles(static_cast<Group>(i)).empty());
+        Index offline;
+        offline.bind(live);
+        library.rebuild(offline, offline.boundTitles());
+        assert(library.titles(Group::Native).empty() && library.titles(Group::Digital).empty());
+        assert(library.titles(Group::VC) == Ids({game + 14, game + 5}));
+        assert(library.titles(Group::Wii) == Ids({game + 8, game + 6}));
+        assert(library.titles(Group::Apps) == Ids{tool});
+        assert(library.titles(Group::Other).size() == 11);
+    }
+
     template<typename F>
     int64_t micros(F operation) {
         const auto start = std::chrono::steady_clock::now();
@@ -253,6 +350,7 @@ int main(int argc, char **argv) {
     localized();
     ranking();
     search();
+    installedSources();
     if (argc == 2) benchmark(argv[1]);
     std::cout << "Offline library PASS for scope boundaries, aliases, spelling, filters, wishlist and live bindings\n";
 }

@@ -21,6 +21,8 @@ See the [desktop beta guide](docs/desktop.md) for startup, account and return be
 
 **ZL → Library and layout → Dashboard and profiles** switches between **Classic**, **Rows** and **Covers**. Classic is the default. Rows gives Favorites, Recent and Library separate horizontal lists. Choose which comes first. In Rows, L/R and the side arrows move five places within the active collection. Page dots and **Jump to page** still use the full list in groups of 15. Covers shows cached posters with icon fallbacks. Use **Next** for more settings on long menus.
 
+**Browse by console.** On the Classic home grid, tap **Library** at the bottom left or flick the right stick down. The same full-screen folders appear on both displays. Choose **Virtual Console** for installed classics, or **SD emulators → NES** for one cartridge tile per SD game. **B** takes you back one level. Your original grid, icon order and folders stay in place. [How the folders work](docs/emulators.md#browse-game-folders).
+
 **Keep Classic and change the other screen.** Flick the right stick left or right for game details, a [living plaza or a cover gallery](docs/plaza.md). Flick up or choose **ZL → Library and layout → Change view** to save your choice. You can also put visitors behind the grid. Choose **Plaza setup** in the same menu for the original visitors, eight arcade heroes, both groups or [your own artwork](docs/plaza.md#choose-who-walks-around-the-plaza). Existing profiles keep the original visitors.
 
 **Make the plaza yours.** In the offline [Plaza Studio](docs/plaza.md#plaza-studio), choose Classic, Market Day, Sky Islands or Lantern Lane. Pick up to eight of the 48 characters and turn motion on or off. **Save pack** creates a single losslessly compressed file when that saves space. Use **How to use → Save compatible pack** for an older launcher. You can also choose a scene on the console with **Plaza setup → Scene** and keep the built-in visitors. Download the matching optional **plaza-studio** ZIP from a release or successful Build. It includes [six ready-made sets](extras/plaza/README.md). The standard update leaves your lineup alone.
@@ -60,7 +62,7 @@ A menu build can run by itself. These files have separate jobs and can be prepar
 
 | Files | First check |
 | --- | --- |
-| [`library-v1.tsv`](#offline-library) | Open **ZR → Console library**. Compare a known installed title in **Installed games & apps**, an indexed package in **SD installers** and a different edition in **All Games**. The installer list reflects the last export. |
+| [`library-v1.tsv`](#offline-library) | Use **Library** for game tiles. For text search, the full offline catalog and the separate SD installer list, open **ZR → Console library**. Compare a known installed title in **Installed games & apps**, an indexed package in **SD installers** and a different edition in **All Games**. The installer list reflects the last export. |
 | [`folders.txt` and `quick-settings.txt`](#fast-startup-and-shared-folders) | Check shared folders after the USB scan. Verify fast startup in **ZR → Menu preferences**. |
 | [`gamedb8.txt` and `covers/*.lcv`](#covers-and-offline-use) | Select a game with known artwork and check the companion screen. A missing image can fall back to the icon. |
 
@@ -103,6 +105,7 @@ The table gives Wii U button names. The hint strip follows the last controller u
 
 | Action | GamePad, Wii U Pro or Classic Controller | Wii Remote |
 | --- | --- | --- |
+| Open game folders | Right stick down or tap Library on the Classic home grid | On the TV grid, point at Library and press A |
 | Select | D-pad, left stick or GamePad touch | D-pad, Nunchuk stick or TV pointer |
 | Start game or open folder | A or tap the selected icon | A |
 | Back, leave search or cancel | B or the folder back tab | B |

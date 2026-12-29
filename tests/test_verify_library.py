@@ -5,7 +5,7 @@ import sys
 from tempfile import TemporaryDirectory
 import unittest
 
-from verify_library import verify
+from verify_library import SCREENS, verify
 
 
 EVENTS = (
@@ -49,6 +49,23 @@ class LibraryLogTest(unittest.TestCase):
             changed[a], changed[b] = changed[b], changed[a]
             with self.assertRaises(ValueError):
                 verify(changed, True)
+
+    def test_shelf_traversal(self):
+        rows = [f"Shelf screen={name} total=8 focus=0" for name in SCREENS]
+        rows.append("Shelf frames count=300 fps_x10=600 p95_us=16900 peak_us=33332 cpu_p95_us=4712")
+        complete = LOG.replace(EVENTS[9], "\n".join([*rows, EVENTS[9]]))
+        samples = []
+        verify(complete, shelf_frames=samples)
+        self.assertEqual(samples, [(300, 600, 16900, 33332, 4712)])
+        with self.assertRaises(ValueError):
+            verify(LOG, shelf_frames=[])
+        for item in rows:
+            with self.assertRaises(ValueError):
+                verify(complete.replace(item, ""))
+        for old, new in (("focus=0", "focus=8"), ("screen=nes ", "screen=private "),
+                         ("peak_us=33332", "peak_us=33332 title=private"), ("fps_x10=600", "fps_x10=0")):
+            with self.assertRaises(ValueError):
+                verify(complete.replace(old, new))
 
     def test_counts_and_status(self):
         for old, new in (("13069", "13068"), ("139", "138"), ("30", "29"), ("live=30", "live=31"),

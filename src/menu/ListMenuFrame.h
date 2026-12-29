@@ -2,6 +2,7 @@
 
 #include "MenuActions.h"
 #include "ScreenElements.h"
+#include "ShelfView.h"
 #include "resources/Resources.h"
 #include <gui/GuiButton.h>
 #include <gui/GuiFrame.h>
@@ -21,14 +22,18 @@
 class RawImage;
 class ListMenuFrame : public GuiFrame, public sigslot::has_slots<> {
 public:
-    ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel);
+    ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel, const Shelf::Images *images);
 
     ~ListMenuFrame() override;
 
     bool hasCover() const { return poster != nullptr; }
     bool setCover(uint32_t width, uint32_t height, const uint16_t *pixels);
     void setDetail(const char *text) { detailText.setText(text); }
-    void setBackKey(const char *key) { backText.setText((std::string(key) + "   Back").c_str()); }
+    void setKeys(const Controllers::Device &device, bool remote) {
+        if (shelf) shelf->setKeys(device, remote);
+        else
+            backText.setText((std::string(device.key(Controllers::Button::B)) + "   Back").c_str());
+    }
 
     //! index of the chosen option
     sigslot::signal2<ListMenuFrame *, int32_t> optionChosen;
@@ -57,6 +62,7 @@ private:
         GuiButton *button    = nullptr;
     };
 
+    std::unique_ptr<Shelf::View> shelf;
     bool done        = false;
     int32_t selected = 0; // options.size() is the Back button
     std::vector<Option> options;

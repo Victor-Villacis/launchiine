@@ -57,11 +57,16 @@ struct GuiController {
 constexpr uint64_t first = 0x0005000011223344ULL;
 struct Grid {
     uint64_t selected = first, activated = 0;
+    uint64_t folder = 0;
+    bool searching = false;
+    std::string message;
     uint32_t version = 1;
     uint32_t getDisplayOrderVersion() const { return version; }
     uint32_t pageCount() const { return QuickMenu::pages(order.size()); }
     std::vector<uint64_t> order{first, first + 1};
-    bool isSearching() const { return false; }
+    bool isSearching() const { return searching; }
+    const std::string &searchNotice() const { return message; }
+    uint64_t getCurrentFolder() const { return folder; }
     bool canShowHints() const { return selected != 0; }
     uint64_t getSelectedGame() const { return selected; }
     int snapshots = 0;
@@ -84,7 +89,9 @@ struct MainWindow {
     QuickMenu::HintTimer hintTimer;
     QuickMenu::VisibleHints visibleHints;
     struct {
-        bool available() const { return true; }
+        bool ready = true;
+        bool available() const { return ready; }
+        bool drawLibrary(CVideo *) const { return ready; }
         void draw(CVideo *, bool, bool, int, int) {}
     } hints;
     struct {
@@ -117,6 +124,7 @@ struct MainWindow {
     void OnGameLaunchSplashScreen(Grid *, uint64_t id) { launch = id; }
     void openSearchTools() {}
     void openUniversal() { title = "Console library"; }
+    void openGameFolders() { title = "Game folders"; }
     void drawSearchBar(CVideo *) {}
     bool handleSearchTap(int, int) { return false; }
     void applySearch(const std::string &) {}
@@ -369,6 +377,82 @@ static void lazyPagePicker() {
     assert(w.grid.snapshots == 2 && !w.notice.empty() && !w.launch);
 }
 
+static void libraryShortcut() {
+    const auto previous = QuickSettings::prefs;
+    auto &prefs = QuickSettings::prefs;
+    prefs.hints = QuickSettings::Hints::Off;
+    prefs.layout = QuickSettings::Layout::Classic;
+    MainWindow w;
+    GuiController touch;
+    touch.data = {true, true, 0, HintTargets::LIBRARY_X, HintTargets::Y};
+    // No grid selection yet. Library still opens without asking for a list,
+    // activating a title or changing the cached display order.
+    w.grid.order.clear();
+    w.grid.selected = 0;
+    assert(!w.handleGridTap(touch));
+    w.drawHints(nullptr);
+    assert(w.visibleHints.library && !w.visibleHints.id && !w.grid.snapshots);
+    touch.lastData.touched = true;
+    assert(!w.handleGridTap(touch));
+    touch.lastData.touched = false;
+    touch.data.validPointer = false;
+    assert(!w.handleGridTap(touch));
+    touch.data.validPointer = true;
+    ++w.grid.version;
+    assert(!w.handleGridTap(touch));
+    w.drawHints(nullptr);
+    assert(w.handleGridTap(touch) && w.title == "Game folders");
+    w.drawHints(nullptr); // A dialog must disarm the button.
+    assert(!w.visibleHints.library && !w.handleGridTap(touch));
+    w.title.clear();
+
+    w.grid.order.resize(1000);
+    std::iota(w.grid.order.begin(), w.grid.order.end(), first);
+    w.grid.selected = w.grid.order.back();
+    prefs.hints = QuickSettings::Hints::Auto;
+    for (int i = 0; i < 250; ++i) w.hintTimer.advance(false);
+    w.drawHints(nullptr);
+    assert(w.visibleHints.library && !w.visibleHints.id);
+    w.grid.folder = 123;
+    assert(!w.handleGridTap(touch));
+    w.drawHints(nullptr);
+    assert(!w.visibleHints.library);
+    w.grid.folder = 0;
+    w.grid.searching = true;
+    w.drawHints(nullptr);
+    assert(!w.visibleHints.library && !w.handleGridTap(touch));
+    w.grid.searching = false;
+    w.grid.message = "Full width notice";
+    w.drawHints(nullptr);
+    assert(!w.visibleHints.library && !w.handleGridTap(touch));
+    w.grid.message.clear();
+    for (auto layout : {QuickSettings::Layout::Rows, QuickSettings::Layout::Covers}) {
+        prefs.layout = layout;
+        w.drawHints(nullptr);
+        assert(!w.visibleHints.library && !w.handleGridTap(touch));
+    }
+    prefs.layout = QuickSettings::Layout::Classic;
+    w.hints.ready = false;
+    w.drawHints(nullptr);
+    assert(!w.handleGridTap(touch));
+    w.hints.ready = true;
+    w.drawHints(nullptr);
+    w.gridOnTv = true;
+    GuiController pointer;
+    pointer.chan = 2;
+    pointer.data = {false, true, GuiTrigger::BUTTON_A, HintTargets::LIBRARY_X, HintTargets::Y};
+    assert(!w.handleGridTap(pointer)); // Screen swap has not been drawn yet.
+    w.drawHints(nullptr);
+    assert(!w.handleGridTap(touch));
+    pointer.data.buttons_d |= 4;
+    assert(!w.handleGridTap(pointer));
+    pointer.data.buttons_d = GuiTrigger::BUTTON_A;
+    assert(w.handleGridTap(pointer) && w.title == "Game folders");
+    assert(w.grid.selected == first + 999 && !w.grid.snapshots && !w.gameList.focus);
+    assert(!w.grid.activated && !w.launch && !w.organized);
+    QuickSettings::prefs = previous;
+}
+
 static void tapsAndPages() {
     MainWindow w;
     GuiController touch;
@@ -421,6 +505,7 @@ int main() {
     suggestions();
     preferences();
     lazyPagePicker();
+    libraryShortcut();
     tapsAndPages();
     std::cout << "Quick actions PASS (menu callbacks, late USB, stable IDs, preferences, taps and pages)\n";
 }

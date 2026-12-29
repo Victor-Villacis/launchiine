@@ -13,6 +13,7 @@ class HintBar {
 public:
     HintBar();
     bool available() const { return left && middle && right && badge; }
+    bool drawLibrary(CVideo *video);
     void draw(CVideo *video, bool wiiRemote, bool folder, int alpha, int channel = -1);
 
 private:
@@ -29,6 +30,9 @@ private:
     using Texture = std::unique_ptr<GuiImageData, decltype(&Resources::RemoveImageData)>;
     Texture leftData, middleData, rightData, badgeData;
     std::unique_ptr<GuiImage> left, middle, right, badge;
+    void drawPanel(CVideo *video, float center, float halfMiddle, float opacity);
+    GuiImage book;
+    GuiText libraryLabel;
     std::array<Caption, 6> captions;
     Controllers::Labels lastKeys{};
     int lastLayout = -1;

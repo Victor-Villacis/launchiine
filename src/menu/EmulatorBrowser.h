@@ -8,7 +8,7 @@ class MainWindow;
 class EmulatorBrowser {
 public:
     explicit EmulatorBrowser(MainWindow &parent) : window(parent) {}
-    void open(bool fromSearch);
+    void open(bool fromSearch, std::function<void()> parent = {});
 
 private:
 #ifdef LAUNCHIINE_CEMU_LIBRARY
@@ -27,6 +27,15 @@ private:
 
     size_t fileCount           = 0;
     EmulatorLibrary::Scan scan = EmulatorLibrary::Scan::Ready;
+    struct SystemRange {
+        std::string system;
+        size_t first = 0, count = 0;
+    };
+    std::vector<SystemRange> shelves;
+    size_t selectedSystem = 0;
+    void buildShelves();
+    void platformShelf(size_t focus);
+    void gameShelf(size_t slot, size_t focus);
     void home();
     void folders();
     void folder(const std::string &system);

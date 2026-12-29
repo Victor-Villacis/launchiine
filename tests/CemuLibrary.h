@@ -2,6 +2,8 @@
 #include "menu/EmulatorBrowser.h"
 #include "menu/LibraryBrowser.h"
 #include <cstdio>
+#include <iterator>
+#include <vector>
 
 // Test-only, deliberately limited to a disposable Cemu profile. Use dialog
 // commands instead of an emulated keyboard or a game launch request.
@@ -10,6 +12,9 @@ class CemuStress {
     bool done       = false;
     uint64_t focus  = 0;
     OSTime previous = 0;
+    std::vector<uint64_t> gridOrder;
+    uint64_t firstInstalled = 0;
+    size_t fileFocus        = 0;
     void check(bool ok, const char *reason) {
         if (ok || done) return;
         DEBUG_FUNCTION_LINE("Universal test FAIL stage=%u reason=%s", stage, reason);
@@ -24,6 +29,110 @@ class CemuStress {
             }
         }
         check(false, "option");
+    }
+
+    // Select a bound tile, never the adjacent game or a launch command.
+    size_t chooseTile(MainWindow &w, const std::string &title) {
+        const auto &page = *w.menuActions.shelf;
+        for (size_t i = 0; i < page.tiles.size(); ++i) {
+            if (page.tiles[i].label != title) continue;
+            check(page.tiles[i].kind != Shelf::Kind::Installed && !page.tiles[i].liveId && w.menuActions.label(i) == title, "tile action");
+            const auto position = page.first() + i;
+            if (!done) w.OnListMenuChosen(w.listMenu, i);
+            return position;
+        }
+        check(false, "missing tile");
+        return 0;
+    }
+
+    void shelves(MainWindow &w) {
+        static constexpr const char *screens[] = {
+                "grid", "sources", "installed", "installed-next", "sources-other", "systems", "nes",
+                "details", "poster", "details-back", "nes-back", "systems-back", "sources-sd", "grid-back"};
+        if (stage - 30 >= std::size(screens)) return check(false, "unknown shelf screen");
+        const auto page = w.menuActions.shelf;
+        if (!frame) DEBUG_FUNCTION_LINE("Shelf screen=%s total=%u focus=%u", screens[stage - 30], page ? unsigned(page->total) : 0, page ? unsigned(page->focus) : 0);
+        if (++frame < 45) return;
+        frame = wait = 0;
+        check(w.libraryGrid && w.libraryGrid->getSelectedGame() == focus && !w.launchInProgress, "grid focus during shelves");
+        if (stage != 30 && stage != 43) check(w.listMenu, "shelf dialog");
+        if ((stage >= 31 && stage <= 36) || (stage >= 40 && stage <= 42)) {
+            check(page && page->drawn && page->focus < page->total && page->tiles.size() == page->end() - page->first() &&
+                          page->tiles.size() == w.menuActions.size(),
+                  "visible shelf");
+        }
+        if (done) return;
+        // The 1,000-title fixture fills all 10,000 TSV slots and omits Native.nes.
+        const char *file = w.browser->liveCount == 1000 ? "Example" : "Native";
+        switch (stage) {
+            case 30:
+                check(w.gridInteractive() && !w.libraryGrid->isSearching(), "grid before shelves");
+                gridOrder = w.libraryGrid->getDisplayOrder();
+                if (!done) w.openGameFolders();
+                break;
+            case 31: {
+                const char *root[] = {"Wii U", "eShop", "Virtual Console", "SD emulators", "Wii", "Apps", "Other", "Refresh"};
+                check(page->total == ShelfLayout::PAGE, "source count");
+                if (done) return;
+                for (size_t i = 0; i < ShelfLayout::PAGE; ++i) check(page->tiles[i].label == root[i], "source order");
+                if (!done) chooseTile(w, "Other");
+                break;
+            }
+            case 32:
+                firstInstalled = page->tiles.front().liveId;
+                check(firstInstalled && page->total > ShelfLayout::PAGE && page->focus == 0, "installed shelf");
+                if (!done) w.moveShelf(ShelfLayout::Move::NextPage);
+                break;
+            case 33:
+                check(page->focus == ShelfLayout::PAGE && page->tiles.front().liveId && page->tiles.front().liveId != firstInstalled, "page turn");
+                if (!done) w.OnListMenuCancelled(w.listMenu);
+                break;
+            case 34:
+                check(page->focus == 6 && page->tiles[page->local()].label == "Other", "installed back");
+                if (!done) chooseTile(w, "SD emulators");
+                break;
+            case 35:
+                chooseTile(w, "NES");
+                break;
+            case 36:
+                fileFocus = chooseTile(w, file);
+                break;
+            case 37:
+                check(!page && w.menuActions.detail.find("NES") == 0, "NES file detail");
+                select(w, "Game information");
+                break;
+            case 38:
+                check(w.listMenu->hasCover() && w.menuActions.hint.find("File size") == 0, "NES file preflight");
+                if (!done) w.OnListMenuCancelled(w.listMenu);
+                break;
+            case 39:
+                check(!page && w.menuActions.detail.find("NES") == 0, "NES detail back");
+                if (!done) w.OnListMenuCancelled(w.listMenu);
+                break;
+            case 40:
+                check(page->focus == fileFocus && page->tiles[page->local()].label == file, "file focus");
+                if (!done) w.OnListMenuCancelled(w.listMenu);
+                break;
+            case 41:
+                check(page->tiles[page->local()].label == "NES", "system focus");
+                if (!done) w.OnListMenuCancelled(w.listMenu);
+                break;
+            case 42:
+                check(page->focus == 3 && page->tiles[page->local()].label == "SD emulators", "source focus");
+                if (!done) w.OnListMenuCancelled(w.listMenu);
+                break;
+            case 43: {
+                const auto stats = w.frameIntervals.snapshot(), cpu = w.frameMetrics.snapshot();
+                DEBUG_FUNCTION_LINE("Shelf frames count=%u fps_x10=%u p95_us=%u peak_us=%u cpu_p95_us=%u", stats.count, stats.fpsTenths(), stats.p95Us, stats.peakUs, cpu.p95Us);
+                check(w.gridInteractive() && !w.listMenu && !w.libraryGrid->isSearching() &&
+                              w.libraryGrid->getDisplayOrder() == gridOrder,
+                      "unchanged grid");
+                if (!done) DEBUG_FUNCTION_LINE("Universal test PASS pages=2 detail=1 wishlist=2 query=3 package=1 poster=1 cancel=1 emulators=2 vc=1 profiles=1 plugins=1");
+                done = true;
+                break;
+            }
+        }
+        ++stage;
     }
 
 public:
@@ -56,6 +165,7 @@ public:
             if (++wait > 1800) check(false, "worker timeout");
             return;
         }
+        if (stage >= 30) return shelves(w);
         if (++frame < 18) return;
         frame = 0;
         if (stage != 18) wait = 0;
@@ -244,8 +354,7 @@ public:
                 select(w, "Controller profile");
                 select(w, "Any controller");
                 check(!w.launchInProgress && w.libraryGrid->getSelectedGame() == focus, "classic focus");
-                if (!done) DEBUG_FUNCTION_LINE("Universal test PASS pages=2 detail=1 wishlist=2 query=3 package=1 poster=1 cancel=1 emulators=2 vc=1 profiles=1 plugins=1");
-                done = true;
+                if (!done) w.closeListMenu();
                 break;
         }
     }

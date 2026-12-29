@@ -428,6 +428,7 @@ namespace OfflineLibrary {
         return true;
     }
 
+    const std::vector<Live> &Index::boundTitles() const { return data->live; }
     size_t Index::size() const { return data->rows.size(); }
     size_t Index::installers() const { return data->packages.size(); }
     const Entry &Index::at(size_t i) const { return data->rows.at(i); }

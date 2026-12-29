@@ -1,4 +1,5 @@
 #include "LibraryBrowser.h"
+#include "EmulatorBrowser.h"
 #include "MainWindow.h"
 #include "PathLines.h"
 #include "fs/FSUtils.h"
@@ -137,12 +138,12 @@ void LibraryBrowser::poll() {
     cover.clear();
 }
 
-void LibraryBrowser::open(std::string text) {
+void LibraryBrowser::open(std::string text, bool browse, size_t focus) {
     if (worker.busy()) return window.showNotice("Search is finishing. Try again.");
     query      = {};
     query.text = std::move(text);
     matches.clear();
-    writable          = wishlist.load(Wishlist::profilePath());
+    writable          = !browse && wishlist.load(Wishlist::profilePath());
     const auto &prefs = QuickSettings::get();
     std::vector<OfflineLibrary::Live> titles;
     auto snapshot      = window.gameList.snapshot();
@@ -156,13 +157,95 @@ void LibraryBrowser::open(std::string text) {
                           storageLabel(t), QuickMenu::favorite(prefs, t.titleId), t.name});
     }
     liveCount    = titles.size();
-    auto prepare = [this, titles = std::move(titles)]() mutable {
+    auto prepare = [this, browse, titles = std::move(titles)]() mutable {
         const auto start = OSGetTime();
         if (!loaded) loaded = loadIndex(index);
         index.bind(std::move(titles));
+        if (browse) groups.rebuild(index, index.boundTitles());
         DEBUG_FUNCTION_LINE("Offline index ready=%u records=%u live=%u ms=%lld", unsigned(loaded), unsigned(index.size()), unsigned(liveCount), OSTicksToMilliseconds(OSGetTime() - start));
     };
-    run(loaded ? "Checking your library" : "Opening offline library", std::move(prepare), [this] { scopes(); });
+    run(loaded ? "Checking your library" : "Opening offline library", std::move(prepare), [this, browse, focus] { if(browse) folders(focus); else scopes(); });
+}
+
+namespace {
+    using Group = GameSources::Group;
+    struct Source {
+        Group group;
+        const char *name;
+        const char *mark;
+        const char *description;
+        uint32_t color;
+    };
+    constexpr Source sources[] = {
+            {Group::Native, "Wii U", "U", "Wii U releases", 0x08759a},
+            {Group::Digital, "eShop", "e", "Digital releases", 0xab4a14},
+            {Group::VC, "Virtual Console", "VC", "Installed classics", 0x6645af},
+            {Group::Count, "SD emulators", "SD", "Browse by system", 0x08755e},
+            {Group::Wii, "Wii", "Wii", "Wii mode", 0x4460a0},
+            {Group::Apps, "Apps", "APP", "Channels and apps", 0x9a3467},
+            {Group::Other, "Other", "?", "Unclassified titles", 0x486579},
+            {Group::Count, "Refresh", "+", "Recheck library", 0x475365},
+    };
+    constexpr size_t sdSlot = 3;
+    static_assert(sources[sdSlot].group == Group::Count);
+} // namespace
+
+void LibraryBrowser::folders(size_t focus) {
+    MenuActions menu;
+    menu.detail = scanning ? "Still reading games. Choose Refresh when ready." : !loaded ? "Offline index missing. Unclassified games appear in Other."
+                                                                                         : "Installed games by category and separate SD emulator files";
+    menu.shelf  = std::make_shared<Shelf::Page>(std::size(sources), focus, [this](size_t next) { folders(next); });
+    for (size_t slot = menu.shelf->first(); slot < menu.shelf->end(); ++slot) {
+        const auto &source = sources[slot];
+        std::string note   = source.description;
+        if (source.group != Group::Count) note = std::to_string(groups.titles(source.group).size()) + "  ·  " + note;
+        menu.shelf->add(Shelf::Kind::Folder, source.name, std::move(note), source.mark, source.color);
+        menu.add(source.name, [this, slot] {
+            if (slot == sdSlot) {
+                if (!window.emulators) window.emulators = std::make_unique<EmulatorBrowser>(window);
+                return window.emulators->open(false, [this, slot] { folders(slot); });
+            }
+            if (sources[slot].group == Group::Count) return open({}, true, slot);
+            installed(slot);
+        });
+    }
+    window.openListMenu("Library", std::move(menu));
+}
+
+void LibraryBrowser::installed(size_t slot, size_t focus) {
+    const auto &source = sources[slot];
+    const auto &titles = groups.titles(source.group);
+    MenuActions menu;
+    menu.back        = [this, slot] { folders(slot); };
+    const auto title = std::string("Library   /   ") + source.name;
+    if (titles.empty()) {
+        menu.detail = scanning ? "Still scanning for games" : "No titles in this folder";
+        menu.hint   = !loaded ? "Check the offline index or try Other" : "Refresh to check for new titles";
+        menu.add("Refresh library", [this, slot] { open({}, true, slot); });
+        menu.add("Back", menu.back);
+        return window.openListMenu(title, std::move(menu), 1);
+    }
+
+    menu.detail = std::to_string(titles.size()) + (titles.size() == 1 ? " installed title" : " installed titles");
+    menu.shelf  = std::make_shared<Shelf::Page>(titles.size(), focus, [this, slot](size_t next) { installed(slot, next); });
+    for (size_t i = menu.shelf->first(); i < menu.shelf->end(); ++i) {
+        auto id           = titles[i];
+        auto *info        = window.gameList.getGameInfo(id);
+        std::string label = info ? (info->longName.empty() ? info->name : info->longName) : "";
+        if (label.empty()) label = titleIdText(id);
+        std::replace(label.begin(), label.end(), '\n', ' ');
+        std::replace(label.begin(), label.end(), '\r', ' ');
+        std::string location = info ? storageLabel(*info) : "Unavailable";
+        if (location.empty()) location = "Installed";
+        if (info && source.group == Group::VC) {
+            const auto system = platform(*info);
+            if (system != "Wii U") location = system + "  ·  " + location;
+        }
+        menu.shelf->add(Shelf::Kind::Installed, label, location, source.mark, source.color, id);
+        // Same live preflight, profile and Wii display path as a Classic tile.
+        menu.add(label, [this, id] { window.OnGameLaunchSplashScreen(nullptr, id); });
+    }
+    window.openListMenu(title, std::move(menu));
 }
 
 void LibraryBrowser::scopes() {

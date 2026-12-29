@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ShelfPage.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -24,6 +25,7 @@ public:
     // Optional 16:9 preview above at most two buttons. Resource names only,
     // so building menu commands never decodes an image.
     std::string illustration;
+    std::shared_ptr<Shelf::Page> shelf;
     bool silent       = false; // ephemeral progress, play feedback on the result only
     bool coverPreview = false; // reserve space for a worker-loaded poster
 
@@ -45,7 +47,7 @@ public:
     using Reopen = std::function<void(MenuActions, int32_t)>;
     MenuActions page(int32_t &selection, const Reopen &reopen) && {
         constexpr size_t perPage = 4;
-        if (rows.size() <= 6) {
+        if (shelf || rows.size() <= 6) {
             return std::move(*this);
         }
         if (selection < 0 || (size_t) selection >= rows.size()) {

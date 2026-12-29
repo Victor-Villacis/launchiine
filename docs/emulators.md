@@ -1,5 +1,29 @@
 # Emulator library
 
+## Browse game folders
+
+Tap **Library** in the bottom left of the Classic home grid, or flick the right stick down from the grid in any layout. On a Wii Remote, bring the grid to the TV first. The Library button returns when a temporary status message clears. Recovery mode keeps the browser off.
+
+Both screens show the same eight-tile page. Use the D-pad or left stick to move, **A** to open or start, **B** to back up one level and **L / R** to turn pages. A Wii Remote uses **− / +** to turn pages. You can also tap or point at the footer buttons. For an installed game, tap to highlight and tap the selected game to start. Point with a Wii Remote and press **A** once to highlight, then release and press **A** again with the same Remote. The **Start** footer uses the current selection.
+
+| Folder | What belongs there |
+| --- | --- |
+| Wii U | Live titles classified as Wii U releases by the offline catalog, including games also sold digitally |
+| eShop | Live titles classified as eShop releases |
+| Virtual Console | Installed classics, including recognized NES and Super NES games |
+| SD emulators | Standalone game files grouped by system. One file gets one cartridge tile. |
+| Wii | Wii-mode software listed on the Wii U side, including recognized injects |
+| Apps | Published Aroma apps and recognized channels |
+| Other | Unclassified live titles and releases without reliable catalog metadata |
+
+**Refresh** rebuilds these counts from the available Wii U list. Use it after a late USB scan. Live platform information takes priority for Wii mode and recognizable Virtual Console entries. Edition matches require a matching title ID and product code. An inject may still carry donor metadata. Categories describe release types. They cannot tell you how you bought a title, whether a valid ticket exists or whether it will run. USB and Console labels identify storage separately.
+
+Choose **SD emulators → NES** to see individual files. The highlighted system shows its suggested app and native folder. An empty system offers setup help. Recognized imported systems appear alongside the six built-in ones. A selected game opens a compact details dialog with its location and available app actions. Check **Game information** for the local poster and file status. Selecting an app requires confirmation and a fresh file check. Pick the game again in the emulator. A hidden app may require the Homebrew Loader overlay.
+
+The library uses temporary views. It leaves your saved Classic folders, Nintendo's menu and storage untouched. It requests installed icons only for the visible page and builds system lists on a worker. No automatic SD scan occurs at boot. Installed tiles go through the usual launch checks. Neither the offline catalog nor an installer can supply a launchable tile on its own.
+
+### Advanced lists and filters
+
 Open **ZL → Library and layout → Emulator library**. To reuse the grid search text, go through **ZR → Console library → Emulator library**. The Classic grid, theme and icon slots stay as you arranged them.
 
 ## Use native backup folders
@@ -13,7 +37,7 @@ You can browse compatible backups directly in each standalone Wii U app. Each of
 | GB, GBC, GBA | [Visual Boy Advance GX](https://github.com/dborth/vbagx) | `sd:/vbagx/roms/` | .gb, .gbc, .gba |
 | Genesis / Mega Drive | [Genesis Plus GX ULTIMATE](https://github.com/cassiojsl/Genesis-Plus-GX-ULTIMATE-for-Wii-U/blob/wiiu-v1.4.0/wiiu/README.md) | `sd:/wiiu/apps/genplusultimate/roms/` | .md, .gen, .smd |
 
-1. Open **Emulators & folders** to check the path for your system, even with no games or index. Use the standard directory or one subfolder, such as `vbagx/roms/gba/`. Keep files uncompressed for discovery. The emulator itself may accept additional formats.
+1. In the advanced list, open **Emulators & folders** to check the path for your system, even with no games or index. Use the standard directory or one subfolder, such as `vbagx/roms/gba/`. Keep files uncompressed for discovery. The emulator itself may accept additional formats.
 2. After adding files, reopen **Emulator library**. With filters cleared, **SD backups** shows file entries separately from installed Virtual Console titles. **Browse games** shows both. The file count includes imported rows, which can be stale. Inspect **Game information → Location** to see the full path. A ROM adds no Wii U Menu icon.
 3. **Open** uses a live homebrew listing and asks for confirmation. Select the game in the emulator. If [Homebrew on Menu](https://github.com/wiiu-env/homebrew_on_menu_plugin#usage) hides the apps, keep your current visibility settings. With [Homebrew Loader](https://github.com/Sudachi-E/Homebrew-Loader/tree/V1.7) installed, return to the grid and use its default **L + R + D-pad Down** overlay. Select the corresponding app. The overlay controls can be remapped. Hidden apps cannot be started from Launchiine's list. A folder hint does not prove an app is installed.
 

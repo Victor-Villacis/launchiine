@@ -1,6 +1,7 @@
 #include "EmulatorBrowser.h"
 #include "LibraryBrowser.h"
 #include "MainWindow.h"
+#include "ShelfPage.h"
 #include "fs/FSUtils.h"
 #include "game/GameDb.h"
 #include "system/StartupHealth.h"
@@ -14,13 +15,36 @@ namespace {
     constexpr size_t PAGE       = 3;
     constexpr const char *INDEX = "fs:/vol/external01/wiiu/launchiine/emulator-v1.tsv";
 
+    struct SystemStyle {
+        const char *id, *mark;
+        uint32_t color;
+        const char *app = nullptr;
+    };
+    // Systems with a native app stay visible even before the first file is added.
+    constexpr SystemStyle styles[] = {
+            {"nes", "NES", 0xBE393F, "FCE Ultra GX"},
+            {"snes", "SNES", 0x6851AF, "Snes9x GX"},
+            {"gb", "GB", 0x527539, "VBA GX"},
+            {"gbc", "GBC", 0x087F82, "VBA GX"},
+            {"gba", "GBA", 0x4359BB, "VBA GX"},
+            {"genesis", "MD", 0x2769A2, "GenPlusGX"},
+            {"n64", "N64", 0x237948},
+            {"nds", "DS", 0x407489},
+            {"pce", "PCE", 0xB05521},
+            {"psx", "PS", 0x596783},
+            {"arcade", "ARC", 0xA43C86},
+    };
+
+    SystemStyle styleFor(const std::string &system) {
+        for (const auto &style : styles)
+            if (style.id == system) return style;
+        return {"", "SD", 0x356E82};
+    }
+
     // Homebrew Loader can show filenames even when Homebrew on Menu
     // hides every app. This is a hint, never an executable or launch path.
     std::string overlayHint(const std::string &system) {
-        const char *app = system == "nes" ? "FCE Ultra GX" : system == "snes"                               ? "Snes9x GX"
-                                                     : system == "genesis"                                  ? "GenPlusGX"
-                                                     : system == "gb" || system == "gbc" || system == "gba" ? "VBA GX"
-                                                                                                            : nullptr;
+        const char *app = styleFor(system).app;
         return app ? std::string("L + R + Down   ·   ") + app : "Homebrew Loader   ·   L + R + Down";
     }
 
@@ -73,18 +97,22 @@ std::vector<EmulatorLibrary::Entry> EmulatorBrowser::installedGames() const {
     return titles;
 }
 
-void EmulatorBrowser::open(bool fromSearch) {
-    back = [this, fromSearch] {
-        if (fromSearch) window.browser->scopes();
-        else
-            window.openLibraryTools();
-    };
+void EmulatorBrowser::open(bool fromSearch, Action parent) {
+    const bool visual = bool(parent);
+    if (visual) back = std::move(parent);
+    else
+        back = [this, fromSearch] {
+            if (fromSearch) window.browser->scopes();
+            else
+                window.openLibraryTools();
+        };
     platform.clear();
     collection.clear();
-    query = fromSearch ? window.browser->query.text : "";
+    query = !visual && fromSearch ? window.browser->query.text : "";
     window.gameProfiles.select();
     hits.clear();
-    auto load = [this, cancel = &window.browser->cancelScan, installed = installedGames()]() mutable {
+    shelves.clear();
+    auto load = [this, visual, cancel = &window.browser->cancelScan, installed = visual ? std::vector<EmulatorLibrary::Entry>{} : installedGames()]() mutable {
         if (!indexed) {
             uint8_t *raw   = nullptr;
             uint32_t bytes = 0;
@@ -100,6 +128,7 @@ void EmulatorBrowser::open(bool fromSearch) {
         // No inline scans on the grid, at boot or during search.
         scan = index.scanNative(cancel);
         if (scan == EmulatorLibrary::Scan::Cancelled) return;
+        if (visual) return buildShelves();
         std::sort(installed.begin(), installed.end(), [](const auto &a, const auto &b) { return a.title < b.title; });
         index.bindInstalled(std::move(installed));
         fileCount = 0;
@@ -119,7 +148,81 @@ void EmulatorBrowser::open(bool fromSearch) {
         loaded = !index.entries().empty();
         DEBUG_FUNCTION_LINE("Emulator index entries=%u systems=%u collections=%u", unsigned(index.entries().size()), unsigned(systems.size()), unsigned(collections.size()));
     };
-    window.browser->run("Reading emulator library", std::move(load), [this] { home(); });
+    window.browser->run("Reading emulator library", std::move(load), [this, visual] {
+        if (visual) platformShelf(0);
+        else
+            home();
+    });
+}
+
+// On the scan worker, group only disk rows. A previous advanced search may
+// have bound live Virtual Console titles to this same index.
+void EmulatorBrowser::buildShelves() {
+    const auto &rows = index.entries();
+    hits.reserve(rows.size());
+    for (size_t i = 0; i < rows.size(); ++i)
+        if (!rows[i].liveId) hits.push_back(i);
+    fileCount = hits.size();
+    std::sort(hits.begin(), hits.end(), [&](size_t a, size_t b) {
+        if (rows[a].platform != rows[b].platform) return rows[a].platform < rows[b].platform;
+        if (index.sortTitle(a) != index.sortTitle(b)) return index.sortTitle(a) < index.sortTitle(b);
+        if (rows[a].path != rows[b].path) return rows[a].path < rows[b].path;
+        return rows[a].key < rows[b].key;
+    });
+
+    for (const auto &style : styles)
+        if (style.app) shelves.push_back({style.id});
+    for (size_t first = 0; first < hits.size();) {
+        const auto &system = rows[hits[first]].platform;
+        size_t end         = first + 1;
+        while (end < hits.size() && rows[hits[end]].platform == system) ++end;
+        auto slot = std::find_if(shelves.begin(), shelves.end(), [&](const auto &s) { return s.system == system; });
+        if (slot == shelves.end()) shelves.push_back({system, first, end - first});
+        else {
+            slot->first = first;
+            slot->count = end - first;
+        }
+        first = end;
+    }
+}
+
+void EmulatorBrowser::platformShelf(size_t focus) {
+    MenuActions menu;
+    menu.back   = back;
+    menu.detail = "Choose a system to see its games or SD folder";
+    if (scan == EmulatorLibrary::Scan::Limit) menu.detail = "Scan limit · SD list may be out of date";
+    if (scan == EmulatorLibrary::Scan::Error) menu.detail = "Scan failed · SD list may be out of date";
+    menu.shelf = std::make_shared<Shelf::Page>(shelves.size(), focus, [this](size_t next) { platformShelf(next); });
+    for (size_t i = menu.shelf->first(); i < menu.shelf->end(); ++i) {
+        const auto &s             = shelves[i];
+        const auto style          = styleFor(s.system);
+        const auto label          = EmulatorLibrary::label(s.system);
+        const auto note           = s.count ? std::to_string(s.count) + (s.count == 1 ? " file" : " files") : "Folder setup";
+        const std::string purpose = style.app ? join({style.app, EmulatorLibrary::nativeFolder(s.system)}) : label;
+        menu.shelf->add(Shelf::Kind::Folder, label, note, style.mark, style.color, 0, purpose);
+        menu.add(label, [this, i] { gameShelf(i, 0); });
+    }
+    window.openListMenu("Library   /   SD emulators", std::move(menu));
+}
+
+void EmulatorBrowser::gameShelf(size_t slot, size_t focus) {
+    selectedSystem = slot;
+    const auto &s  = shelves[slot];
+    if (!s.count) return folder(s.system);
+    const auto style = styleFor(s.system);
+    MenuActions menu;
+    menu.back   = [this, slot] { platformShelf(slot); };
+    menu.detail = "Open a game for details, then select the file in the emulator";
+    menu.shelf  = std::make_shared<Shelf::Page>(s.count, focus, [this, slot](size_t next) { gameShelf(slot, next); });
+    for (size_t i = menu.shelf->first(); i < menu.shelf->end(); ++i) {
+        const auto position = s.first + i;
+        const auto &e       = index.entries()[hits[position]];
+        const auto note     = e.path.size() <= 22 ? e.path : e.native ? "Emulator folder"
+                                                                      : "Indexed file";
+        menu.shelf->add(Shelf::Kind::Cartridge, e.title, note, style.mark, style.color);
+        menu.add(e.title, [this, position] { details(position); });
+    }
+    window.openListMenu("SD emulators   /   " + EmulatorLibrary::label(s.system), std::move(menu));
 }
 
 void EmulatorBrowser::home() {
@@ -167,15 +270,19 @@ void EmulatorBrowser::folders() {
     menu.back   = [this] { home(); };
     menu.detail = "Choose a system for its backup folder";
     menu.hint   = "Reopen Emulator library to scan again";
-    for (const std::string system : {"nes", "snes", "gb", "gbc", "gba", "genesis"}) {
-        menu.add(EmulatorLibrary::label(system), [this, system] { folder(system); });
+    for (const auto &style : styles) {
+        if (style.app) menu.add(EmulatorLibrary::label(style.id), [this, system = style.id] { folder(system); });
     }
     window.openListMenu("Emulators & folders", std::move(menu));
 }
 
 void EmulatorBrowser::folder(const std::string &system) {
     MenuActions menu;
-    menu.back    = [this] { folders(); };
+    menu.back = [this] {
+        if (shelves.empty()) folders();
+        else
+            platformShelf(selectedSystem);
+    };
     menu.detail  = EmulatorLibrary::nativeFolder(system);
     auto choices = apps(system);
     menu.hint    = choices.empty() ? overlayHint(system) : "Choose the file inside the emulator";
@@ -296,8 +403,12 @@ void EmulatorBrowser::preferences(const std::string &key, const std::string &sys
 void EmulatorBrowser::details(size_t position) {
     const auto &e = index.entries()[hits[position]];
     MenuActions menu;
-    auto again  = [this, position] { details(position); };
-    menu.back   = [this, position] { page(position); };
+    auto again = [this, position] { details(position); };
+    menu.back  = [this, position] {
+        if (shelves.empty()) page(position);
+        else
+            gameShelf(selectedSystem, position - shelves[selectedSystem].first);
+    };
     menu.detail = join({EmulatorLibrary::label(e.platform), e.year, e.genre, e.players.empty() ? "" : e.players + "P"});
     if (e.liveId) {
         menu.hint = "Virtual Console · " + e.collection;
@@ -320,6 +431,7 @@ void EmulatorBrowser::details(size_t position) {
         menu.add("Open " + app.name + (app.name == preferred ? "   ·   Preferred" : ""), [this, app, position] { confirm(position, app); });
     }
     menu.add("Game information", [this, position] { preview(position); });
+    if (!shelves.empty()) menu.add("Location", [this, again, path = EmulatorLibrary::contentPath(e)] { window.browser->location(path, again); });
     menu.add("Preferred emulator", [this, again, key = e.key, system = e.platform] { preferences("A:" + key, system, again); });
     menu.add("Controller profile", [this, again, key = e.key, title = e.title] { window.chooseControllerProfile("R:" + key, title, again); });
     window.openListMenu(e.title, std::move(menu));

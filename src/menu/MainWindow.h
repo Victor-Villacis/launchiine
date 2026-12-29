@@ -274,6 +274,10 @@ private:
 
     void search();
     void openUniversal();
+    void openGameFolders();
+    void moveShelf(ShelfLayout::Move direction);
+    void updateShelf(GuiController *controller, bool newTouch);
+    std::optional<Shelf::Images> shelfImages;
     friend class LibraryBrowser;
     friend class EmulatorBrowser;
     void openEmulators(bool fromSearch);
