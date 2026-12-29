@@ -21,6 +21,7 @@
 #include "game/Theme.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
+#include "system/BootTrace.h"
 #include "system/MenuAudio.h"
 #include "system/RenderThread.h"
 #include "system/StartupHealth.h"
@@ -52,6 +53,7 @@ Application::Application()
     : bgMusic(nullptr), video(nullptr), mainWindow(nullptr), fontSystem(nullptr) {
     startedAt = OSGetTime();
     //! Select the resource set before any image enters the shared texture cache.
+    BootTrace::session().begin();
     StartupHealth::session().begin();
     if (StartupHealth::session().recovering()) {
         if (StartupHealth::session().manual()) {
@@ -59,8 +61,10 @@ Application::Application()
         } else {
             DEBUG_FUNCTION_LINE("Recovery mode after two incomplete starts");
         }
+        BootTrace::session().mark("recovery");
         QuickSettings::useRecoveryDefaults();
     } else {
+        BootTrace::session().mark("preferences");
         Theme::load();
         QuickSettings::selectUser(Accounts::currentPersistentId());
     }
@@ -83,13 +87,19 @@ Application::Application()
     DEBUG_FUNCTION_LINE("Menu layout: %s", prefs.layout == QuickSettings::Layout::Rows ? "rows" : prefs.layout == QuickSettings::Layout::Covers ? "covers"
                                                                                                                                                 : "classic");
     audioPending = prefs.ultraFast && (prefs.music || prefs.effects);
-    if (!audioPending) startMenuAudio();
-    if (!prefs.music && !prefs.effects) DEBUG_FUNCTION_LINE("Audio disabled at startup");
+    if (!prefs.music && !prefs.effects) {
+        BootTrace::session().mark("audio-off");
+        DEBUG_FUNCTION_LINE("Audio disabled at startup");
+    } else if (!audioPending) {
+        startMenuAudio();
+    }
 
+    BootTrace::session().mark("process-init");
     ProcUIInit(OSSavesDone_ReadyToRelease);
 }
 
 void Application::startMenuAudio() {
+    BootTrace::session().mark("audio-setup");
     const auto &prefs = QuickSettings::get();
     if (prefs.music && !bgMusic) {
         loadMusic();
@@ -220,6 +230,7 @@ bool Application::procUI(int64_t &acquiredAt) {
                 }
 
                 if (mainWindow == nullptr) {
+                    BootTrace::session().mark("window-init");
                     DEBUG_FUNCTION_LINE("Initialize main window");
                     mainWindow                  = new MainWindow(LAYOUT_WIDTH, LAYOUT_HEIGHT);
                     mainWindow->setMusicEnabled = [this](bool enabled) {
@@ -320,6 +331,7 @@ void Application::executeThread() {
         //! a frame has ~16 ms; log the ones that make the menu stutter and where the time went
         OSTime frameEnd = OSGetTime();
         if (!renderedFrames) {
+            BootTrace::session().mark("first-frame");
             DEBUG_FUNCTION_LINE("Menu first frame at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
         }
         if (restoreStart && renderedFrames) {
@@ -327,14 +339,17 @@ void Application::executeThread() {
         }
         if (!reportedLibrary && mainWindow->hasScannedLibrary()) {
             reportedLibrary = true;
+            BootTrace::session().mark("library-scan");
             DEBUG_FUNCTION_LINE("Menu first successful scan observed at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
         }
         if (!reportedDetails && mainWindow->readyTitles()) {
             reportedDetails = true;
+            BootTrace::session().mark("library-details");
             DEBUG_FUNCTION_LINE("Menu first details batch at %lld ms, %u titles", OSTicksToMilliseconds(frameEnd - startedAt), (unsigned) mainWindow->readyTitles());
         }
         if (!interactive && mainWindow->gridInteractive()) {
             interactive = true;
+            BootTrace::session().mark("grid-interactive");
             DEBUG_FUNCTION_LINE("Menu first interactive grid at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
         }
         if (fast && reportedDetails) {
@@ -373,13 +388,19 @@ void Application::executeThread() {
 
         //! heartbeat: tells a frozen render thread apart from a stuck loader in the logs
         if (++renderedFrames % 30 == 0) {
-            if (renderedFrames >= 120 && StartupHealth::session().pending() && mainWindow->hasScannedLibrary()) StartupHealth::session().healthy();
+            // A blocking profile picker can render for minutes before the
+            // first usable grid. Do not retire crash markers behind it.
+            auto &startup = StartupHealth::session();
+            if (startup.pending() && startup.observe(renderedFrames, mainWindow->acceptsGridInput(), mainWindow->hasScannedLibrary())) {
+                BootTrace::session().mark("startup-complete");
+            }
             MenuAudio::reportActivity();
             DEBUG_FUNCTION_LINE_VERBOSE("render thread alive, frame %u", renderedFrames);
         }
     }
 
     // A deliberate exit or fast handoff is also a completed startup.
+    BootTrace::session().mark("exit-begin");
     if (renderedFrames) StartupHealth::session().healthy();
     if (bgMusic) {
         bgMusic->SetVolume(0);
@@ -406,4 +427,5 @@ void Application::executeThread() {
         video = nullptr;
         libgui_memoryRelease();
     }
+    BootTrace::session().mark("render-stopped");
 }

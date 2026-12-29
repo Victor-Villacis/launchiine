@@ -1,5 +1,6 @@
 #include "game/SearchTags.h"
 #include "gui/GamePicker.h"
+#include "system/BootTrace.h"
 #include "system/LauncherUpdate.h"
 #include "system/StartupHealth.h"
 #include "menu/MenuActions.h"
@@ -28,6 +29,67 @@ static std::string get(const std::string &path) {
     return {std::istreambuf_iterator<char>(file), {}};
 }
 
+static void trace(const std::string &root) {
+    BootTrace::Trace current(root);
+    const auto marker = root + "/diagnostics.txt", log = root + "/boot-trace.txt";
+    const std::string token = "launchiine diagnostics v1\n";
+    const std::string header = "launchiine trace v1\nboot\n";
+    current.begin();
+    current.mark("ready");
+    assert(access(root.c_str(), F_OK) != 0);
+    assert(FileIO::ensureDirectory(root));
+    for (const auto &invalid : {std::string(), token.substr(0, token.size() - 1), token + "\n", token + '\0', token + "trailing"}) {
+        put(marker, invalid);
+        current.begin();
+        current.mark("ready");
+        assert(access(log.c_str(), F_OK) != 0 && get(marker) == invalid);
+    }
+    put(marker, token);
+    current.begin();
+    current.mark("library-ready");
+    current.mark("bad\nphase");
+    current.mark("bad\0phase");
+    current.mark("-bad");
+    current.mark("bad-");
+    current.mark("bad--phase");
+    current.mark("boot");
+    current.mark("Account");
+    current.mark("this-very-long-label-will-exceed-the-allowed-limit");
+    assert(get(log) == header + "library-ready\n");
+    current.begin();
+    current.mark("switch");
+    const auto previous = header + "library-ready\nboot\nswitch\n";
+    assert(get(log) == previous);
+    put(marker, "disabled");
+    current.begin();
+    current.mark("ready");
+    assert(get(log) == previous);
+    put(marker, token);
+    put(log, previous + "prof");
+    current.begin();
+    current.mark("recovery");
+    assert(get(log) == previous + "prof [incomplete]\nboot\nrecovery\n");
+    put(log, "foreign file replacement");
+    current.mark("ready");
+    assert(get(log) == "foreign file replacement");
+    for (const auto &foreign : {std::string(), std::string("foreign"), header.substr(0, header.size() - 1)}) {
+        put(log, foreign);
+        current.begin();
+        current.mark("ready");
+        assert(get(log) == foreign);
+    }
+    const std::string nearLimit = header + std::string(8192 - header.size() - 6, 'a') + "\n";
+    put(log, nearLimit);
+    current.begin();
+    current.mark("ready");
+    current.begin();
+    assert(get(log) == nearLimit + "boot\n" && get(log).size() == 8192);
+    put(log, nearLimit + "x");
+    current.begin();
+    assert(get(log) == nearLimit + "x");
+    std::cout << "PASS opt-in startup trace, interrupted writes, foreign files and size limit\n";
+}
+
 static void boot(const std::string &root) {
     using StartupHealth::Monitor;
     Monitor a(root), b(root), c(root), d(root);
@@ -37,8 +99,14 @@ static void boot(const std::string &root) {
     assert(!b.recovering());
     c.begin();
     assert(c.recovering() && !c.manual());
-    c.healthy();
+    assert(!c.observe(1200, false, true));  // picker
+    assert(!c.observe(1230, true, false));  // scan incomplete
+    assert(!c.observe(1260, true, true));   // empty library is valid
+    assert(!c.observe(1379, true, true));   // grace since first usable frame
+    assert(!c.observe(1380, false, true));  // a dialog is open again
+    assert(c.pending() && c.observe(1410, true, true));
     assert(c.recovering() && !c.pending());
+    assert(!c.observe(1440, true, true));
     const auto marker = root + "/safe-mode.txt";
     constexpr const char *safe = "launchiine safe v1\n";
     put(marker, safe);
@@ -62,6 +130,12 @@ static void boot(const std::string &root) {
     d.begin();
     assert(!d.recovering() && !d.manual() && d.pending());
     assert(get(marker) == std::string(safe) + "trailing");
+    // The Wii U supports append mode but not exclusive-create flags.
+    // Existing empty files, directories and foreign tokens must survive.
+    const auto empty = root + "/empty";
+    put(empty, "");
+    assert(StartupFile::create(empty.c_str()) < 0 && get(empty).empty());
+    assert(StartupFile::create(root.c_str()) < 0);
     put(root + "/startup-1.pending", "foreign");
     d.healthy();
     Monitor e(root);
@@ -256,6 +330,7 @@ static void search() {
 int main(int argc, char **argv) {
     assert(argc == 2);
     boot(std::string(argv[1]) + "/startup");
+    trace(std::string(argv[1]) + "/trace");
     update(std::string(argv[1]) + "/staged");
     search();
     pairedUpdateDialog();

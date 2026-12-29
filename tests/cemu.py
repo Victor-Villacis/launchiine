@@ -16,6 +16,7 @@ import build_library
 
 MENU = 0x00050000FB000001
 FIRST = 0x00050000FA000001
+TRACE_TOKEN = b"launchiine diagnostics v1\n"
 MANUAL_TOKEN = b"launchiine safe v1\n"
 MANUAL_LOG = "Recovery mode from safe-mode.txt"
 RECOVERY_LOG = "Recovery mode after two incomplete starts"
@@ -237,6 +238,8 @@ def prepare(args):
         (prefs / "typeface.txt").write_text(args.typeface + "\n")
     (prefs / "lastTitle.txt").write_text(f"{FIRST + args.count - 1:016X}\n")
     (prefs / "quick-settings.txt").write_bytes(preferences(args))
+    if getattr(args, "trace", False):
+        (prefs / "diagnostics.txt").write_bytes(TRACE_TOKEN)
     if getattr(args, "manual", False):
         (prefs / "safe-mode.txt").write_bytes(MANUAL_TOKEN)
     elif args.recovery:
@@ -417,6 +420,29 @@ def pack_settings(path):
     return meta[12] + 1, meta[13]
 
 
+def check_trace(prefs, recovery, manual, audio):
+    if (prefs / "diagnostics.txt").read_bytes() != TRACE_TOKEN:
+        raise ValueError("Changed startup trace request")
+    with (prefs / "boot-trace.txt").open("rb") as stream:
+        data = stream.read(8193)
+    if len(data) > 8192 or not data.startswith(b"launchiine trace v1\nboot\n") or not data.endswith(b"\n"):
+        raise ValueError("Damaged startup trace")
+    # A warm restart appends to the previous session. Never accept stale evidence.
+    stages = data.rsplit(b"\nboot\n", 1)[1].decode("ascii").splitlines()
+    required = ["process-init", "window-init", "first-frame", "library-scan", "library-details"]
+    required += ["recovery" if recovery else "preferences", "audio-off" if audio == "off" else "audio-setup"]
+    if not manual:
+        required.append("startup-complete")
+    if not recovery:
+        required += ["user-tile", "check-startup-user"]
+    forbidden = ({"preferences", "user-tile", "check-startup-user"} if recovery else {"recovery"})
+    forbidden.add("audio-setup" if audio == "off" else "audio-off")
+    if manual:
+        forbidden.add("startup-complete")
+    if forbidden.intersection(stages) or any(stages.count(stage) != 1 for stage in required):
+        raise ValueError("Unexpected or missing startup trace stage")
+
+
 def verify(args):
     portable = args.root / "portable"
     log = (portable / "log.txt").read_text(errors="replace")
@@ -516,7 +542,10 @@ def verify(args):
         font = "atkinson.ttf" if not recovery and args.typeface == "atkinson" else "font.ttf"
         expected += ("Bundled typeface: " + font,)
     if getattr(args, "grid_on_tv", False):
-        expected += ("Icon grid on the TV",)
+        if recovery and "Icon grid on the TV" in log:
+            raise ValueError("Recovery restored the screen swap")
+        if not recovery:
+            expected += ("Icon grid on the TV",)
         if (prefs / "screens.txt").read_text() != "gridOnTv=1\ntvInfo=1\n":
             raise ValueError("Saved screen preference changed")
     if any((prefs / f"startup-{n}.pending").exists() for n in (1, 2)):
@@ -537,6 +566,8 @@ def verify(args):
             if (prefs / "covers" / f"{product_code(i)}.lcv").read_bytes() != poster(i):
                 raise ValueError(f"Corrupt synthetic cover {i}")
     audio = "off" if recovery else args.audio
+    if getattr(args, "trace", False):
+        check_trace(prefs, recovery, manual, audio)
     music, effects = AUDIO_MODES[audio]
     for message, enabled in (("Audio disabled at startup", not (music or effects)),
                              ("Audio callback active", music or effects),
@@ -610,6 +641,7 @@ if __name__ == "__main__":
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
     parser.add_argument("--recovery", action="store_true",
                         help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
+    parser.add_argument("--trace", action="store_true", help="Request and verify the SD startup trace")
     parser.add_argument("--manual", action="store_true", help="Prepare or verify recovery via safe-mode.txt")
     parser.add_argument("--fast", action="store_true", help="Enable fast startup with deferred offscreen textures")
     parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")

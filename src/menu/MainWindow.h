@@ -115,8 +115,9 @@ public:
     }
 
     bool isKeyboardOpen() const;
+    bool acceptsGridInput() const { return !gridOpening && !dialogActive() && !isInputBlocked(); }
     bool gridInteractive() const {
-        return !gridOpening && !dialogActive() && !isInputBlocked() && (libraryGrid->resultCount() || (libraryGrid->isSearching() && hasScannedLibrary()));
+        return acceptsGridInput() && (libraryGrid->resultCount() || (libraryGrid->isSearching() && hasScannedLibrary()));
     }
     bool canStartAudio() const { return !launchInProgress; }
     uint32_t uploadedIcons() const { return gameList.uploadedIcons(); }
@@ -174,6 +175,7 @@ private:
     //! current user (top right) and the user picker
     void setupUserButton();
 
+    void openRecovery(const std::string &error = {});
     void openAccountSelect(bool allowCancel);
 
     void closeAccountSelect();
@@ -267,6 +269,7 @@ private:
 
     //! starts the original Wii U Menu once (needs the launchiine helper plugin to come back)
     void openOriginalMenu();
+    std::string requestOriginalMenu();
 
     void search();
     void openUniversal();

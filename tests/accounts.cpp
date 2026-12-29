@@ -6,11 +6,13 @@
 #include <cstring>
 #include <string>
 #include <vector>
+#include "menu/ProfileHandoff.h"
 
 namespace {
     unsigned sessions = 0, allocations = 0, reads = 0;
     std::string marker;
     std::vector<uint8_t> imageSlots;
+    bool failInit = false;
     bool missingBuffer = false;
     bool flushed = false;
     int64_t boot = 100000;
@@ -59,10 +61,19 @@ namespace nn::act {
         bool ok;
         bool IsSuccess() const { return ok; }
     };
-    constexpr unsigned MiiNameSize = 10;
+    constexpr size_t MiiNameSize = 11;
     uint8_t selected = 5, primary = 12;
-    void Initialize() { assert(sessions == 0); ++sessions; }
-    void Finalize() { assert(sessions == 1); --sessions; }
+    Result Initialize() {
+        assert(sessions == 0);
+        if (failInit) return {false};
+        ++sessions;
+        return {true};
+    }
+    Result Finalize() {
+        assert(sessions == 1);
+        --sessions;
+        return {true};
+    }
     bool IsSlotOccupied(uint8_t slot) {
         assert(sessions && slot >= 1 && slot <= 12);
         return slot == 1 || slot == 5 || slot == 12;
@@ -70,8 +81,9 @@ namespace nn::act {
     uint8_t GetDefaultAccount() { assert(sessions); return primary; }
     uint8_t GetSlotNo() { assert(sessions); return selected; }
     uint32_t GetPersistentId() { assert(sessions); return 1234; }
-    bool IsNetworkAccountEx(uint8_t slot) { return slot == 5; }
+    bool IsNetworkAccountEx(uint8_t slot) { assert(sessions); return slot == 5; }
     Result GetMiiNameEx(int16_t *name, uint8_t slot) {
+        assert(sessions);
         name[0] = 'A';
         return {slot != 12};
     }
@@ -86,7 +98,6 @@ namespace nn::act {
         out[18] = slot;
         return {true};
     }
-    Result LoadConsoleAccount(uint8_t slot, int, void *, bool) { return {IsSlotOccupied(slot)}; }
 }
 
 #define DEBUG_FUNCTION_LINE(...) ((void) 0)
@@ -94,8 +105,52 @@ namespace nn::act {
 #include "utils/TgaUtils.cpp"
 #include "game/Accounts.cpp"
 
+static void checkProfileHandoff() {
+    using namespace ProfileHandoff;
+    assert(staysOnCurrentUser(5, 5) && staysOnCurrentUser(12, 12));
+    assert(!staysOnCurrentUser(0, 0) && !staysOnCurrentUser(13, 13));
+    assert(!staysOnCurrentUser(5, 12) && !staysOnCurrentUser(5, 0));
+    unsigned requests = 0, returns = 0;
+    const auto open = [&] { ++requests; };
+    const auto back = [&] { ++returns; };
+    auto menu = confirm(open, back);
+    assert(menu.size() == 2 && menu.label(0) == "Open Wii U Menu" && menu.label(1) == "Back to users");
+    assert(!requests && !returns);
+    menu.take(1)();
+    assert(!menu.take(0) && !requests && returns == 1);
+    confirm(open, back).back();
+    assert(!requests && returns == 2);
+    confirm(open, back).take(0)();
+    assert(requests == 1 && returns == 2);
+    auto blocked = failed("Missing helper", back);
+    assert(blocked.detail == "Missing helper" && blocked.size() == 1);
+    blocked.take(0)();
+    assert(returns == 3 && requests == 1 && marker.empty() && !sessions);
+    // Recovery remains usable without the account service. A failed
+    // original-menu request stays visible and requires an explicit retry.
+    auto retry = recovery(false, "Missing helper", open);
+    assert(retry.detail == "Missing helper" && !retry.back);
+    retry.take(0)();
+    assert(requests == 1);
+    recovery(true, "", open).take(1)();
+    assert(requests == 2 && marker.empty() && !sessions);
+}
+
 int main() {
+    checkProfileHandoff();
     using Accounts::Images;
+    // No ACT call or Finalize is valid after an unsuccessful Initialize.
+    failInit = true;
+    for (auto mode : {Images::None, Images::CurrentOnly, Images::All}) {
+        assert(Accounts::list(mode).empty());
+    }
+    assert(Accounts::currentSlot() == 0 && Accounts::currentPersistentId() == 0);
+    assert(Accounts::defaultSlot() == 0 && !Accounts::shouldAskAtStart());
+    assert(!sessions && !allocations && !reads && imageSlots.empty());
+    // A transient failure must not poison later account lookups.
+    failInit = false;
+    assert(Accounts::currentSlot() == 5 && Accounts::currentPersistentId() == 1234);
+    assert(Accounts::defaultSlot() == 12 && !sessions);
     const auto names = Accounts::list(Images::None);
     assert(names.size() == 3 && !allocations && imageSlots.empty());
     assert(names[0].name == "A" && names[1].isNetwork && names[2].isDefault && names[2].name == "User 12");
@@ -130,5 +185,5 @@ int main() {
         assert(Accounts::shouldAskAtStart());
     }
     assert(!sessions);
-    std::puts("Accounts PASS (current user, text-only and full Mii images, bounded boot markers)");
+    std::puts("Accounts PASS (native handoff and recovery, ACT unavailable and retry, current user, text-only and full Mii images, bounded boot markers)");
 }

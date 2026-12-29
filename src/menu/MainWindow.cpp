@@ -22,6 +22,7 @@
 #include "EmulatorBrowser.h"
 #include "GameSplashScreen.h"
 #include "LibraryBrowser.h"
+#include "ProfileHandoff.h"
 #include "ScreenElements.h"
 #include "ThemeMenu.h"
 #include "TvInfoFrame.h"
@@ -38,6 +39,7 @@
 #include "gui/PlazaView.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
+#include "system/BootTrace.h"
 #include "system/Controllers.h"
 #include "system/StartupHealth.h"
 #include "utils/AsyncExecutor.h"
@@ -76,26 +78,24 @@ MainWindow::MainWindow(int32_t w, int32_t h)
         pointerValid[i] = false;
     }
     SetupMainView();
-    setupUserButton();
-    //! like the Wii U Menu: no default user, ask who is playing (once per boot)
-    auto chooseUser = [this] {
-        if (!launchInProgress && Accounts::shouldAskAtStart()) openAccountSelect(false);
-    };
+    // Avoid account queries and portraits on the recovery path. The user
+    // can still open a text-only picker explicitly with Minus.
     if (StartupHealth::session().recovering()) {
-        MenuActions menu;
-        menu.detail = StartupHealth::session().manual() ? "Safe mode requested on SD" : "Two starts did not finish";
-        menu.hint   = "Classic view · audio off · settings preserved";
-        menu.back   = chooseUser;
-        menu.add("Continue in recovery mode", chooseUser);
-        menu.add("Original Wii U Menu", [this, chooseUser] {
-            openOriginalMenu();
-            // A missing helper or an interrupted restore keeps us in Launchiine.
-            chooseUser();
-        });
-        openListMenu("Launchiine recovery", std::move(menu));
+        openRecovery();
     } else {
-        chooseUser();
+        BootTrace::session().mark("user-tile");
+        setupUserButton();
+        BootTrace::session().mark("check-startup-user");
+        if (Accounts::shouldAskAtStart()) openAccountSelect(false);
     }
+}
+
+void MainWindow::openRecovery(const std::string &error) {
+    auto menu = ProfileHandoff::recovery(StartupHealth::session().manual(), error, [this] {
+        const auto reason = requestOriginalMenu();
+        if (!reason.empty()) openRecovery(reason);
+    });
+    openListMenu("Launchiine recovery", std::move(menu));
 }
 
 void MainWindow::setupUserButton() {
@@ -160,7 +160,8 @@ void MainWindow::openAccountSelect(bool allowCancel) {
     if (accountFrame != nullptr || launchInProgress) {
         return;
     }
-    auto accounts = Accounts::list();
+    BootTrace::session().mark("picker-read");
+    auto accounts = Accounts::list(StartupHealth::session().recovering() ? Accounts::Images::None : Accounts::Images::All);
     if (accounts.empty()) {
         DEBUG_FUNCTION_LINE("No accounts found");
         showNotice("No users found");
@@ -170,6 +171,7 @@ void MainWindow::openAccountSelect(bool allowCancel) {
     accountFrame->accountChosen.connect(this, &MainWindow::OnAccountChosen);
     accountFrame->cancelled.connect(this, &MainWindow::OnAccountSelectCancelled);
     append(accountFrame);
+    BootTrace::session().mark("picker-ready");
 }
 
 void MainWindow::closeAccountSelect() {
@@ -186,26 +188,30 @@ void MainWindow::closeAccountSelect() {
 }
 
 void MainWindow::OnAccountChosen(AccountSelectFrame *frame, uint8_t slot) {
-    if (slot == Accounts::currentSlot()) {
+    if (!frame || frame != accountFrame || launchInProgress) return;
+    BootTrace::session().mark("picker-confirm");
+    if (ProfileHandoff::staysOnCurrentUser(slot, Accounts::currentSlot())) {
         Accounts::rememberChosenThisBoot();
         closeAccountSelect();
+        BootTrace::session().mark("user-retained");
         return;
     }
-    DEBUG_FUNCTION_LINE("Switching to account slot %u", slot);
-    launchInProgress = true;
-    gameList.setPaused(true);
-    if (!Accounts::load(slot)) {
-        DEBUG_FUNCTION_LINE("Switching account failed");
-        Sounds::play(Sounds::Id::Error);
-        launchInProgress = false;
-        gameList.setPaused(false);
-        inputCooldown = 15;
-        frame->allowRetry();
-        return;
-    }
-    stopTitleLoader();
-    Accounts::rememberChosenThisBoot();
-    SYSLaunchMenu();
+
+    // Never replace the process account under an active renderer, profile
+    // store and library workers. The original menu owns the actual switch.
+    const bool allowCancel = frame->canCancel();
+    closeAccountSelect();
+    const auto back = [this, allowCancel] { openAccountSelect(allowCancel); };
+    auto confirm    = ProfileHandoff::confirm([this, back] {
+        BootTrace::session().mark("user-handoff");
+        const auto error = requestOriginalMenu();
+        if (!error.empty()) {
+            BootTrace::session().mark("handoff-blocked");
+            openListMenu("Could not open Wii U Menu", ProfileHandoff::failed(error, back));
+        }
+       },
+                                              back);
+    openListMenu("Change user?", std::move(confirm), 1);
 }
 
 void MainWindow::OnAccountSelectCancelled(AccountSelectFrame *frame) {
@@ -643,7 +649,7 @@ void MainWindow::SetupMainView() {
     appendTv(tvInfo);
 
     setupSwapButton();
-    loadScreenSettings();
+    if (!StartupHealth::session().recovering()) loadScreenSettings();
 }
 
 namespace {
@@ -918,40 +924,36 @@ namespace {
 } // namespace
 
 void MainWindow::openOriginalMenu() {
-    std::string environment = launchiineEnvironment();
-    if (environment.empty()) {
-        refreshFolderViews({}, "men.rpx not found on the SD card");
-        return;
-    }
-    //! without the helper nothing would rename men.rpx back: the console would stay on the
-    //! original menu until the file is renamed on a PC
-    if (!fileExists(environment + "/plugins/" + HELPER_PLUGIN)) {
-        refreshFolderViews({}, std::string("Needs ") + HELPER_PLUGIN + " in the plugins folder (see README)");
-        return;
-    }
-    std::string men      = environment + "/men.rpx";
-    std::string disabled = environment + "/men.rpx.launchiine-off";
-    if (!pathAvailable(disabled) || !pathAvailable(RESTORE_MARKER)) {
-        showNotice("Check the previous menu restore on the SD card");
-        return;
-    }
-    std::string marker = disabled + "\n" + men + "\n";
+    const auto error = requestOriginalMenu();
+    if (!error.empty()) showNotice(error);
+}
+
+std::string MainWindow::requestOriginalMenu() {
+    const auto environment = launchiineEnvironment();
+    if (environment.empty()) return "Could not identify the active menu on SD";
+    if (!fileExists(environment + "/plugins/" + HELPER_PLUGIN)) return "Matching menu helper missing on SD";
+    const auto men      = environment + "/men.rpx";
+    const auto disabled = environment + "/men.rpx.launchiine-off";
+    if (!pathAvailable(disabled) || !pathAvailable(RESTORE_MARKER)) return "Check the previous menu restore on SD";
+    const auto marker = disabled + "\n" + men + "\n";
     FSUtils::CreateSubfolder("fs:/vol/external01/wiiu/launchiine");
-    if (FSUtils::saveBufferToFile(RESTORE_MARKER, (void *) marker.data(), marker.size()) != (int32_t) marker.size()) {
+    if (FSUtils::saveBufferToFile(RESTORE_MARKER, marker.data(), marker.size()) != (int32_t) marker.size()) {
         ::remove(RESTORE_MARKER);
-        showNotice("Could not write to the SD card");
-        return;
+        return "Could not write the menu restore file";
     }
     if (rename(men.c_str(), disabled.c_str()) != 0) {
         ::remove(RESTORE_MARKER);
-        refreshFolderViews({}, "Could not rename men.rpx");
-        return;
+        return "Could not rename men.rpx";
     }
     DEBUG_FUNCTION_LINE("Starting the original Wii U Menu (%s renamed, the helper plugin restores it)", men.c_str());
     launchInProgress = true;
+    setMusicEnabled(false);
     gameList.setPaused(true);
+    BootTrace::session().mark("menu-worker-stop");
     stopTitleLoader();
+    BootTrace::session().mark("menu-request");
     SYSLaunchMenu();
+    return {};
 }
 
 void MainWindow::openThemes() {

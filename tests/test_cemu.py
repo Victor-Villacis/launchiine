@@ -179,6 +179,33 @@ class EmulatorTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             cemu.verify(self.args)
 
+    def test_startup_trace_uses_latest_boot(self):
+        self.assertFalse((self.prefs / "diagnostics.txt").exists())
+        self.args.trace = True
+        self.args.root = self.root.parent / "trace"
+        with redirect_stdout(io.StringIO()):
+            cemu.prepare(self.args)
+        prefs = self.args.root / "portable/sdcard/wiiu/launchiine"
+        self.assertEqual((prefs / "diagnostics.txt").read_bytes(), cemu.TRACE_TOKEN)
+        trace = prefs / "boot-trace.txt"
+        start = b"launchiine trace v1\nboot\npreferences\naudio-off\nprocess-init\nwindow-init\n"
+        end = b"first-frame\nlibrary-scan\nlibrary-details\n"
+        valid = start + b"user-tile\ncheck-startup-user\n" + end + b"startup-complete\n"
+        trace.write_bytes(valid)
+        cemu.check_trace(prefs, False, False, "off")
+        for bad in (valid + b"boot\n", valid[:-1], valid + b"recovery\n",
+                    valid + b"audio-setup\n", valid + b"x\n" * 4100):
+            trace.write_bytes(bad)
+            with self.assertRaisesRegex(ValueError, "startup trace"):
+                cemu.check_trace(prefs, False, False, "off")
+        manual = valid + b"boot\nrecovery\naudio-off\nprocess-init\nwindow-init\n" + end
+        trace.write_bytes(manual)
+        cemu.check_trace(prefs, True, True, "off")
+        for forbidden in (b"user-tile", b"check-startup-user", b"startup-complete"):
+            trace.write_bytes(manual + forbidden + b"\n")
+            with self.assertRaisesRegex(ValueError, "startup trace"):
+                cemu.check_trace(prefs, True, True, "off")
+
     def test_recovery_markers_and_saved_preferences(self):
         self.args.recovery = True
         self.args.layout = "rows"

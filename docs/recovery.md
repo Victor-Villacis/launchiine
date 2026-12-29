@@ -5,8 +5,27 @@
 ## Starting with minimal preferences
 
 * To request recovery before the desktop loads, put a file named `safe-mode.txt` in `sd:/wiiu/launchiine/`. The entire file must be the ASCII text `launchiine safe v1` followed by one LF newline. No BOM, spaces after the text or CRLF. Leave it in place to keep starting in recovery. Remove only this file to stop requesting recovery.
-* Automatic recovery uses two exclusive startup markers in that directory. Two unfinished starts trigger recovery on the next start. A successful scan and 120 rendered frames, or a normal exit after rendering, retire recognized markers. Manual mode leaves those markers alone. An unwritable directory can prevent automatic detection.
-* Choose **Continue in recovery mode** for Classic with optional resources and audio disabled, or **Original Wii U Menu** for the helper route. Normal user selection still applies. Recovery preserves the saved settings. A missing helper limits what the on-screen route can do.
+* Automatic recovery uses two startup markers in that directory. Keep other writers such as FTP clients away from these files while the menu runs. Two unfinished starts trigger recovery on the next start. A scan must succeed and the grid must accept input, even if empty. The monitor checks every 30 frames and retires recognized markers once the grid is available at least 120 frames after the first such check. A normal exit after rendering also retires them. Manual mode leaves those markers alone. An unwritable directory can prevent automatic detection.
+* Choose **Continue with active user** for Classic on the GamePad with menu audio and optional features off. Recovery skips the saved screen swap, portrait and automatic user prompt. **−** still opens a text-only picker. **Original Wii U Menu** requests a one-time handoff. If its preflight fails, the dialog shows the reason and still lets you continue.
+
+**Older beta builds.** The Wii U toolchain pinned by this project rejected the original marker creation flags during Cemu testing. A missing marker in those builds cannot establish a healthy boot. The revised writer checks for an absent file and opens it in append mode without truncating existing data. Avoid concurrent edits on the SD.
+
+## Changing users
+
+A freeze with a repeating sound was reported while changing users in beta `50d5f7d`, followed by another freeze on startup. Disabling the menu and helper together restored normal startup in that test. No crash dump established the cause. Until the new path is validated on hardware, use Nintendo's menu for family account changes.
+
+In a normal launch with no default user, selecting the current user records a boot timestamp in `accountChosen.txt` to suppress repeat prompts for this boot. The file contains no name or account ID. Launchiine reads the active account from the system each time it starts.
+
+Choosing another user opens a confirmation with **Back to users** selected. **Open Wii U Menu** requests the same one-time handoff as the original-menu shortcut. Select your Mii and **Switch User** there. You must choose the user again in Nintendo's menu. Launchiine leaves the active account in place while it is running. If the handoff is unavailable, return to the picker. If the menu stops responding again, use the [powered-off rollback procedure](../README.md#return-to-the-original-menu).
+
+## Optional startup trace
+
+On builds with this feature, create `sd:/wiiu/launchiine/diagnostics.txt` while the console is off. Its exact contents must be `launchiine diagnostics v1` followed by one LF newline, with no BOM. Remove the request file to disable logging on the next start. Earlier builds including `50d5f7d` did not write this trace.
+
+* `boot-trace.txt` in that directory begins with `launchiine trace v1`. Each new `boot` starts a session. The trace contains stage names only. There are no account IDs, names, game IDs, addresses or per-frame writes. A trace ends at 8 KiB or earlier if a write would exceed the limit. Preserve a full log on a computer and move it aside before another test.
+* Look for `recovery` or `preferences`, `audio-off` or `audio-setup`, `first-frame`, `library-scan` and `grid-interactive`. The last two can occur in either order. The empty grid may have no `grid-interactive` line. `startup-complete` records the automatic monitor retiring its markers. Manual recovery does not create or retire them.
+* During a switch, `picker-confirm` can be followed by `user-retained` or, after explicit confirmation, `user-handoff`. A failed preflight records `handoff-blocked`. `menu-request` means the system call is about to run. `exit-begin` and `render-stopped` bracket render teardown.
+* Each line is closed separately. A power loss can still lose writes. An incomplete line can be labelled `[incomplete]` on the next boot. This is a progress record, not a crash dump. A buzz alone cannot identify a sound, account or storage fault.
 
 ## Recovering a preference file
 

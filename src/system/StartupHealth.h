@@ -1,12 +1,14 @@
 #pragma once
 
+#include "StartupFile.h"
+
 #include "fs/FileIO.h"
 #include <cstdio>
 #include <cstring>
 #include <utility>
 
 namespace StartupHealth {
-    // Two distinct create-only markers avoid a read/modify/write counter on FAT.
+    // Two distinct startup markers avoid a read/modify/write counter on FAT.
     // Never rename the running menu, change saved preferences or touch NAND.
     class Monitor {
     public:
@@ -26,7 +28,7 @@ namespace StartupHealth {
                     tracked = true;
                     continue;
                 }
-                const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+                const int fd = StartupFile::create(path.c_str());
                 if (fd < 0) return;
                 const auto count = write(fd, token, sizeof(token) - 1);
                 if (close(fd) != 0 || count != sizeof(token) - 1) {
@@ -37,6 +39,17 @@ namespace StartupHealth {
                 return;
             }
             recovery = tracked = true;
+        }
+
+        // A successful scan may yield an empty library. Count an accessible
+        // grid, even with no results, but never an open picker or dialog.
+        bool observe(unsigned frames, bool canUseGrid, bool scanned) {
+            if (!tracked || !canUseGrid || !scanned) return false;
+            // Time spent behind the initial picker is not a grace period.
+            if (!firstReadyFrame) firstReadyFrame = frames;
+            if (frames - firstReadyFrame < 120) return false;
+            healthy();
+            return true;
         }
 
         void healthy() {
@@ -65,6 +78,7 @@ namespace StartupHealth {
         }
 
         std::string directory;
+        unsigned firstReadyFrame = 0;
         bool tracked = false, recovery = false, requested = false;
     };
 

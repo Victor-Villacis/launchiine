@@ -98,7 +98,7 @@ The table gives Wii U button names. The hint strip follows the last controller u
 | Swap grid and companion | X or the GamePad corner button | 1 |
 | Search or edit the current query | + or tap the search field | B on the grid → Quick menu → Search library → My Library → Search and filters → Enter search |
 | Refine an active search | ZR or tap Refine | Point at Refine on the TV and press A |
-| Switch user | − or tap the Mii | B on the main grid → Users |
+| User picker | − or tap the Mii | B on the main grid → Users. Confirm a different user on the original Wii U Menu. |
 | System HOME Menu | HOME | HOME |
 
 Press **Right** from any last-column tile to enter the next page on the same row. On a short final page, use the closest available row. Press **Left** at the first column to cross back.
@@ -191,7 +191,7 @@ The browser never installs, deletes or modifies game packages. Rebuild the index
 | --- | --- |
 | Library and layout → Game updates | Compares separate installed patch versions with Nintendo's regional version list. Look for the source and age of the list. **Check now** bypasses the six-hour cache. **Review games** compares versions. An offline or incomplete list can miss updates. Use the original menu for installation. |
 | System apps | Shows shortcuts for detected system software, controller pairing and applets such as Download Management. Some entries guide you through the original menu. See [Wii U features](#wii-u-features-and-game-switching). |
-| Users | Shows the current and default users and switches between existing users. With no default, the picker normally appears once per boot. Account creation and default changes use the original menu. |
+| Users | Shows the current and default users. Pick the current user to continue. For another user, confirm **Open Wii U Menu**, then use **Switch User** there. This requires the matching helper. Nintendo handles account changes, creation and defaults. [Details and recovery](docs/recovery.md#changing-users). |
 | Original Wii U Menu | Requests a one-time return using the matching helper. See [recovery](#return-to-the-original-menu). |
 
 ## Wii U features and game switching
@@ -270,7 +270,7 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 | Purpose | Files |
 | --- | --- |
 | Preferences | `quick-settings.txt`, `profiles/<persistent-id>/quick-settings.txt`, `folders.txt`, `grid-order.txt`, `theme.txt`, `typeface.txt`, `screens.txt`, `wiidisplay.txt`, `lastTitle.txt` |
-| Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, `safe-mode.txt`, and any `.tmp` or `.prev` theme, typeface, quick-settings or grid-order files left during a save |
+| Recovery and session state | `startup-1.pending`, `startup-2.pending`, `update/`, `restore-men.txt`, `accountChosen.txt`, `safe-mode.txt`, optional `diagnostics.txt` and `boot-trace.txt`, and any `.tmp` or `.prev` theme, typeface, quick-settings or grid-order files left during a save |
 | Rebuildable data | `names.txt`, `icons.bin`, `updates.txt`, `gamedb8.txt`, `covers/*.lcv`, `covers/missing.txt` |
 | Optional search index | [`library-v1.tsv`](docs/library-builder.md), built from local catalog and inventory snapshots |
 | Optional emulator library | [`emulator-v1.tsv`, `emulator-art/*.lcv`](docs/emulators.md), read on demand |
@@ -318,6 +318,8 @@ The [Cemu USB simulation](docs/cemu.md#simulate-usb-discovery) replays a late ex
 ## Report a problem
 
 Include the build commit, firmware and Aroma version, exact steps, controller, grid screen, hint mode, selected theme and typeface, first and final USB counts, and whether the same game works in the original menu. A photo of the diagnostics screen helps. For a freeze, include the last log lines if available.
+
+For freezes, the optional [SD startup trace](docs/recovery.md#optional-startup-trace) records a short list of stages without account or game identifiers. It is off by default. The last stage can narrow down a hang without identifying its cause.
 
 The launcher tries the Aroma logging module first. Its fallback can send UDP logs on port 4405. On macOS, use `nc -klu 4405` on the same trusted network and press Control-C to stop. A clean build with `make VERBOSE=1` adds per-title details and a render heartbeat. Redact account, title and device information before sharing logs. Keep private console dumps, exports and caches out of issues and pull requests.
 
