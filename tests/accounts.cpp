@@ -63,6 +63,7 @@ namespace nn::act {
     };
     constexpr size_t MiiNameSize = 11;
     uint8_t selected = 5, primary = 12;
+    uint32_t persistent = 1234;
     Result Initialize() {
         assert(sessions == 0);
         if (failInit) return {false};
@@ -80,7 +81,7 @@ namespace nn::act {
     }
     uint8_t GetDefaultAccount() { assert(sessions); return primary; }
     uint8_t GetSlotNo() { assert(sessions); return selected; }
-    uint32_t GetPersistentId() { assert(sessions); return 1234; }
+    uint32_t GetPersistentId() { assert(sessions); return persistent; }
     bool IsNetworkAccountEx(uint8_t slot) { assert(sessions); return slot == 5; }
     Result GetMiiNameEx(int16_t *name, uint8_t slot) {
         assert(sessions);
@@ -136,8 +137,51 @@ static void checkProfileHandoff() {
     assert(requests == 2 && marker.empty() && !sessions);
 }
 
+static void checkUnavailableUser() {
+    using namespace ProfileHandoff;
+    const auto users = Accounts::list(Accounts::Images::None);
+    auto active = Accounts::currentIdentity();
+    assert(active.active() && active.slot == 5 && !active.unselected);
+    assert(canPick(active, active, users) && !canPick(active, active, {}));
+    auto missing = users;
+    missing.erase(missing.begin() + 1);
+    assert(!canPick(active, active, missing));
+
+    failInit = true;
+    const auto failed = Accounts::currentIdentity();
+    assert(!failed.active() && !failed.unselected && !canPick(active, failed, users));
+    failInit = false;
+    assert(canPick(failed, Accounts::currentIdentity(), users));
+    for (auto slot : {0, 3, 13, 255}) {
+        nn::act::selected = slot;
+        const auto unknown = Accounts::currentIdentity();
+        assert(!unknown.active() && unknown.unselected == (slot == 0));
+        assert(!canPick(active, unknown, users));
+    }
+    nn::act::selected = 5;
+    for (auto id : {0u, UINT32_MAX, 1235u}) {
+        nn::act::persistent = id;
+        const auto changed = Accounts::currentIdentity();
+        assert(changed.active() == (id == 1235u));
+        assert(!canPick(active, changed, users));
+    }
+    nn::act::persistent = 1234;
+    unsigned checked = 0, native = 0;
+    auto retry = [&] { ++checked; };
+    auto original = [&] { ++native; };
+    auto initial = unavailable(true, "", retry, original);
+    assert(initial.detail != unavailable(false, "", retry, original).detail);
+    initial.take(1)();
+    auto blocked = unavailable(true, "Missing helper", retry, original);
+    assert(blocked.detail == "Missing helper" && blocked.size() == 2);
+    blocked.back();
+    unavailable(false, "", retry, original).take(0)();
+    assert(checked == 2 && native == 1 && !sessions && marker.empty() && !reads && !allocations);
+}
+
 int main() {
     checkProfileHandoff();
+    checkUnavailableUser();
     using Accounts::Images;
     // No ACT call or Finalize is valid after an unsuccessful Initialize.
     failInit = true;

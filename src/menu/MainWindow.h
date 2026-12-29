@@ -49,7 +49,7 @@ class PlazaView;
 
 class MainWindow : public sigslot::has_slots<> {
 public:
-    MainWindow(int32_t w, int32_t h);
+    MainWindow(int32_t w, int32_t h, Accounts::Identity user);
 
     virtual ~MainWindow();
 
@@ -177,6 +177,7 @@ private:
 
     void openRecovery(const std::string &error = {});
     void openAccountSelect(bool allowCancel);
+    void openUserCheck(bool unselected, const std::string &error = {});
 
     void closeAccountSelect();
 
@@ -290,6 +291,7 @@ private:
     void OnGameTitleUpdated(gameInfo *info);
 
     int32_t width, height;
+    Accounts::Identity sessionUser;
     std::vector<GuiElement *> drcElements;
     std::vector<GuiElement *> tvElements;
 

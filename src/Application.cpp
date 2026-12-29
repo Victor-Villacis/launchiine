@@ -20,6 +20,7 @@
 #include "game/Sounds.h"
 #include "game/Theme.h"
 #include "gui/WPadInput.h"
+#include "menu/ProfileHandoff.h"
 #include "resources/Resources.h"
 #include "system/BootTrace.h"
 #include "system/MenuAudio.h"
@@ -66,7 +67,7 @@ Application::Application()
     } else {
         BootTrace::session().mark("preferences");
         Theme::load();
-        QuickSettings::selectUser(Accounts::currentPersistentId());
+        startupUser = ProfileHandoff::start();
     }
 
     //! wireless controllers: the Wii U Menu enables them itself, so we have to as well.
@@ -232,7 +233,7 @@ bool Application::procUI(int64_t &acquiredAt) {
                 if (mainWindow == nullptr) {
                     BootTrace::session().mark("window-init");
                     DEBUG_FUNCTION_LINE("Initialize main window");
-                    mainWindow                  = new MainWindow(LAYOUT_WIDTH, LAYOUT_HEIGHT);
+                    mainWindow                  = new MainWindow(LAYOUT_WIDTH, LAYOUT_HEIGHT, startupUser);
                     mainWindow->setMusicEnabled = [this](bool enabled) {
                         if (bgMusic) {
                             bgMusic->SetVolume(enabled ? 50 : 0);
@@ -252,6 +253,15 @@ bool Application::procUI(int64_t &acquiredAt) {
     }
 
     return executeProcess;
+}
+
+static void reportStartup(StartupHealth::Result result) {
+    if (result == StartupHealth::Result::Cleared) {
+        BootTrace::session().mark("startup-complete");
+    } else if (result == StartupHealth::Result::CleanupFailed) {
+        DEBUG_FUNCTION_LINE("Startup marker cleanup failed. Check the SD before the next boot.");
+        BootTrace::session().mark("marker-cleanup-failed");
+    }
 }
 
 void Application::executeThread() {
@@ -391,9 +401,7 @@ void Application::executeThread() {
             // A blocking profile picker can render for minutes before the
             // first usable grid. Do not retire crash markers behind it.
             auto &startup = StartupHealth::session();
-            if (startup.pending() && startup.observe(renderedFrames, mainWindow->acceptsGridInput(), mainWindow->hasScannedLibrary())) {
-                BootTrace::session().mark("startup-complete");
-            }
+            if (startup.pending()) reportStartup(startup.observe(renderedFrames, mainWindow->acceptsGridInput(), reportedLibrary));
             MenuAudio::reportActivity();
             DEBUG_FUNCTION_LINE_VERBOSE("render thread alive, frame %u", renderedFrames);
         }
@@ -401,7 +409,7 @@ void Application::executeThread() {
 
     // A deliberate exit or fast handoff is also a completed startup.
     BootTrace::session().mark("exit-begin");
-    if (renderedFrames) StartupHealth::session().healthy();
+    if (renderedFrames) reportStartup(StartupHealth::session().healthy());
     if (bgMusic) {
         bgMusic->SetVolume(0);
     }

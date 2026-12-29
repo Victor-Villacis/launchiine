@@ -1,8 +1,41 @@
 #pragma once
 
 #include "MenuActions.h"
+#include "game/Accounts.h"
+#include "game/QuickSettings.h"
+#include <algorithm>
 
 namespace ProfileHandoff {
+    // selectUser(0) enables writable shared history. Never use that
+    // fallback when ACT cannot identify a potentially personal library.
+    inline Accounts::Identity start() {
+        const auto user = Accounts::currentIdentity();
+        if (user.active()) QuickSettings::selectUser(user.persistentId);
+        else
+            QuickSettings::useRecoveryDefaults();
+        return user;
+    }
+
+    inline bool matchesSession(Accounts::Identity session, Accounts::Identity active) {
+        return active.active() && (!session.active() || (active.slot == session.slot && active.persistentId == session.persistentId));
+    }
+
+    inline bool canPick(Accounts::Identity session, Accounts::Identity active, const std::vector<Accounts::Account> &users) {
+        return matchesSession(session, active) && std::any_of(users.begin(), users.end(), [active](const auto &user) { return user.slot == active.slot; });
+    }
+
+    // A mandatory picker with no selectable active slot would loop forever
+    // on a missing helper. Keep an explicit retry and the native menu here.
+    inline MenuActions unavailable(bool unselected, const std::string &error, MenuActions::Action retry, MenuActions::Action original) {
+        MenuActions menu;
+        menu.detail = error.empty() ? (unselected ? "Choose a user in the Wii U Menu." : "Could not verify the active user.") : error;
+        menu.hint   = "Retry or power off if the menu is unavailable.";
+        menu.back   = retry;
+        menu.add("Retry user check", std::move(retry));
+        menu.add("Original Wii U Menu", std::move(original));
+        return menu;
+    }
+
     // A zero/unknown slot must never count as a successful user selection.
     inline bool staysOnCurrentUser(uint8_t selected, uint8_t active) {
         return selected && selected <= 12 && selected == active;

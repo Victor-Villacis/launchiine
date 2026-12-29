@@ -127,13 +127,19 @@ uint8_t Accounts::currentSlot() {
     return act.ready ? nn::act::GetSlotNo() : 0;
 }
 
-uint32_t Accounts::currentPersistentId() {
+Accounts::Identity Accounts::currentIdentity() {
     ActSession act;
-    if (!act.ready) return 0;
+    if (!act.ready) return {};
     const auto slot = nn::act::GetSlotNo();
-    if (!slot || slot > MAX_SLOTS || !nn::act::IsSlotOccupied(slot)) return 0;
+    if (!slot) return {0, 0, true};
+    if (slot > MAX_SLOTS || !nn::act::IsSlotOccupied(slot)) return {};
     const auto id = nn::act::GetPersistentId();
-    return id == UINT32_MAX ? 0 : id;
+    if (!id || id == UINT32_MAX) return {};
+    return {slot, id};
+}
+
+uint32_t Accounts::currentPersistentId() {
+    return currentIdentity().persistentId;
 }
 
 uint8_t Accounts::defaultSlot() {

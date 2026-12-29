@@ -57,8 +57,8 @@
 #include <sysapp/launch.h>
 #include <utility>
 
-MainWindow::MainWindow(int32_t w, int32_t h)
-    : width(w), height(h) {
+MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
+    : width(w), height(h), sessionUser(user) {
     // Polling starts only once construction finishes. The worker can scan
     // during UI creation, but it never touches controls or creates textures.
     const auto last = loadLastTitle();
@@ -82,6 +82,8 @@ MainWindow::MainWindow(int32_t w, int32_t h)
     // can still open a text-only picker explicitly with Minus.
     if (StartupHealth::session().recovering()) {
         openRecovery();
+    } else if (!sessionUser.active()) {
+        openUserCheck(sessionUser.unselected);
     } else {
         BootTrace::session().mark("user-tile");
         setupUserButton();
@@ -100,8 +102,8 @@ void MainWindow::openRecovery(const std::string &error) {
 
 void MainWindow::setupUserButton() {
     auto accounts   = Accounts::list(Accounts::Images::CurrentOnly);
-    uint8_t current = Accounts::currentSlot();
-    DEBUG_FUNCTION_LINE("%d accounts, current slot %u, default slot %u", (int) accounts.size(), current, Accounts::defaultSlot());
+    uint8_t current = sessionUser.slot;
+    DEBUG_FUNCTION_LINE("%d accounts, current slot %u", (int) accounts.size(), current);
     const Accounts::Account *account = nullptr;
     for (auto &a : accounts) {
         if (a.slot == current) {
@@ -155,19 +157,35 @@ void MainWindow::OnUserButtonClicked(GuiButton *button, const GuiController *con
     openAccountSelect(true);
 }
 
+void MainWindow::openUserCheck(bool unselected, const std::string &error) {
+    BootTrace::session().mark("user-check");
+    auto retry    = [this] { openAccountSelect(false); };
+    auto original = [this, unselected] {
+        const auto reason = requestOriginalMenu();
+        if (!reason.empty()) openUserCheck(unselected, reason);
+    };
+    openListMenu("Check Wii U user", ProfileHandoff::unavailable(unselected, error, retry, original));
+}
+
 void MainWindow::openAccountSelect(bool allowCancel) {
     if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     if (accountFrame != nullptr || launchInProgress) {
         return;
     }
     BootTrace::session().mark("picker-read");
-    auto accounts = Accounts::list(StartupHealth::session().recovering() ? Accounts::Images::None : Accounts::Images::All);
-    if (accounts.empty()) {
-        DEBUG_FUNCTION_LINE("No accounts found");
-        showNotice("No users found");
-        return;
+    const auto active = Accounts::currentIdentity();
+    const auto images = StartupHealth::session().recovering() || !sessionUser.active() ? Accounts::Images::None : Accounts::Images::All;
+    auto accounts     = ProfileHandoff::matchesSession(sessionUser, active) ? Accounts::list(images) : std::vector<Accounts::Account>{};
+    if (!ProfileHandoff::canPick(sessionUser, active, accounts)) {
+        if (allowCancel && StartupHealth::session().recovering()) return showNotice("No active user found");
+        return openUserCheck(active.unselected);
     }
-    accountFrame = new AccountSelectFrame(width, height, accounts, Accounts::currentSlot(), allowCancel);
+    if (!sessionUser.active()) {
+        // A successful retry keeps the read-only defaults chosen before the
+        // grid was built. Only the next start may load personal settings.
+        sessionUser = active;
+    }
+    accountFrame = new AccountSelectFrame(width, height, accounts, active.slot, allowCancel);
     accountFrame->accountChosen.connect(this, &MainWindow::OnAccountChosen);
     accountFrame->cancelled.connect(this, &MainWindow::OnAccountSelectCancelled);
     append(accountFrame);
@@ -190,7 +208,13 @@ void MainWindow::closeAccountSelect() {
 void MainWindow::OnAccountChosen(AccountSelectFrame *frame, uint8_t slot) {
     if (!frame || frame != accountFrame || launchInProgress) return;
     BootTrace::session().mark("picker-confirm");
-    if (ProfileHandoff::staysOnCurrentUser(slot, Accounts::currentSlot())) {
+    const auto active = Accounts::currentIdentity();
+    if (!ProfileHandoff::matchesSession(sessionUser, active)) {
+        closeAccountSelect();
+        if (StartupHealth::session().recovering()) return openRecovery("Could not verify the active user.");
+        return openUserCheck(active.unselected);
+    }
+    if (ProfileHandoff::staysOnCurrentUser(slot, active.slot)) {
         Accounts::rememberChosenThisBoot();
         closeAccountSelect();
         BootTrace::session().mark("user-retained");

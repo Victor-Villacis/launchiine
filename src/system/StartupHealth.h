@@ -8,6 +8,10 @@
 #include <utility>
 
 namespace StartupHealth {
+    enum class Result { Waiting,
+                        Cleared,
+                        CleanupFailed };
+
     // Two distinct startup markers avoid a read/modify/write counter on FAT.
     // Never rename the running menu, change saved preferences or touch NAND.
     class Monitor {
@@ -15,6 +19,8 @@ namespace StartupHealth {
         explicit Monitor(std::string root) : directory(std::move(root)) {}
 
         void begin() {
+            if (started) return;
+            started = true;
             // Read before creating any crash markers. The owner can leave
             // this file in place across boots, including on read-only media.
             if (matches(directory + "/safe-mode.txt", "launchiine safe v1\n")) {
@@ -22,10 +28,10 @@ namespace StartupHealth {
                 return;
             }
             if (!FileIO::ensureDirectory(directory)) return;
-            for (const auto *name : {"startup-1.pending", "startup-2.pending"}) {
+            for (const auto *name : markers) {
                 const auto path = directory + "/" + name;
                 if (matches(path, token)) {
-                    tracked = true;
+                    ++tracked;
                     continue;
                 }
                 const int fd = StartupFile::create(path.c_str());
@@ -35,30 +41,32 @@ namespace StartupHealth {
                     std::remove(path.c_str());
                     return;
                 }
-                tracked = true;
+                ++tracked;
                 return;
             }
-            recovery = tracked = true;
+            recovery = true;
         }
 
         // A successful scan may yield an empty library. Count an accessible
         // grid, even with no results, but never an open picker or dialog.
-        bool observe(unsigned frames, bool canUseGrid, bool scanned) {
-            if (!tracked || !canUseGrid || !scanned) return false;
+        Result observe(unsigned frames, bool canUseGrid, bool scanned) {
+            if (!tracked || !canUseGrid || !scanned) return Result::Waiting;
             // Time spent behind the initial picker is not a grace period.
             if (!firstReadyFrame) firstReadyFrame = frames;
-            if (frames - firstReadyFrame < 120) return false;
-            healthy();
-            return true;
+            if (frames - firstReadyFrame < 120) return Result::Waiting;
+            return healthy();
         }
 
-        void healthy() {
-            if (!tracked) return;
-            for (const auto *name : {"startup-2.pending", "startup-1.pending"}) {
-                const auto path = directory + "/" + name;
-                if (matches(path, token)) std::remove(path.c_str());
+        // Retire only the markers seen or created by this boot. Never
+        // retry from the render loop if the SD has become read-only.
+        Result healthy(int (*erase)(const char *) = std::remove) {
+            if (!tracked) return Result::Waiting;
+            auto result = Result::Cleared;
+            while (tracked) {
+                const auto path = directory + "/" + markers[--tracked];
+                if (!matches(path, token) || erase(path.c_str()) != 0) result = Result::CleanupFailed;
             }
-            tracked = false;
+            return result;
         }
 
         bool pending() const { return tracked; }
@@ -66,7 +74,8 @@ namespace StartupHealth {
         bool manual() const { return requested; }
 
     private:
-        static constexpr char token[] = "launchiine startup v1\n";
+        static constexpr const char *markers[] = {"startup-1.pending", "startup-2.pending"};
+        static constexpr char token[]          = "launchiine startup v1\n";
         template<size_t N>
         static bool matches(const std::string &path, const char (&expected)[N]) {
             FILE *file = fopen(path.c_str(), "rb");
@@ -79,7 +88,8 @@ namespace StartupHealth {
 
         std::string directory;
         unsigned firstReadyFrame = 0;
-        bool tracked = false, recovery = false, requested = false;
+        unsigned tracked         = 0;
+        bool started = false, recovery = false, requested = false;
     };
 
     inline Monitor &session() {

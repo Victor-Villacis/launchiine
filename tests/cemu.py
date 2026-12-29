@@ -420,7 +420,7 @@ def pack_settings(path):
     return meta[12] + 1, meta[13]
 
 
-def check_trace(prefs, recovery, manual, audio):
+def check_trace(prefs, recovery, manual, audio, after=0):
     if (prefs / "diagnostics.txt").read_bytes() != TRACE_TOKEN:
         raise ValueError("Changed startup trace request")
     with (prefs / "boot-trace.txt").open("rb") as stream:
@@ -428,7 +428,10 @@ def check_trace(prefs, recovery, manual, audio):
     if len(data) > 8192 or not data.startswith(b"launchiine trace v1\nboot\n") or not data.endswith(b"\n"):
         raise ValueError("Damaged startup trace")
     # A warm restart appends to the previous session. Never accept stale evidence.
-    stages = data.rsplit(b"\nboot\n", 1)[1].decode("ascii").splitlines()
+    start = data.rfind(b"\nboot\n") + 1
+    if not 0 <= after <= start:
+        raise ValueError("No new boot in startup trace")
+    stages = data[start:].decode("ascii").splitlines()[1:]
     required = ["process-init", "window-init", "first-frame", "library-scan", "library-details"]
     required += ["recovery" if recovery else "preferences", "audio-off" if audio == "off" else "audio-setup"]
     if not manual:
@@ -439,6 +442,7 @@ def check_trace(prefs, recovery, manual, audio):
     forbidden.add("audio-setup" if audio == "off" else "audio-off")
     if manual:
         forbidden.add("startup-complete")
+    forbidden.add("marker-cleanup-failed")
     if forbidden.intersection(stages) or any(stages.count(stage) != 1 for stage in required):
         raise ValueError("Unexpected or missing startup trace stage")
 
@@ -567,7 +571,10 @@ def verify(args):
                 raise ValueError(f"Corrupt synthetic cover {i}")
     audio = "off" if recovery else args.audio
     if getattr(args, "trace", False):
-        check_trace(prefs, recovery, manual, audio)
+        after = getattr(args, "trace_after", None)
+        if after is None and getattr(args, "warm", False):
+            raise ValueError("Warm trace verification needs --trace-after with the pre-boot byte count")
+        check_trace(prefs, recovery, manual, audio, after or 0)
     music, effects = AUDIO_MODES[audio]
     for message, enabled in (("Audio disabled at startup", not (music or effects)),
                              ("Audio callback active", music or effects),
@@ -641,6 +648,7 @@ if __name__ == "__main__":
     parser.add_argument("--layout", choices=("classic", "rows", "covers"), default="classic")
     parser.add_argument("--recovery", action="store_true",
                         help="Simulate two incomplete starts in a fresh profile or verify the recovery boot")
+    parser.add_argument("--trace-after", type=int, help="Trace size in bytes before a repeat boot")
     parser.add_argument("--trace", action="store_true", help="Request and verify the SD startup trace")
     parser.add_argument("--manual", action="store_true", help="Prepare or verify recovery via safe-mode.txt")
     parser.add_argument("--fast", action="store_true", help="Enable fast startup with deferred offscreen textures")
@@ -672,6 +680,8 @@ if __name__ == "__main__":
         parser.error("USB simulation needs 181 or 317 classic tiles without recovery, stress or pins")
     if options.stress and (options.count != 999 or options.layout != "covers" or options.pin or options.recovery):
         parser.error("Stress needs --layout covers --count 999 without a pinned query or recovery")
+    if options.trace_after is not None and (options.action != "verify" or not options.trace or options.trace_after < 0):
+        parser.error("Use --trace-after with verify --trace and a nonnegative byte count")
     if options.warm and options.action != "verify":
         parser.error("Use --warm only for repeat-run verification")
     if not 1 <= options.count <= 1000:

@@ -16,6 +16,8 @@ A freeze with a repeating sound was reported while changing users in beta `50d5f
 
 In a normal launch with no default user, selecting the current user records a boot timestamp in `accountChosen.txt` to suppress repeat prompts for this boot. The file contains no name or account ID. Launchiine reads the active account from the system each time it starts.
 
+If Launchiine cannot verify the active account at startup, it uses read-only preferences. **Retry user check** checks the system again. If that succeeds, confirm the active user in the text-only picker. Restart normally to reload personal settings. For an unselected or changed account, use **Original Wii U Menu**. If the helper is unavailable, use the powered-off rollback procedure. The optional trace records this prompt as `user-check`.
+
 Choosing another user opens a confirmation with **Back to users** selected. **Open Wii U Menu** requests the same one-time handoff as the original-menu shortcut. Select your Mii and **Switch User** there. You must choose the user again in Nintendo's menu. Launchiine leaves the active account in place while it is running. If the handoff is unavailable, return to the picker. If the menu stops responding again, use the [powered-off rollback procedure](../README.md#return-to-the-original-menu).
 
 ## Optional startup trace
@@ -23,7 +25,7 @@ Choosing another user opens a confirmation with **Back to users** selected. **Op
 On builds with this feature, create `sd:/wiiu/launchiine/diagnostics.txt` while the console is off. Its exact contents must be `launchiine diagnostics v1` followed by one LF newline, with no BOM. Remove the request file to disable logging on the next start. Earlier builds including `50d5f7d` did not write this trace.
 
 * `boot-trace.txt` in that directory begins with `launchiine trace v1`. Each new `boot` starts a session. The trace contains stage names only. There are no account IDs, names, game IDs, addresses or per-frame writes. A trace ends at 8 KiB or earlier if a write would exceed the limit. Preserve a full log on a computer and move it aside before another test.
-* Look for `recovery` or `preferences`, `audio-off` or `audio-setup`, `first-frame`, `library-scan` and `grid-interactive`. The last two can occur in either order. The empty grid may have no `grid-interactive` line. `startup-complete` records the automatic monitor retiring its markers. Manual recovery does not create or retire them.
+* Look for `recovery` or `preferences`, `audio-off` or `audio-setup`, `first-frame`, `library-scan` and `grid-interactive`. The last two can occur in either order. The empty grid may have no `grid-interactive` line. `startup-complete` records the automatic monitor retiring its markers. Manual recovery does not create or retire them. If marker deletion fails, the logger reports the failure once and the trace attempts to record `marker-cleanup-failed`. Check the card while powered off. A full or read-only card can also prevent tracing.
 * During a switch, `picker-confirm` can be followed by `user-retained` or, after explicit confirmation, `user-handoff`. A failed preflight records `handoff-blocked`. `menu-request` means the system call is about to run. `exit-begin` and `render-stopped` bracket render teardown.
 * Each line is closed separately. A power loss can still lose writes. An incomplete line can be labelled `[incomplete]` on the next boot. This is a progress record, not a crash dump. A buzz alone cannot identify a sound, account or storage fault.
 

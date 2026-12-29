@@ -193,7 +193,11 @@ class EmulatorTest(unittest.TestCase):
         valid = start + b"user-tile\ncheck-startup-user\n" + end + b"startup-complete\n"
         trace.write_bytes(valid)
         cemu.check_trace(prefs, False, False, "off")
-        for bad in (valid + b"boot\n", valid[:-1], valid + b"recovery\n",
+        with self.assertRaisesRegex(ValueError, "No new boot"):
+            cemu.check_trace(prefs, False, False, "off", len(valid))
+        trace.write_bytes(valid + valid.split(b"\n", 1)[1])
+        cemu.check_trace(prefs, False, False, "off", len(valid))
+        for bad in (valid + b"boot\n", valid[:-1], valid + b"recovery\n", valid + b"marker-cleanup-failed\n",
                     valid + b"audio-setup\n", valid + b"x\n" * 4100):
             trace.write_bytes(bad)
             with self.assertRaisesRegex(ValueError, "startup trace"):

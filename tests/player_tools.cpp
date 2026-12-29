@@ -92,6 +92,26 @@ static void trace(const std::string &root) {
 
 static void boot(const std::string &root) {
     using StartupHealth::Monitor;
+    using StartupHealth::Result;
+    Monitor lost(root);
+    lost.begin();
+    assert(lost.healthy([](const char *) { errno = EROFS; return -1; }) == Result::CleanupFailed);
+    assert(!lost.pending() && lost.healthy() == Result::Waiting);
+    assert(lost.observe(300, true, true) == Result::Waiting);
+    assert(get(root + "/startup-1.pending") == "launchiine startup v1\n");
+    assert(std::remove((root + "/startup-1.pending").c_str()) == 0);
+
+    // Leave a marker that appeared after begin() to its own writer.
+    Monitor own(root);
+    own.begin();
+    own.begin(); // Re-entry must not count as a second failed startup.
+    assert(access((root + "/startup-2.pending").c_str(), F_OK) != 0);
+    put(root + "/startup-2.pending", "launchiine startup v1\n");
+    assert(own.healthy() == Result::Cleared);
+    own.begin();
+    assert(!own.pending());
+    assert(get(root + "/startup-2.pending") == "launchiine startup v1\n");
+    assert(std::remove((root + "/startup-2.pending").c_str()) == 0);
     Monitor a(root), b(root), c(root), d(root);
     a.begin();
     assert(!a.recovering() && a.pending());
@@ -99,14 +119,14 @@ static void boot(const std::string &root) {
     assert(!b.recovering());
     c.begin();
     assert(c.recovering() && !c.manual());
-    assert(!c.observe(1200, false, true));  // picker
-    assert(!c.observe(1230, true, false));  // scan incomplete
-    assert(!c.observe(1260, true, true));   // empty library is valid
-    assert(!c.observe(1379, true, true));   // grace since first usable frame
-    assert(!c.observe(1380, false, true));  // a dialog is open again
-    assert(c.pending() && c.observe(1410, true, true));
+    assert(c.observe(1200, false, true) == Result::Waiting);  // picker
+    assert(c.observe(1230, true, false) == Result::Waiting);  // scan incomplete
+    assert(c.observe(1260, true, true) == Result::Waiting);   // empty library is valid
+    assert(c.observe(1379, true, true) == Result::Waiting);   // grace since first usable frame
+    assert(c.observe(1380, false, true) == Result::Waiting);  // a dialog is open again
+    assert(c.pending() && c.observe(1410, true, true) == Result::Cleared);
     assert(c.recovering() && !c.pending());
-    assert(!c.observe(1440, true, true));
+    assert(c.observe(1440, true, true) == Result::Waiting);
     const auto marker = root + "/safe-mode.txt";
     constexpr const char *safe = "launchiine safe v1\n";
     put(marker, safe);
@@ -137,7 +157,7 @@ static void boot(const std::string &root) {
     assert(StartupFile::create(empty.c_str()) < 0 && get(empty).empty());
     assert(StartupFile::create(root.c_str()) < 0);
     put(root + "/startup-1.pending", "foreign");
-    d.healthy();
+    assert(d.healthy() == Result::CleanupFailed && !d.pending());
     Monitor e(root);
     e.begin();
     assert(!e.recovering() && get(root + "/startup-1.pending") == "foreign");
