@@ -3,6 +3,7 @@
 #include "resources/Resources.h"
 #include "system/MenuAudio.h"
 #include "utils/logger.h"
+#include <coreinit/time.h>
 #include <gui/GuiSound.h>
 #include <string>
 #include <sys/stat.h>
@@ -17,6 +18,9 @@ namespace {
     // required: a stalled mixer must keep both its handler and these objects.
     GuiSound *sounds[(int) Sounds::Id::Count] = {};
     bool loaded                               = false;
+    // The menu thread owns these timestamps. A queued AX voice can take
+    // a frame to become visible to GuiSound::IsPlaying().
+    OSTime lastPlay[(int) Sounds::Id::Count] = {};
 } // namespace
 
 namespace Sounds {
@@ -57,6 +61,7 @@ namespace Sounds {
             delete sound;
             sound = nullptr;
         }
+        for (auto &time : lastPlay) time = 0;
         loaded = false;
     }
 
@@ -75,8 +80,14 @@ namespace Sounds {
             init();
         }
         GuiSound *sound = sounds[(int) id];
-        if (sound != nullptr) {
-            sound->Play();
-        }
+        if (!sound) return;
+        // libgui 20220109 Play calls Stop, which waits for the mixer.
+        // Two panels can be created on one frame during a user check.
+        // Let an active cue finish without restarting its decoder.
+        auto &last     = lastPlay[(int) id];
+        const auto now = OSGetTime();
+        if ((last && now >= last && now - last < static_cast<OSTime>(OSMillisecondsToTicks(32))) || sound->IsPlaying()) return;
+        sound->Play();
+        last = OSGetTime();
     }
 } // namespace Sounds

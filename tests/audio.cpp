@@ -122,6 +122,10 @@ const uint8_t *Resources::GetFile(const char *name) {
 }
 uint32_t Resources::GetFileSize(const char *) { return sizeof(sample); }
 
+using OSTime = int64_t;
+static OSTime clockTick = 100, playCost = 0;
+static OSTime OSGetTime() { return clockTick; }
+static bool effectPlaying;
 static unsigned live, userSounds, plays;
 struct GuiSound {
     GuiSound(const uint8_t *data, int32_t size) {
@@ -137,7 +141,8 @@ struct GuiSound {
         assert(published && !inFrame.load() && live);
         --live;
     }
-    void Play() { ++plays; }
+    bool IsPlaying() const { return effectPlaying; }
+    void Play() { ++plays; clockTick += playCost; }
 };
 static int sampleStat(const char *path, struct stat *info) {
     if (!strstr(path, "/open.ogg")) return -1;
@@ -184,6 +189,31 @@ int main() {
     Sounds::play(static_cast<Sounds::Id>(-1));
     Sounds::init();
     assert(live == 8 && userSounds == 1 && plays == 1 && Sounds::activeCount() == live);
+    // A replacement dialog can request the same effect before the mixer
+    // has processed its first start. Other effects should still play.
+    for (int i = 0; i < 100; ++i) Sounds::play(Sounds::Id::Open);
+    Sounds::play(Sounds::Id::Back);
+    assert(plays == 2);
+    clockTick += 31;
+    Sounds::play(Sounds::Id::Open);
+    assert(plays == 2);
+    effectPlaying = true;
+    clockTick += 1000;
+    Sounds::play(Sounds::Id::Open);
+    assert(plays == 2);
+    effectPlaying = false;
+    Sounds::play(Sounds::Id::Open);
+    assert(plays == 3);
+    // Time spent inside Play must not consume the queued-voice guard.
+    playCost = 40;
+    Sounds::play(Sounds::Id::Menu);
+    playCost = 0;
+    Sounds::play(Sounds::Id::Menu);
+    assert(plays == 4);
+    clockTick += 32;
+    Sounds::play(Sounds::Id::Menu);
+    assert(plays == 5);
+    puts("PASS queued, concurrent, slow-starting and completed sound effects");
     MenuAudio::reportActivity();
     assert(registrations == 2 && !frames && !activeLogs);
     std::thread audio([] {
