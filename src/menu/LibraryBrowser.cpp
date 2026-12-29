@@ -1,5 +1,6 @@
 #include "LibraryBrowser.h"
 #include "MainWindow.h"
+#include "PathLines.h"
 #include "fs/FSUtils.h"
 #include "game/Folders.h"
 #include "game/GameDb.h"
@@ -32,8 +33,8 @@ namespace {
 
     std::string scopeName(const Query &q) {
         if (q.wishlistOnly) return "Wishlist";
-        if (q.scope == Scope::Mine) return "My Library";
-        return q.scope == Scope::Installers ? "Available to Install" : "All Games";
+        if (q.scope == Scope::Mine) return "Installed games & apps";
+        return q.scope == Scope::Installers ? "SD installers" : "All Games";
     }
 
     std::string status(const Entry &item) {
@@ -77,10 +78,12 @@ namespace {
 } // namespace
 
 void LibraryBrowser::run(const std::string &label, Action job, Action done, bool saving) {
-    // Back cancels presentation, never the lifetime of a running worker.
+    // Cancel long directory scans cooperatively. Writes still finish and
+    // the slot stays occupied until poll() has consumed the job.
+    cancelScan.store(false, std::memory_order_relaxed);
     finished = std::move(done);
     MenuActions menu;
-    menu.back   = [this] { finished = {}; };
+    menu.back   = [this] { cancelScan.store(true, std::memory_order_relaxed); finished = {}; };
     menu.detail = saving ? "Saving continues if you go back" : "Press Back to cancel";
     menu.silent = true;
     menu.add(saving ? "Return to grid" : "Cancel", menu.back);
@@ -103,6 +106,7 @@ void LibraryBrowser::run(const std::string &label, Action job, Action done, bool
 }
 
 void LibraryBrowser::stop() {
+    cancelScan.store(true, std::memory_order_relaxed);
     finished = {};
     worker.stop();
 }
@@ -164,8 +168,8 @@ void LibraryBrowser::open(std::string text) {
 void LibraryBrowser::scopes() {
     MenuActions menu;
     menu.back   = [this] { window.openQuickMenu(window.quickFromSettings); };
-    menu.detail = loaded ? "Search offline · Choose a collection" : "Offline index missing or damaged";
-    menu.hint   = loaded ? "SD list reflects the last inventory" : "My Library still works without an index";
+    menu.detail = loaded ? "Choose where to search" : "Offline index missing or damaged";
+    menu.hint   = loaded ? "SD installers are an inventory only" : "Installed titles still work without an index";
     if (scanning) menu.hint = "Still scanning · Refresh installed titles";
     auto add = [&](Scope scope, size_t count) {
         OfflineLibrary::Query q;
@@ -184,7 +188,7 @@ void LibraryBrowser::scopes() {
         menu.add("Wishlist unavailable", [this] { message("Check your profile and wishlist.txt", [this] { scopes(); }); });
     menu.add("Emulator library", [this] { window.openEmulators(true); });
     menu.add("Refresh installed titles", [this] { open(query.text); });
-    window.openListMenu("Search library", std::move(menu));
+    window.openListMenu("Console library", std::move(menu));
 }
 
 void LibraryBrowser::select(Scope scope, bool wishlistOnly) {
@@ -254,6 +258,25 @@ void LibraryBrowser::refine(size_t position) {
     menu.add("Clear search and filters", [this] { query.text.clear(); select(query.scope, query.wishlistOnly); });
     menu.add("Switch collection", [this] { scopes(); });
     window.openListMenu(scopeName(query), std::move(menu));
+}
+
+void LibraryBrowser::location(const std::string &path, Action back, size_t first) {
+    const auto lines = PathLines::split(path);
+    if (first >= lines.size()) return message("Location unavailable", std::move(back));
+    MenuActions menu;
+    menu.detail = lines[first];
+    if (first + 1 < lines.size()) menu.hint = lines[first + 1];
+    menu.back = back;
+    if (first + 2 < lines.size()) {
+        menu.rightRow = menu.size();
+        menu.add("Next", [this, path, back, first] { location(path, back, first + 2); });
+    }
+    if (first) {
+        menu.leftRow = menu.size();
+        menu.add("Previous", [this, path, back, first] { location(path, back, first - 2); });
+    }
+    menu.add("Return", std::move(back));
+    window.openListMenu("Location   ·   " + std::to_string(first / 2 + 1) + " / " + std::to_string((lines.size() + 1) / 2), std::move(menu));
 }
 
 void LibraryBrowser::message(const std::string &text, Action back) {
@@ -354,11 +377,11 @@ void LibraryBrowser::details(size_t position) {
     menu.back   = [this, position] { page(position); };
     menu.detail = subtitle(item);
     menu.hint   = live ? "Installed · " + status(item) : item.folder.empty() ? "Catalog only · No live match"
-                                                                             : "SD inventory · Check package for status";
+                                                                             : "SD inventory · Check only, no install";
     if (live && window.gameList.getGameInfo(live)) {
         // Neither a catalog ID nor a package ever enters the launch path.
         menu.add("Start", [this, live] { window.OnGameLaunchSplashScreen(nullptr, live); });
-        menu.add("Show in My Library", [this, live] {
+        menu.add("Show on grid", [this, live] {
             auto *grid = window.activeGrid();
             grid->jumpTo(live);
             if (grid->getSelectedGame() != live) {
@@ -449,6 +472,9 @@ void LibraryBrowser::package(size_t position) {
         if (state == PackageCheck::State::Different) title = "Different package ID";
         if (state == PackageCheck::State::Missing) title = "Package not found";
         menu.add("Back to title", menu.back);
+        menu.add("Package location", [this, position] {
+            location("sd:/install/" + std::string(index.at(matches[position]).folder), [this, position] { details(position); });
+               });
         window.openListMenu(title, std::move(menu));
     };
     run("Checking package", std::move(read), std::move(show));

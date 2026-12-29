@@ -25,9 +25,15 @@ private:
     bool loaded = false, indexed = false;
     std::vector<EmulatorLibrary::Entry> installedGames() const;
 
+    size_t fileCount           = 0;
+    EmulatorLibrary::Scan scan = EmulatorLibrary::Scan::Ready;
     void home();
+    void folders();
+    void folder(const std::string &system);
+    void startApp(const App &app, const std::string &system, Action retry);
+    void confirmApp(const App &app, Action cancel, Action proceed, const std::string &detail);
     void filter(bool bySystem, size_t first = 0, size_t end = 0);
-    void search();
+    void search(bool filesOnly = false);
     void page(size_t position);
     void jump(size_t begin, size_t end, size_t position);
     void details(size_t position);

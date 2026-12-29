@@ -46,7 +46,7 @@ public:
             focus = w.libraryGrid->getSelectedGame();
             DEBUG_FUNCTION_LINE("Universal test begin");
             w.openQuickMenu(false);
-            select(w, "Search library");
+            select(w, "Console library");
             ++stage;
             return;
         }
@@ -74,12 +74,12 @@ public:
             case 1:
                 check(b.loaded && b.writable && b.wishlist.keys().empty(), "fixture data");
                 DEBUG_FUNCTION_LINE("Universal test loaded records=%u installers=%u live=%u", unsigned(b.index.size()), unsigned(b.index.installers()), unsigned(b.liveCount));
-                select(w, "My Library");
+                select(w, "Installed games & apps");
                 break;
             case 2:
                 check(b.matches.size() == b.liveCount, "live results");
                 w.OnListMenuCancelled(w.listMenu);
-                select(w, "Available to Install");
+                select(w, "SD installers");
                 break;
             case 3:
                 check(b.matches.size() == b.index.installers() && b.matches.size() >= 6, "package results");
@@ -99,7 +99,9 @@ public:
                 break;
             case 7:
                 check(w.menuActions.hint.find("Refresh") != std::string::npos, "absent package");
-                select(w, "Back to title");
+                select(w, "Package location");
+                check(w.menuActions.detail.find("sd:/install/") == 0, "package folder");
+                select(w, "Return");
                 select(w, "Add to wishlist");
                 break;
             case 8:
@@ -136,7 +138,7 @@ public:
                 check(w.menuActions.size() && w.menuActions.label(0) == "Start", "live detail");
                 check(w.libraryGrid->getSelectedGame() == focus && !w.launchInProgress, "grid focus");
                 w.applySearch("Fixture 014");
-                select(w, "Show in My Library");
+                select(w, "Show on grid");
                 check(!w.listMenu && w.libraryGrid->getSelectedGame() == 0x00050000FA00000DULL && !w.libraryGrid->isSearching(), "show outside filter");
                 w.jumpToId(focus);
                 b.query.text = "mairo kart";
@@ -179,6 +181,13 @@ public:
             }
             case 20:
                 check(w.emulators && w.emulators->loaded && w.emulators->systems.size() == 3, "emulator inventory");
+                check(w.emulators->scan == EmulatorLibrary::Scan::Ready, "native folder scan");
+                check(w.emulators->fileCount == (b.liveCount == 1000 ? 10000u : 3u), "SD backups");
+                select(w, "Emulators & folders");
+                select(w, "NES");
+                check(w.menuActions.detail == "sd:/fceugx/roms/", "NES directory");
+                select(w, "Other systems");
+                w.OnListMenuCancelled(w.listMenu);
                 select(w, "Platform");
                 select(w, "NES");
                 break;

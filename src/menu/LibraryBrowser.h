@@ -2,6 +2,7 @@
 #include "game/LibraryWorker.h"
 #include "game/OfflineLibrary.h"
 #include "game/Wishlist.h"
+#include <atomic>
 #include <functional>
 
 class MainWindow;
@@ -40,6 +41,7 @@ private:
     void package(size_t position);
     void saveWish(size_t position, const std::string &key);
     void poster(size_t position, std::string key);
+    void location(const std::string &path, Action back, size_t first = 0);
     void message(const std::string &text, Action back);
     void edit(size_t position);
     MainWindow &window;
@@ -50,6 +52,7 @@ private:
     size_t liveCount = 0;
     bool loaded = false, writable = false;
     bool failed = false, scanning = false;
+    std::atomic<bool> cancelScan{false};
     LibraryWorker worker;
     Action finished;
     std::string cover;

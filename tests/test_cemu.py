@@ -101,6 +101,7 @@ class EmulatorTest(unittest.TestCase):
         self.assertEqual((prefs / "emulator-art/nes.lcv").read_bytes(), cemu.poster(2))
         self.assertTrue((prefs / "emulator-v1.tsv").read_bytes().startswith(b"LUE1\t2\t"))
         self.assertEqual((profile / "sdcard/roms/nes/Example.nes").read_bytes(), b"fixture")
+        self.assertEqual((profile / "sdcard/fceugx/roms/Family/Native.nes").read_bytes(), b"fixture")
         self.assertFalse((profile / "sdcard/roms/gba/Missing.gba").exists())
         self.assertFalse(list(profile.rglob("*.tmd")))
         self.assertFalse(list(profile.rglob("*.rpx")))

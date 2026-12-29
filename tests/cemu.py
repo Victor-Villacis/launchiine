@@ -254,7 +254,12 @@ def prepare(args):
         (prefs / "library-v1.tsv").write_bytes(index_data)
         (prefs / "covers").mkdir(exist_ok=True)
         (prefs / "covers/AMKE01.lcv").write_bytes(poster(1))
-        # These are display fixtures only. The single content stub is inert.
+        # Inert content stubs only. Leave the 10,000-row stress case full.
+        if args.count < 1000:
+            native = portable / "sdcard/fceugx/roms/Family"
+            native.mkdir(parents=True)
+            (native / "Native.nes").write_bytes(b"fixture")
+            (native / "._Native.nes").write_bytes(b"sidecar")
         games = portable / "sdcard/roms/nes"
         games.mkdir(parents=True)
         (games / "Example.nes").write_bytes(b"fixture")

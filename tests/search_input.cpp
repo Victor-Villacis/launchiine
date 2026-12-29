@@ -1,9 +1,27 @@
 #include "menu/SearchInput.h"
+#include "menu/PathLines.h"
 #include <cassert>
 #include <iostream>
 
 int main() {
     using namespace SearchInput;
+    assert(PathLines::split("").empty());
+    for (int n = 0; n < 90; ++n) {
+        std::string path = "sd:/install/" + std::string(n, 'W') + u8"東京🎮 [0005000012345678]";
+        auto lines = PathLines::split(path);
+        std::string result;
+        for (const auto &line : lines) {
+            result += line;
+            std::string_view part(line);
+            int count = 0;
+            while (!part.empty()) {
+                assert(nextCodePoint(part) != 0xfffd);
+                ++count;
+            }
+            assert(count && count <= 22);
+        }
+        assert(path == result);
+    }
     Buffer buffer{};
     auto check = [&](std::string_view value, int32_t limit, std::u16string_view expected) {
         buffer.fill(0xFFFF);

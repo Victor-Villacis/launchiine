@@ -30,7 +30,7 @@ EMULATORS = {
     "VBA GX": {"gb", "gbc", "gba"}, "VBAGX": {"gb", "gbc", "gba"},
     "Visual Boy Advance GX": {"gb", "gbc", "gba"},
     "mGBA": {"gb", "gbc", "gba"}, "Gambatte": {"gb", "gbc"},
-    "Genesis Plus GX": {"genesis"}, "Our64": {"n64"}, "NooDS": {"nds", "gba"},
+    "Genesis Plus GX": {"genesis"}, "Genesis Plus GX ULTIMATE": {"genesis"}, "GenPlusGX": {"genesis"}, "Our64": {"n64"}, "NooDS": {"nds", "gba"},
     "WiiUStation": {"psx"}, "PCSX-ReARMed": {"psx"}, "FinalBurn Neo": {"arcade"}, "FBNeo": {"arcade"},
 }
 LIMITS = {"title": 255, "publisher": 128, "genre": 128, "collection": 96, "emulator": 96}
