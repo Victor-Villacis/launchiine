@@ -26,6 +26,17 @@ namespace Accounts {
     //! slot of the account that is loaded now (0 if unknown)
     uint8_t currentSlot();
 
+    // Read the selected slot and its identity in one ACT session. A failed
+    // lookup and an explicit "no user selected" need different guidance.
+    struct Identity {
+        uint8_t slot          = 0;
+        uint32_t persistentId = 0;
+        bool unselected       = false;
+
+        bool active() const { return persistentId != 0; }
+    };
+    Identity currentIdentity();
+
     //! Stable local ID for preference files. Zero means no usable account.
     uint32_t currentPersistentId();
 
@@ -38,7 +49,4 @@ namespace Accounts {
 
     //! remember that a user was picked during this boot
     void rememberChosenThisBoot();
-
-    //! On success the caller must restart the menu to use the new account.
-    bool load(uint8_t slot);
 } // namespace Accounts

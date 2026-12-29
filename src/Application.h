@@ -35,6 +35,7 @@ public:
 private:
     void loadMusic();
     void startMenuAudio();
+    Accounts::Identity startupUser;
     bool audioPending = false;
     bool procUI(int64_t &acquiredAt);
     void executeThread();

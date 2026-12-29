@@ -53,11 +53,11 @@ The physical names follow the last active input. Supported controllers use the e
 
 ## Startup recovery
 
-8. Test in a disposable [Cemu profile](cemu.md#test-the-dashboard-and-recovery). Two incomplete starts leave `startup-1.pending` and `startup-2.pending` under `wiiu/launchiine/`. The next start offers **Continue in recovery mode** and **Original Wii U Menu**. Recovery starts in Classic with built-in resources and temporary quick settings. Audio, motion, launch history, automatic catalog refresh, update checks and automatic controller identification start off. Staged updates are blocked.
+8. Test in a disposable [Cemu profile](cemu.md#test-the-dashboard-and-recovery). Two incomplete starts leave `startup-1.pending` and `startup-2.pending` under `wiiu/launchiine/`. The next start offers **Continue with active user** and **Original Wii U Menu**. Recovery starts in Classic with built-in resources and temporary quick settings. Audio, motion, launch history, automatic catalog refresh, update checks and automatic controller identification start off. Staged updates are blocked.
 
 ![Recovery choices in a disposable Cemu profile](screenshots/startup-recovery.png)
 
-Launchiine removes its own markers after 120 rendered frames and a successful library scan or a clean exit after rendering. The next normal start should use your existing settings. On a system with no default user, confirm a failed original-menu handoff still offers the account picker. The monitor needs writable storage and a working launcher executable. It cannot fix a failure before the monitor runs. For a persistent loop, fully power off and follow [manual rollback](../README.md#return-to-the-original-menu). Do not deliberately interrupt power on the console.
+Check that startup markers remain while the recovery dialog is open. Allow at least 120 frames after the first successful scan with an accessible grid, or exit normally after rendering. The next automatic start should use your existing settings. A manual safe-mode request stays active until removed. A failed original-menu request should keep the recovery dialog open with the reason. Use **−** to check the text-only picker. See [recovery and diagnostics](recovery.md). The monitor needs writable storage and a working launcher executable. It cannot fix a failure before the monitor runs. For a persistent loop, fully power off and follow [manual rollback](../README.md#return-to-the-original-menu). Do not deliberately interrupt power on the console.
 
 ## Update a test installation
 

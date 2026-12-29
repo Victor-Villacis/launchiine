@@ -86,8 +86,11 @@ namespace QuickSettings {
 
 #define DEBUG_FUNCTION_LINE(...) ((void) 0)
 #include "game/QuickSettings.cpp"
+#include "menu/ProfileHandoff.h"
 
 namespace Accounts {
+    Identity identity;
+    Identity currentIdentity() { return identity; }
     uint8_t selected = 1;
     uint8_t currentSlot() { return selected; }
 }
@@ -745,13 +748,26 @@ namespace {
         files[playerFile] = old;
         const auto snapshot = files;
         const auto readsBefore = reads;
+        // An ACT outage must not switch a personal user to writable shared
+        // history, even if later ACT reads succeed during the same session.
+        Accounts::identity = {};
+        auto unavailable = ProfileHandoff::start();
+        assert(!unavailable.active() && !usesSharedStore());
+        Accounts::identity = {2, 0x80000002};
+        assert(ProfileHandoff::matchesSession(unavailable, Accounts::currentIdentity()));
+        assert(!usesSharedStore() && !toggleFavorite(GAME) && remember(GAME));
+        assert(readsBefore == reads && files == snapshot);
+        Accounts::identity = {0, 0, true};
+        assert(ProfileHandoff::start().unselected && !usesSharedStore());
+        assert(!toggleFavorite(GAME) && remember(GAME) && files == snapshot);
         useRecoveryDefaults();
         assert(!canPersonalize() && !personal() && !get().history && !get().motion && !get().music && !get().effects);
         assert(get().layout == Layout::Classic && get().favorites.empty() && get().recent.empty());
         assert(get().pinnedSearch.empty() && !setPinnedSearch("temporary"));
         assert(!setPersonal(true) && !setMusic(true) && !toggleFavorite(DEMO) && remember(GAME));
         assert(readsBefore == reads && files == snapshot);
-        selectUser(0x80000002);
+        Accounts::identity = {2, 0x80000002};
+        assert(ProfileHandoff::start().active());
         assert(personal() && get().favorites == std::vector<uint64_t>{APP});
         selectUser(UINT32_MAX);
         assert(!canPersonalize() && !personal() && files == snapshot);

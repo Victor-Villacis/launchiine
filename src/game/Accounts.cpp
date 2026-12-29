@@ -52,17 +52,22 @@ namespace {
     }
 
     struct ActSession {
+        const bool ready = nn::act::Initialize().IsSuccess();
+
         ActSession() {
-            nn::act::Initialize();
+            if (!ready) DEBUG_FUNCTION_LINE("ACT initialization failed");
         }
+        ActSession(const ActSession &) = delete;
+        ActSession &operator=(const ActSession &) = delete;
         ~ActSession() {
-            nn::act::Finalize();
+            if (ready) nn::act::Finalize();
         }
     };
 } // namespace
 
 std::vector<Accounts::Account> Accounts::list(Images images) {
     ActSession act;
+    if (!act.ready) return {};
     std::vector<Account> result;
     const auto defaultSlot = nn::act::GetDefaultAccount();
     const auto current     = images == Images::CurrentOnly ? nn::act::GetSlotNo() : 0;
@@ -119,25 +124,34 @@ std::vector<Accounts::Account> Accounts::list(Images images) {
 
 uint8_t Accounts::currentSlot() {
     ActSession act;
-    return nn::act::GetSlotNo();
+    return act.ready ? nn::act::GetSlotNo() : 0;
+}
+
+Accounts::Identity Accounts::currentIdentity() {
+    ActSession act;
+    if (!act.ready) return {};
+    const auto slot = nn::act::GetSlotNo();
+    if (!slot) return {0, 0, true};
+    if (slot > MAX_SLOTS || !nn::act::IsSlotOccupied(slot)) return {};
+    const auto id = nn::act::GetPersistentId();
+    if (!id || id == UINT32_MAX) return {};
+    return {slot, id};
 }
 
 uint32_t Accounts::currentPersistentId() {
-    ActSession act;
-    const auto slot = nn::act::GetSlotNo();
-    if (!slot || slot > MAX_SLOTS || !nn::act::IsSlotOccupied(slot)) return 0;
-    const auto id = nn::act::GetPersistentId();
-    return id == UINT32_MAX ? 0 : id;
+    return currentIdentity().persistentId;
 }
 
 uint8_t Accounts::defaultSlot() {
     ActSession act;
-    return nn::act::GetDefaultAccount();
+    return act.ready ? nn::act::GetDefaultAccount() : 0;
 }
 
 bool Accounts::shouldAskAtStart() {
-    if (defaultSlot() != 0) {
-        return false;
+    // An unavailable service cannot tell us whether the console has a default user.
+    {
+        ActSession act;
+        if (!act.ready || nn::act::GetDefaultAccount() != 0) return false;
     }
     //! the menu restarts after every game; only ask once per boot
     uint8_t *buffer = nullptr;
@@ -162,11 +176,4 @@ void Accounts::rememberChosenThisBoot() {
     int len = snprintf(text, sizeof(text), "%016llX\n", (unsigned long long) bootTime());
     FSUtils::CreateSubfolder(SETTINGS_DIR);
     FSUtils::saveBufferToFile(BOOT_FILE, text, len);
-}
-
-bool Accounts::load(uint8_t slot) {
-    ActSession act;
-    auto res = nn::act::LoadConsoleAccount(slot, 0, nullptr, false);
-    DEBUG_FUNCTION_LINE("LoadConsoleAccount(%u): %s (%08X)", slot, res.IsSuccess() ? "ok" : "failed", (unsigned) ((NNResult) res).value);
-    return res.IsSuccess();
 }

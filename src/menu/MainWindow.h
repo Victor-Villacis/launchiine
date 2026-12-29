@@ -49,7 +49,7 @@ class PlazaView;
 
 class MainWindow : public sigslot::has_slots<> {
 public:
-    MainWindow(int32_t w, int32_t h);
+    MainWindow(int32_t w, int32_t h, Accounts::Identity user);
 
     virtual ~MainWindow();
 
@@ -115,8 +115,9 @@ public:
     }
 
     bool isKeyboardOpen() const;
+    bool acceptsGridInput() const { return !gridOpening && !dialogActive() && !isInputBlocked(); }
     bool gridInteractive() const {
-        return !gridOpening && !dialogActive() && !isInputBlocked() && (libraryGrid->resultCount() || (libraryGrid->isSearching() && hasScannedLibrary()));
+        return acceptsGridInput() && (libraryGrid->resultCount() || (libraryGrid->isSearching() && hasScannedLibrary()));
     }
     bool canStartAudio() const { return !launchInProgress; }
     uint32_t uploadedIcons() const { return gameList.uploadedIcons(); }
@@ -174,7 +175,9 @@ private:
     //! current user (top right) and the user picker
     void setupUserButton();
 
+    void openRecovery(const std::string &error = {});
     void openAccountSelect(bool allowCancel);
+    void openUserCheck(bool unselected, const std::string &error = {});
 
     void closeAccountSelect();
 
@@ -267,6 +270,7 @@ private:
 
     //! starts the original Wii U Menu once (needs the launchiine helper plugin to come back)
     void openOriginalMenu();
+    std::string requestOriginalMenu();
 
     void search();
     void openUniversal();
@@ -287,6 +291,7 @@ private:
     void OnGameTitleUpdated(gameInfo *info);
 
     int32_t width, height;
+    Accounts::Identity sessionUser;
     std::vector<GuiElement *> drcElements;
     std::vector<GuiElement *> tvElements;
 

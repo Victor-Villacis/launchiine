@@ -131,7 +131,7 @@ For the recovery drill, prepare a separate Rows profile with the two simulated u
 ```sh
 trial="$HOME/Launchiine-recovery"
 python3 tests/cemu.py prepare "$trial" --rpx ./men.rpx --layout rows --count 315 --audio both --recovery
-# Start the wrapped title in the isolated Cemu copy. Wait for the recovery screen and at least 120 frames. Close Cemu.
+# Start the wrapped title in the isolated Cemu copy. Choose Continue with active user. Wait for the grid and at least 150 frames. Close Cemu.
 python3 tests/cemu.py verify "$trial" --layout rows --count 315 --audio both --recovery
 # Launch again with the same profile, check the Rows view, then close Cemu.
 python3 tests/cemu.py verify "$trial" --layout rows --count 315 --audio both
@@ -142,6 +142,8 @@ A recovery pass checks that the console selected Classic, suppressed audio and c
 ## Desktop startup profiles
 
 Keep the same flags for prepare and verify. Use separate portable directories for the normal and fast profiles. Compare `--count 300`, `--count 500` and `--count 1000` with `--layout classic --theme midnight --audio both`. Add `--fast` to request deferred icon creation. Wait for **Fast grid settled** twice, after 30 and 120 stable frames, and compare counts. Check **Menu first interactive grid** separately from the first frame and the first complete metadata batch. The diagnostic starts at Application construction, after emulator startup. Request `--warm` only on verification of the second run.
+
+Pass `--trace` to both prepare and verify to check [SD startup logging](recovery.md#optional-startup-trace). Allow at least 150 frames after the scan and the first usable grid in a normal boot. The verifier reads only the latest boot. Before restarting, record the number of bytes in `portable/sdcard/wiiu/launchiine/boot-trace.txt` (zero if absent). For `verify --trace --warm`, pass that number to `--trace-after` so a full or read-only log cannot pass using an earlier startup. Test a previously saved display swap with `--grid-on-tv` on both commands. Recovery should leave the saved preference intact and start with the grid on the GamePad.
 
 For a manual recovery test use `--manual --fast --layout rows --count 30 --audio both`. Verify the quiet Classic recovery view, intact settings and unchanged marker. Remove the fixture marker before testing a normal restart. `--recovery` exercises automatic detection instead. Neither simulation tests a missing executable.
 
