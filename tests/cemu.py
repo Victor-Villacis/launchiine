@@ -393,10 +393,12 @@ def check_lifecycle(log, count):
     markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1 residents=1 scenes=1",
                 "SYSSwitchToEManual called", "PROCUI_STATUS_RELEASE_FOREGROUND", "PROCUI_STATUS_IN_FOREGROUND",
                 "Lifecycle restored=3 dialog=1", "Enabled TV and GamePad on first frame", "Menu first restored frame in ",
+                "Menu workers stopped in ",
                 "Lifecycle guards swaps=2 pointer=1 identities=3 handoff=1", "Lifecycle PASS restores=3 moves=12 dialogs=5 refusals=1",
-                "Menu workers stopped in ", "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
+                "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
     if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 3 or
             log.count("PROCUI_STATUS_IN_FOREGROUND") != 4 or log.count("Launch failed ") != 1 or
+            log.count("Menu workers stopped in ") != 1 or log.count("Lifecycle guards ") != 1 or
             log.count("Lifecycle PASS") != 1 or log.count("Main application stopped") != 1):
         raise ValueError("Unexpected lifecycle activity")
     cursor = 0
