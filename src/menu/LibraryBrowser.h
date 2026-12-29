@@ -17,6 +17,11 @@ public:
     void open(std::string text, bool browse = false, size_t focus = 0);
     void poll();
     void stop();
+    void cancelView() {
+        cancelScan.store(true, std::memory_order_relaxed);
+        finished = {};
+        cover.clear();
+    }
     bool needsReset() const { return failed; }
 
 private:

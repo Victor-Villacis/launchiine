@@ -372,7 +372,7 @@ def check_fast(log, count, pin=""):
 
 
 def check_lifecycle(log, count):
-    """Require two Cemu-driven foreground cycles and a completed RPX exit."""
+    """Require three Cemu-driven foreground cycles and a completed RPX exit."""
     if any(marker in log for marker in ("Lifecycle FAIL", "Audio frame still running", "Audio callback removal failed",
                                         "AXFreeVoice() called on free voice", "Launch preparation took", "Cannot start or join")):
         raise ValueError("Lifecycle failure, unsafe handoff or audio teardown error")
@@ -391,10 +391,12 @@ def check_lifecycle(log, count):
                     f"Lifecycle restored={index} dialog={index - 1}", "Enabled TV and GamePad on first frame",
                     "Menu first restored frame in "]
     markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1 residents=1 scenes=1",
-                "Lifecycle PASS restores=2 moves=12 dialogs=5 refusals=1",
+                "SYSSwitchToEManual called", "PROCUI_STATUS_RELEASE_FOREGROUND", "PROCUI_STATUS_IN_FOREGROUND",
+                "Lifecycle restored=3 dialog=1", "Enabled TV and GamePad on first frame", "Menu first restored frame in ",
+                "Lifecycle guards swaps=2 pointer=1 identities=3 handoff=1", "Lifecycle PASS restores=3 moves=12 dialogs=5 refusals=1",
                 "Menu workers stopped in ", "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
-    if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 2 or
-            log.count("PROCUI_STATUS_IN_FOREGROUND") != 3 or log.count("Launch failed ") != 1 or
+    if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 3 or
+            log.count("PROCUI_STATUS_IN_FOREGROUND") != 4 or log.count("Launch failed ") != 1 or
             log.count("Lifecycle PASS") != 1 or log.count("Main application stopped") != 1):
         raise ValueError("Unexpected lifecycle activity")
     cursor = 0
@@ -405,7 +407,7 @@ def check_lifecycle(log, count):
         cursor = position + len(marker)
     for phase, n, rate, p95, peak, slow, *_ in phases:
         print(f"{phase} {int(rate) / 10:.1f} FPS over {n} intervals, P95 {p95} us, peak {peak} us, over 20 ms {slow}")
-    print("Lifecycle PASS for two simulated returns, refusal, cancellation and test-driven menu exit.")
+    print("Lifecycle PASS for three simulated returns, pointer and user guards, refusal, cancellation and test-driven menu exit.")
 
 
 def pack_settings(path):

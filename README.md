@@ -119,6 +119,8 @@ The table gives Wii U button names. The hint strip follows the last controller u
 | User picker | − or tap the Mii | B on the main grid → Users. Confirm a different user on the original Wii U Menu. |
 | System HOME Menu | HOME | HOME |
 
+**Returning to the menu.** Release held buttons and lift your finger when you return from HOME or reconnect a controller. HOME and SYNC take priority over menu actions. A Remote that disconnected or lost its pointer must select a tile again. If two players press buttons together, only one new action can reach the menu in that frame. On the software keyboard, Cancel wins over simultaneous OK.
+
 Press **Right** from any last-column tile to enter the next page on the same row. On a short final page, use the closest available row. Press **Left** at the first column to cross back.
 
 When a Wii Remote points at the TV while it shows the companion, pressing **A** brings the grid to the TV. Point at a tile and press **A** to select. Release and press **A** again on the same tile with the same Remote to open it. The explicit **Start** hint acts on the current selection. With no pointer, use the D-pad and **A**. In a dialog, point at the desired row. Use **Next** and **Previous** for long lists.
@@ -237,6 +239,8 @@ These two Cemu captures show the same selection on both screens in a 315-title t
 
 **Switching games.** For the same game, use [HOME and Resume](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1539) where available. For a different game, save first, close the current software through HOME, then choose **ZR → Previous game → Start** or **ZR → Recent launches** in Launchiine. If a pinned search is active choose **ZR → Quick menu** first. A launch starts a fresh session. The launcher cannot preserve the running state of multiple games or shorten the console's own close sequence.
 
+**If a switch is interrupted.** Returning during a homebrew splash cancels the pending start. Choose the app again. If you see **Check Wii U user**, use **Retry user check** or **Original Wii U Menu**. Switch users in Nintendo’s menu. If an already stopped launcher regains control, it offers **Keep waiting** and **Restart menu**. A restart requests a fresh menu without retrying the game. See [recovery and trace events](docs/recovery.md).
+
 **Starting from power off.** If [GamePad Quick Start](https://www.nintendo.com/en-gb/Support/Legacy-system/Quick-Start-screen-890388.html) is already enabled, GamePad power can start a recent game directly. Use the console power button when you want the launcher. [Aroma AutobootModule](https://github.com/wiiu-env/AutobootModule#usage) supports the GamePad Quick Start screen.
 
 **Orange power light.** The [standby indicator](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1336/~/standby-functions-overview) means the powered-off console is doing background work and can still power USB storage. Leave the drive connected. Save before closing software or powering off. Only **HOME → Resume** can continue a suspended, still-open game where supported.
@@ -274,6 +278,8 @@ If titles are missing, compare the final scan with the original menu. The first 
 After two incomplete starts, Launchiine tries a quiet Classic menu and offers a return to the original menu. A [manual safe-mode marker](docs/recovery.md) can request that same screen before preferences load. A valid previous quick-settings revision can recover an interrupted save. A damaged primary is kept read-only.
 
 **For one start**, choose **ZL → Original Wii U Menu**. Launchiine saves a marker and temporarily renames its own menu to `men.rpx.launchiine-off`. The helper puts it back after the original menu starts.
+
+**Wii Menu** is the separate Wii environment. Use **ZL → System apps → Wii Menu and channels** for the guide and have a Wii Remote available. If the original-menu shortcut reports a missing helper, duplicate menus or a pending restore, resolve that first with the console fully powered off. Avoid removing a marker or menu just to clear an error.
 
 For an older version, [prepare a matched rollback pair offline](docs/rollback.md) on the computer from a known working ZIP and its trusted SHA-256. The tool writes a receipt after both files pass verification.
 

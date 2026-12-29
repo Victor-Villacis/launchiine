@@ -157,11 +157,14 @@ class EmulatorTest(unittest.TestCase):
             log += ("SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
                     f"Lifecycle restored={index} dialog={index - 1}\nEnabled TV and GamePad on first frame\n"
                     "Menu first restored frame in 12 ms\n")
-        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1 scenes=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
+        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1 scenes=1\n"
+                "SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
+                "Lifecycle restored=3 dialog=1\nEnabled TV and GamePad on first frame\nMenu first restored frame in 11 ms\n"
+                "Lifecycle guards swaps=2 pointer=1 identities=3 handoff=1\nLifecycle PASS restores=3 moves=12 dialogs=5 refusals=1\n"
                 "Menu workers stopped in 20 ms\nStop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
         with redirect_stdout(io.StringIO()):
             cemu.check_lifecycle(log, 30)
-        for bad in (log.replace("restored=2", "restored=1"), log.replace("dialog=1", "dialog=0"),
+        for bad in (log.replace("handoff=1", "handoff=0"), log.replace("identities=3", "identities=2"), log.replace("restored=3", "restored=2"), log.replace("restored=2", "restored=1"), log.replace("dialog=1", "dialog=0"),
                     log.replace("fps_x10=598", "fps_x10=0"), log.replace("intervals=80", "intervals=79"),
                     log.replace("coreinit.exit(0)", ""), log.replace("stopped (0)", "stopped (1)"),
                     log.replace("Launch failed", "Lifecycle FAIL"), log + "AXFreeVoice() called on free voice",

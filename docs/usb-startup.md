@@ -70,6 +70,16 @@ Use a known-working title with a safe save point. Leave the powered USB drive at
 
 Stop the test on a freeze, repeat launch, storage prompt, missing save or unexpected user. Record the step, code and time. Do not format or disconnect storage to diagnose a failure.
 
+### Interrupted input and handoff checks
+
+Use a title or folder you can identify easily. Run these checks on a matched test pair with the usual user first. Do not unplug the USB drive.
+
+1. Highlight a folder game with a Remote and press A once. Open HOME where available. Return, release all inputs and point at the same game. The next A should only select it. Repeat after losing IR, reconnecting a Remote, changing to a Classic Controller and using another player’s Remote.
+2. Open Settings with the GamePad while someone presses HOME on a Remote with a Classic Controller attached. Check that HOME takes priority when both arrive in one frame. Try X and the Remote’s 1 separately. Each swap should preserve focus and ignore the closing press.
+3. Open a search keyboard. Interrupt it, return with touch or B held, then release. It should require fresh input. Cancel a throwaway edit. Disconnect a controller while it owns a prompt and verify another pad can back out.
+4. Interrupt a homebrew splash before dispatch if the system permits it. Check for a cancellation message and a usable grid. If **Waiting for Wii U** appears after a switch, record the trace and wait. Use **Restart menu** only if the transition has stalled. Do not repeat a launch.
+5. Test the original-menu shortcut before attempting a different profile. Cancel the user change first. Only then confirm a handoff and choose the other profile in Nintendo’s menu. Verify the active Mii before opening any game. Stop if the account or saved progress looks wrong.
+
 ### System shortcuts and switching
 
 - Open **ZL → System apps** once during discovery and again after it settles. Check Mii Maker and Daily Log against the installed system apps. Open Mii Maker, exit without changing a Mii and check that the launcher returns. Verify the current portrait. In the picker, choose the active user, then try another user and cancel. Confirm the profile remains the same. On a matched test pair, confirm **Open Wii U Menu**, switch users in Nintendo’s menu, then verify the active user and personal settings on the next Launchiine start. Stop on any unexpected user or freeze. See [startup trace and recovery](recovery.md).

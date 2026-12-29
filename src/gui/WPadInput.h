@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 // KPAD occasionally has no new reading. Retain a held button across brief
@@ -9,6 +10,8 @@ class WirelessSamples {
 public:
     void disconnect() { *this = {}; }
     bool changed(int type) const { return extension != type; }
+    bool hasReport() const { return extension >= 0; }
+    bool stale() const { return misses == LIMIT; }
 
     bool missing() {
         pressed = released = 0;
@@ -18,7 +21,7 @@ public:
     }
 
     void read(int type, uint32_t buttons) {
-        const bool reset = changed(type) || misses == LIMIT;
+        const bool reset = changed(type) || stale();
         pressed          = reset ? 0 : buttons & ~held;
         released         = reset ? 0 : held & ~buttons;
         extension        = type;
@@ -46,7 +49,10 @@ private:
 
 // Exported by the pinned WUT import library before its header declared it.
 extern "C" void KPADEnableDPD(KPADChan channel);
+#endif
 
+#if defined(__WIIU__) || defined(LAUNCHIINE_WPAD_FIXTURE)
+#include "ControllerFamily.h"
 /**
  * Wireless controllers: Wii Remote (alone or with Nunchuk), Classic Controller (Pro) and
  * Wii U Pro Controller, mapped to the GamePad's buttons.
@@ -63,29 +69,69 @@ public:
     explicit WPadInput(int32_t channel)
         : GuiController(channel) { hidePointer(); }
 
+    // Drop the old controller's pending edges and model before sampling
+    // after a foreground transition or a change on this WPAD channel.
+    void resetInput() {
+        Controllers::disconnect(chanIdx - 1);
+        samples.disconnect();
+        probedType = -1;
+        remote     = false;
+        data       = {};
+        hidePointer();
+        lastData      = data;
+        discontinuity = true;
+    }
+
+    // Read even when update() returns false or UI input is temporarily
+    // blocked. A Remote must never inherit an old pointed confirmation.
+    bool takeDiscontinuity() {
+        const bool result = discontinuity;
+        discontinuity     = false;
+        return result;
+    }
+
     bool update(int32_t width, int32_t height) override {
         lastData  = data;
         auto chan = (WPADChan) (chanIdx - 1); // CHANNEL_2..5 -> WPAD_CHAN_0..3
         WPADExtensionType type;
         if (WPADProbe(chan, &type) != 0) {
-            Controllers::disconnect(chanIdx - 1);
-            samples.disconnect();
-            remote = false;
-            data   = {};
-            hidePointer();
+            if (probedType >= 0) resetInput();
+            else
+                Controllers::disconnect(chanIdx - 1);
             return false;
+        }
+        // A physical extension change can precede the next KPAD packet.
+        // Invalidate the old buttons immediately, even on a read gap.
+        if (probedType != static_cast<int>(type)) {
+            resetInput();
+            probedType = static_cast<int>(type);
         }
 
         KPADStatus status{};
         if (KPADRead(chan, &status, 1) <= 0 || status.error != 0) {
-            if (samples.missing()) hidePointer();
+            const bool wasStale = samples.stale();
+            if (samples.missing() && !wasStale) {
+                Controllers::disconnect(chanIdx - 1);
+                discontinuity = true;
+                hidePointer();
+            }
+        } else if (ControllerFamily::of(type) < 0 || ControllerFamily::of(type) != ControllerFamily::of(status.extensionType)) {
+            // KPAD may deliver several buffered packets from the old
+            // extension. Do not interpret its union until both agree.
+            if (samples.hasReport()) {
+                resetInput();
+                probedType = static_cast<int>(type);
+            }
         } else {
             remote = status.extensionType == WPAD_EXT_CORE || status.extensionType == WPAD_EXT_MPLUS ||
                      status.extensionType == WPAD_EXT_NUNCHUK || status.extensionType == WPAD_EXT_MPLUS_NUNCHUK;
-            if (samples.changed(status.extensionType)) {
+            if (samples.changed(status.extensionType) || samples.stale()) {
                 // Attaching a Classic Controller does not unpair the Remote.
                 Controllers::disconnect(chanIdx - 1);
-                lastData.validPointer = false;
+                discontinuity = true;
+                data          = {};
+                hidePointer();
+                lastData = data;
                 if (remote) KPADEnableDPD(chan);
             }
             Controllers::observeCharging(chanIdx - 1, status.extensionType == WPAD_EXT_PRO_CONTROLLER && status.pro.charging == 1);
@@ -94,8 +140,10 @@ public:
                 data.validPointer = true;
                 data.x            = (width >> 1) * status.pos.x;
                 data.y            = (height >> 1) * (-status.pos.y);
-                data.pointerAngle = status.angle.y > 0.0f ? (1.0f - status.angle.x) * 90.0f : (status.angle.x - 1.0f) * 90.0f;
+                const float x = status.angle.x, y = status.angle.y;
+                data.pointerAngle = x >= -1.0f && x <= 1.0f && y >= -1.0f && y <= 1.0f ? (1.0f - x) * (y > 0.0f ? 90.0f : -90.0f) : 0.0f;
             } else {
+                if (data.validPointer) discontinuity = true;
                 hidePointer();
             }
         }
@@ -193,7 +241,7 @@ private:
                         {WPAD_CLASSIC_STICK_R_EMULATION_LEFT, GuiTrigger::STICK_R_LEFT},
                         {WPAD_CLASSIC_STICK_R_EMULATION_RIGHT, GuiTrigger::STICK_R_RIGHT},
                 };
-                return map(status.classic.hold, table);
+                return map(status.classic.hold, table) | ((status.hold & WPAD_BUTTON_HOME) ? static_cast<uint32_t>(GuiTrigger::BUTTON_HOME) : 0u);
             }
             case WPAD_EXT_CORE:
             case WPAD_EXT_MPLUS:
@@ -211,7 +259,7 @@ private:
                         {WPAD_BUTTON_2, GuiTrigger::BUTTON_Y},
                         {WPAD_BUTTON_MINUS, GuiTrigger::BUTTON_L},
                         {WPAD_BUTTON_PLUS, GuiTrigger::BUTTON_R},
-                        {WPAD_BUTTON_HOME, GuiTrigger::BUTTON_ZL},
+                        {WPAD_BUTTON_HOME, GuiTrigger::BUTTON_HOME},
                 };
                 uint32_t result = map(status.hold, remote);
                 if (status.extensionType == WPAD_EXT_NUNCHUK || status.extensionType == WPAD_EXT_MPLUS_NUNCHUK) {
@@ -231,6 +279,8 @@ private:
     }
 
     WirelessSamples samples;
-    bool remote = false;
+    int probedType     = -1;
+    bool remote        = false;
+    bool discontinuity = false;
 };
 #endif

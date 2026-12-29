@@ -24,6 +24,7 @@
 #include "QuickMenu.h"
 #include "ScreenElements.h"
 #include "ScreenPreference.h"
+#include "SplashTransition.h"
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
@@ -39,10 +40,12 @@
 #include "utils/FrameMetrics.h"
 #include <future>
 #include <gui/Gui.h>
+#include <gui/GuiTrigger.h>
 #include <memory>
 #include <vector>
 
 class CVideo;
+class GameSplashScreen;
 class LibraryBrowser;
 class EmulatorBrowser;
 class PlazaView;
@@ -107,6 +110,12 @@ public:
 
     void process(CVideo *video);
     void releaseVideo();
+    void resumeVideo();
+    void cancelInput(int channel = 0);
+    void systemInput() {
+        cancelInput();
+        finishSplash(true);
+    }
     void recordInterval(uint64_t us) {
         frameIntervals.record(us > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(us));
     }
@@ -126,7 +135,7 @@ public:
     bool hasScannedLibrary() const { return gameList.usbStatus().successfulScans != 0; }
 
     bool isInputBlocked() const {
-        return launchInProgress || inputCooldown > 0;
+        return (launchInProgress && !(handoffReturned && listMenu)) || inputCooldown > 0;
     }
 
 private:
@@ -139,8 +148,9 @@ private:
     void openPlazaScene(MenuActions::Action back);
 
     void OnOpenEffectFinish(GuiElement *element);
+    void retireSplash(GuiElement *element);
 
-    void OnCloseEffectFinish(GuiElement *element);
+    SplashTransition<GameSplashScreen> splash;
 
     void showNotice(const std::string &message);
     void dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display = {}, MenuActions::Action fail = {});
@@ -153,7 +163,8 @@ private:
 
     static void saveLastTitle(uint64_t titleId);
 
-    void OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo *info, bool launchGame);
+    void finishSplash(bool interrupted);
+    void verifyResumeIdentity(Accounts::Identity active);
 
     void OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t titleId);
     //! Wii games: ask for the display option first, like the Wii U Menu
@@ -270,6 +281,7 @@ private:
 
     //! starts the original Wii U Menu once (needs the launchiine helper plugin to come back)
     void openOriginalMenu();
+    void interruptedHandoff();
     std::string requestOriginalMenu();
 
     void search();
@@ -363,6 +375,7 @@ private:
     GuiTrigger swapTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
     ScreenElements::Children<GuiElement, GuiImageData, Resources> children;
     bool launchInProgress  = false;
+    bool handoffReturned   = false;
     uint32_t inputCooldown = 0;
 };
 

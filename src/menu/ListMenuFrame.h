@@ -1,5 +1,6 @@
 #pragma once
 
+#include "DialogInput.h"
 #include "MenuActions.h"
 #include "ScreenElements.h"
 #include "ShelfView.h"
@@ -8,7 +9,6 @@
 #include <gui/GuiFrame.h>
 #include <gui/GuiImage.h>
 #include <gui/GuiText.h>
-#include <gui/GuiTrigger.h>
 #include <gui/sigslot.h>
 #include <memory>
 #include <string>
@@ -26,6 +26,9 @@ public:
 
     ~ListMenuFrame() override;
 
+    void draw(CVideo *video) override;
+    void update(GuiController *controller) override;
+
     bool hasCover() const { return poster != nullptr; }
     bool setCover(uint32_t width, uint32_t height, const uint16_t *pixels);
     void setDetail(const char *text) { detailText.setText(text); }
@@ -42,10 +45,8 @@ public:
 private:
     void select(int32_t index);
 
-    void OnOptionClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-    void OnMove(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-    void OnConfirm(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-    void OnCancel(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
+    void confirm();
+    void cancel();
 
     struct Artwork {
         GuiImage *load(const std::string &name, int32_t width, int32_t height);
@@ -63,7 +64,8 @@ private:
     };
 
     std::unique_ptr<Shelf::View> shelf;
-    bool done        = false;
+    bool done = false;
+    const bool silent;
     int32_t selected = 0; // options.size() is the Back button
     std::vector<Option> options;
 
@@ -79,8 +81,5 @@ private:
     GuiText backText;
     GuiButton backButton;
 
-    GuiTrigger touchTrigger;
-    GuiTrigger wpadTouchTrigger;
-    GuiTrigger upTrigger, downTrigger, aTrigger, bTrigger;
-    GuiButton upButton, downButton, confirmButton, cancelButton;
+    DialogInput::Gate input;
 };

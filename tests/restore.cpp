@@ -1,9 +1,115 @@
-// Exercise the helper plugin's real marker handling without accessing a disk.
+// Exercise the helper marker protocol in memory and the launcher on a disposable filesystem.
 #include "../helper_plugin/src/RestoreMenu.h"
+#include "system/MenuFallback.h"
 #include <cassert>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
+namespace {
+    AromaPlugins::Status backend;
+    std::string executable(bool plugin) {
+        std::string image(1024, 0);
+        image.replace(0, 9, "\x7f" "ELF\x01\x02\x01\xca\xfe");
+        if (plugin) image.replace(9, 2, "PL");
+        image.replace(16, 4, "\xfe\x01\x00\x14", 4);
+        return image;
+    }
+
+    void diskChecks() {
+        namespace fs = std::filesystem;
+        using namespace MenuFallback;
+        const auto old = fs::current_path();
+        auto temporary = (fs::temp_directory_path() / "launchiine-restore-XXXXXX").string();
+        assert(mkdtemp(temporary.data()));
+        fs::current_path(temporary);
+        auto put = [](const std::string &file, const std::string &data) {
+            fs::create_directories(fs::path(file).parent_path());
+            std::ofstream f(file, std::ios::binary);
+            f << data;
+            f.close();
+            assert(f);
+        };
+        auto get = [](const std::string &file) {
+            std::ifstream f(file, std::ios::binary);
+            assert(f);
+            return std::string(std::istreambuf_iterator<char>(f), {});
+        };
+        const std::string env = std::string(ROOT) + "aroma";
+        const auto menu = env + "/men.rpx", off = menu + ".launchiine-off";
+        const auto helper = env + "/plugins/launchiine_helper.wps";
+        const auto valid = executable(false), wps = executable(true);
+        const AromaPlugins::Plugin loaded{"launchiine helper", "v1.1", "vbarros22", ""};
+        const AromaPlugins::Plugin other{"Another plugin", "", "", ""};
+        auto blocked = [&] {
+            const auto original = get(menu);
+            assert(!prepare().empty());
+            assert(get(menu) == original && !fs::exists(off) && !fs::exists(MARKER));
+        };
+        auto roundTrip = [&](const std::string &file) {
+            const auto disabled = file + ".launchiine-off";
+            assert(prepare().empty());
+            assert(get(disabled) == valid && !fs::exists(file));
+            const auto marker = get(MARKER);
+            assert(matches(marker) && marker == disabled + "\n" + file + "\n");
+            assert(!matches(marker.substr(0, marker.size()-1)));
+            assert(!prepare().empty() && get(MARKER) == marker);
+            auto inspect = [](const char *path) {
+                return fs::is_regular_file(path) ? RestoreMenu::State::Regular : RestoreMenu::State::Missing;
+            };
+            assert(RestoreMenu::restore(marker, inspect, std::rename));
+            assert(get(file) == valid && !fs::exists(disabled));
+            assert(fs::remove(MARKER));
+        };
+        assert(!prepare().empty());
+        put(menu, valid);
+        blocked(); // Missing helper.
+        put(helper, valid);
+        blocked(); // An RPX renamed .wps is still not a plugin.
+        put(helper, "incomplete");
+        blocked();
+        put(helper, wps);
+        put(menu, wps);
+        blocked();
+        put(menu, valid);
+        backend = {0, false, {}};
+        blocked(); // WUPS reported no active plugins.
+        backend = {1, false, {other}};
+        blocked(); // Helper file present but inactive.
+        backend = {2, false, {loaded, loaded}};
+        blocked();
+        backend = {1, true, {loaded}};
+        blocked(); // Queued plugin reload.
+        backend = {1, false, {loaded}};
+        const auto extra = std::string(ROOT) + "alternate/men.rpx";
+        put(extra, valid);
+        blocked(); // Do not assume aroma was picked by the loader.
+        assert(get(extra) == valid && fs::remove(extra));
+        fs::create_symlink("men.rpx", extra);
+        blocked(); // A stat error is not proof no other menu exists.
+        fs::remove(extra);
+        put(MARKER, "leave");
+        assert(!prepare().empty() && get(MARKER) == "leave" && get(menu) == valid);
+        fs::remove(MARKER);
+        put(off, "leave");
+        assert(!prepare().empty() && get(off) == "leave" && !fs::exists(MARKER) && get(menu) == valid);
+        fs::remove(off);
+        roundTrip(menu);
+        backend = {};
+        roundTrip(menu); // An unavailable WUPS API cannot establish absence.
+        backend = {2, false, {other}};
+        roundTrip(menu); // Partial metadata does not establish absence either.
+        fs::rename(env, std::string(ROOT) + "custom");
+        roundTrip(std::string(ROOT) + "custom/men.rpx");
+        fs::current_path(old);
+        fs::remove_all(temporary);
+    }
+}
+
+AromaPlugins::Status AromaPlugins::status() { return backend; }
+
 int main() {
+    diskChecks();
     using RestoreMenu::State;
     const std::string root     = "fs:/vol/external01/wiiu/environments/";
     const std::string original = root + "aroma/men.rpx";

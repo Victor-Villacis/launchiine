@@ -1,12 +1,12 @@
 #pragma once
 
+#include "DialogInput.h"
 #include "game/Accounts.h"
 #include <gui/GuiButton.h>
 #include <gui/GuiFrame.h>
 #include <gui/GuiImage.h>
 #include <gui/GuiImageData.h>
 #include <gui/GuiText.h>
-#include <gui/GuiTrigger.h>
 #include <gui/sigslot.h>
 #include <vector>
 
@@ -20,7 +20,8 @@ public:
 
     ~AccountSelectFrame() override;
 
-    void process() override;
+    void draw(CVideo *video) override;
+    void update(GuiController *controller) override;
 
     bool canCancel() const { return allowCancel; }
 
@@ -39,10 +40,8 @@ private:
 
     void select(int32_t index);
 
-    void OnEntryClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-    void OnMove(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-    void OnConfirm(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
-    void OnCancel(GuiButton *button, const GuiController *controller, GuiTrigger *trigger);
+    void confirm();
+    void cancel();
 
     static constexpr int32_t COLUMNS = 6;
 
@@ -55,9 +54,5 @@ private:
     GuiText titleText;
     GuiText hintText;
 
-    GuiTrigger touchTrigger;
-    GuiTrigger wpadTouchTrigger;
-    GuiTrigger leftTrigger, rightTrigger, upTrigger, downTrigger;
-    GuiTrigger aTrigger, bTrigger;
-    GuiButton leftButton, rightButton, upButton, downButton, confirmButton, cancelButton;
+    DialogInput::Gate input;
 };

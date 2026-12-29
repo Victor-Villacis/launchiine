@@ -17,6 +17,7 @@
 #ifndef _APPLICATION_H
 #define _APPLICATION_H
 
+#include "gui/InputFrame.h"
 #include "menu/MainWindow.h"
 #include <gui/video/CVideo.h>
 
@@ -46,7 +47,10 @@ private:
     MainWindow *mainWindow;
     FreeTypeGX *fontSystem;
     uint8_t *customFont = nullptr;
-    GuiController *controller[5]{};
+    GuiController *controller[InputFrame::CHANNELS]{};
+    InputFrame inputs;
+    void readControllers();
+    void resetControllers();
 };
 
 #endif //_APPLICATION_H
