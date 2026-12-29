@@ -61,6 +61,12 @@ class Emulators(unittest.TestCase):
             writer.writerows(records)
         return self.csv
 
+    def test_genesis_wuhb_names(self):
+        for name in ("GenPlusGX", "Genesis Plus GX ULTIMATE"):
+            emu.check_emulator("genesis", name)
+            with self.assertRaises(ValueError):
+                emu.check_emulator("nes", name)
+
     def test_all_extensions_no_rom_reads_and_repeatable_output(self):
         options = []
         self.slot.unlink()

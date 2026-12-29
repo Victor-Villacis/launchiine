@@ -20,6 +20,7 @@ jobs:
           python3 -B tests/test_cemu.py
           python3 -B tests/test_build_library.py
           python3 -B tests/test_build_emulators.py
+          python3 -B tests/test_stage_layout.py
           python3 -B tests/test_verify_library.py
           python3 -B tests/test_prepare_update.py
           python3 -B tests/test_prepare_rollback.py

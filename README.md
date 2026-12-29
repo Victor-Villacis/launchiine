@@ -32,7 +32,7 @@ See the [desktop beta guide](docs/desktop.md) for startup, account and return be
 These GamePad captures use synthetic titles in Cemu. Start with the [ordered roadmap](ROADMAP.md) and [hardware checklist](docs/player-dashboard.md).
 
 - Choose **Use my own library** to give the current Wii U user a fresh favorites list, history, layout and menu preferences. Switch back to shared at any time. Installed games, folders, icon order, theme and covers remain shared.
-- Choose **Browse by platform** under **Library and layout** or press **+** to search. Try `@usb mario`, `@snes` or `@homebrew`. Injects may inherit the original game's platform. Open **Emulator library** in the same menu for indexed ROMs alongside installed Virtual Console titles. [Platforms, artwork and setup](docs/emulators.md).
+- Choose **Browse by platform** under **Library and layout** or press **+** to search. Try `@usb mario`, `@snes` or `@homebrew`. Injects may inherit the original game's platform. Open **Emulator library → Emulators & folders** for native backup paths, or **SD backups** to browse just the file entries. [Platforms, artwork and setup](docs/emulators.md).
 - Highlight an installed game and press **Y → Controller profile** to check your preferred pad and button labels before launch. Choose **Any controller** to remove the check.
 - Open **ZL → Controller Center** to pair, check battery levels and test physical buttons. Recognized Bloopair controllers get PlayStation or Xbox prompts. Select **Refresh connected devices** after changing mappings in Koopair. A question mark indicates an unassigned or ambiguous mapping.
 - Open **ZL → System dashboard** for time, local network status, GamePad battery, title counts, SD apps, [Aroma plugin status and controls](docs/plugins.md), play activity and staged Launchiine updates. **Storage and free space** checks available space on request. A slow drive can briefly pause this view. [Update and recovery instructions](docs/player-dashboard.md#update-a-test-installation) cover both files in a release.
@@ -60,7 +60,8 @@ A menu build can run by itself. These files have separate jobs and can be prepar
 
 | Files | First check |
 | --- | --- |
-| [`library-v1.tsv`](#offline-library) | Open **ZR → Search library**. Compare a known installed title in **My Library**, an indexed package in **Available to Install** and a different edition in **All Games**. The installer list reflects the last export. |
+| [`library-v1.tsv`](#offline-library) | Open **ZR → Console library**. Compare a known installed title in **Installed games & apps**, an indexed package in **SD installers** and a different edition in **All Games**. The installer list reflects the last export. |
+| [`folders.txt` and `quick-settings.txt`](#fast-startup-and-shared-folders) | Check shared folders after the USB scan. Verify fast startup in **ZR → Menu preferences**. |
 | [`gamedb8.txt` and `covers/*.lcv`](#covers-and-offline-use) | Select a game with known artwork and check the companion screen. A missing image can fall back to the icon. |
 
 Only the live scan can supply an installed game to launch. Leave optional scene packs, folder imports and updater files aside until the first launch and return succeed.
@@ -72,6 +73,20 @@ If the console already autoboots Aroma and opens the Wii U Menu, keep those defa
 If the selectors still appear, use the [Aroma autoboot guide](https://wiiu.hacks.guide/aroma/autobooting.html). Choose **Aroma** as the environment and **Wii U Menu** in the [Aroma Boot Selector](https://github.com/wiiu-env/AutobootModule#usage). GamePad Quick Start can open a title directly. [Original Wii U Menu](#return-to-the-original-menu) deliberately changes the next menu start.
 
 Each start scans the installed titles reported by the console. USB games can arrive after the first page. Games in folders remain in their folders. Installer packages, loose disc images, individual emulator ROMs, patches and DLC do not get their own game icons. Launchiine's larger grid applies only while it is running.
+
+### Fast startup and shared folders
+
+**ZR → Menu preferences → Fast startup (next boot)** skips the launcher fade, prioritizes visible icons and delays audio setup. Launchiine starts after the console logo. It cannot skip that part of boot. Keep the original boot target and recovery path.
+
+For a **fresh shared layout**, unpack a verified menu and matching helper on the Mac. The optional step below validates an organizer export and stages two files in the local release tree. Leave out either flag to stage just the other one.
+
+```sh
+python3 -B tools/stage_layout.py "$HOME/Launchiine-stage" --folders "$HOME/Menu/folders.txt" --fast
+```
+
+This checks the file pair’s headers and the folder references. It does not verify the release source, install a beta, read the SD or create folder assignments. Use a local directory with no existing shared layout, recovery copies or grid order. Before any later transfer, check the destination separately. Preserve existing `folders.*`, `outsideFolders.*`, `grid-order.*` and `quick-settings.*` files. For an existing setup, use the menu preference and organize titles on the console. The optional fast seed uses Classic defaults. Personal settings retain their own values.
+
+The same `folders.txt` applies to every Launchiine user. It matches live title IDs, so folders can fill in as USB discovery completes. It leaves Nintendo’s menu layout, games and saves alone. After a previous crash, test [quiet recovery](docs/recovery.md) and the plain menu first, then try the shared layout.
 
 ## First five minutes
 
@@ -96,7 +111,7 @@ The table gives Wii U button names. The hint strip follows the last controller u
 | Previous or next page | L or R | − or + |
 | Move a title, edit a folder or choose a controller profile | Y | 2 |
 | Swap grid and companion | X or the GamePad corner button | 1 |
-| Search or edit the current query | + or tap the search field | B on the grid → Quick menu → Search library → My Library → Search and filters → Enter search |
+| Search or edit the current query | + or tap the search field | B on the grid → Quick menu → Console library → Installed games & apps → Search and filters → Enter search |
 | Refine an active search | ZR or tap Refine | Point at Refine on the TV and press A |
 | User picker | − or tap the Mii | B on the main grid → Users. Confirm a different user on the original Wii U Menu. |
 | System HOME Menu | HOME | HOME |
@@ -119,7 +134,7 @@ Press **ZR** from the grid or a folder. During search, choose **ZR → Quick men
 - **Previous game** offers the most recent game or demo in the current library that is available and different from the highlighted title. Verify the title and storage, then choose **Start**. This row disappears when history is off or there is no other eligible game.
 - **Missing** means a saved ID is absent from the current scan. Wait for the USB drive and choose **Check again**. A favorite can also be removed here. Removing it leaves installed files and saves alone.
 - **Jump to page** shows the current page and the first icon on each destination page. Longer grids are grouped into ranges of six pages. For an instant jump, tap a dot at the top of the grid or point at it on the TV and press **A**. Both methods select the first icon on the page without starting it.
-- **Search library** opens the [offline library](#offline-library). During a grid search it keeps the current query. The **+** shortcut on the GamePad still opens the original grid keyboard.
+- **Console library** opens the [offline library](#offline-library). During a grid search it keeps the current query. The **+** shortcut on the GamePad still opens the original grid keyboard.
 
 ### Menu preferences
 
@@ -153,22 +168,22 @@ These GamePad captures come from Cemu with numbered test titles. The search stri
 
 ## Offline library
 
-Open **ZR → Search library**. With a Wii Remote use **B → Quick menu → Search library**. Choose where to look, then choose **Search and filters → Enter search**. You can also open **Search library** from an active grid search to carry your words across.
+Open **ZR → Console library**. With a Wii Remote use **B → Quick menu → Console library**. Choose where to look, then choose **Search and filters → Enter search**. You can also open **Console library** from an active grid search to carry your words across.
 
 | Collection | What it includes |
 | --- | --- |
-| My Library | Games and homebrew in the current scan, including those inside folders. Storage and favorites come from the launcher. Use the main grid for system apps. |
-| Available to Install | Packages in the last installer inventory, including separate updates. Select **Check SD package** or **Check update package** to compare the selected folder’s metadata ID. A match does not establish completeness or playability. |
+| Installed games & apps | Games and homebrew in the current scan, including those inside folders. Storage and favorites come from the launcher. Use the main grid for system apps. |
+| SD installers | Packages in the last installer inventory, including separate updates. Select **Check SD package** or **Check update package** to compare the selected folder’s metadata ID. **Package location** shows the inventory path over as many pages as needed. A match does not establish completeness or playability. |
 | All Games | Indexed Wii U, Wii and GameCube editions plus unmatched installed titles and inventory entries. Different regions can produce several results for one game. |
 
-**Emulator library** opens a separate browser with the current search text. It combines recognized installed Virtual Console games and an optional [local game index](docs/emulators.md). Filter by platform or collection, select a game and open **Game information** for artwork and file status. The Classic grid keeps its icon order.
+**Emulator library** opens a separate browser with the current search text. It combines recognized installed Virtual Console games, supported files found in [native emulator folders](docs/emulators.md) and an optional local game index. Opening this browser scans those folders in the background. Back cancels the directory walk. Filter by platform or collection, select a game and open **Game information** for artwork and file status. The Classic grid keeps its icon order.
 
-**Available to Install**, **All Games** and the wishlist require an optional [offline index built on a computer](docs/library-builder.md). The file belongs at `sd:/wiiu/launchiine/library-v1.tsv`. Search uses the strongest match across alternate names, so an exact match in a later translation outranks a partial match in the first one. It is read on first use, so it adds no startup scan. If the file is damaged or absent, **My Library** remains available. In recovery mode the original keyboard opens directly.
+**SD installers**, **All Games** and the wishlist require an optional [offline index built on a computer](docs/library-builder.md). The file belongs at `sd:/wiiu/launchiine/library-v1.tsv`. Search uses the strongest match across alternate names, so an exact match in a later translation outranks a partial match in the first one. It is read on first use, so it adds no startup scan. If the file is damaged or absent, **Installed games & apps** remains available. In recovery mode the original keyboard opens directly.
 
 - Try a name, initials, product code or 16-digit title ID. Regional names can match the same edition. If there are no direct hits, the browser tries a single spelling correction and labels approximate matches.
 - Choose **Filter results** for platform, genre, minimum local players, release year or publisher. Filters combine. Unknown metadata will not satisfy a selected filter. **Clear search and filters** starts over.
 - Turn pages with left and right or **Previous** and **Next**. **Jump to results** narrows a large list by ranges. Select **Game information** for IDs, available aliases and **View cover**. The preview uses cached artwork first and may request one cover from GameTDB. Searching itself works offline.
-- **Start** requires a live title and follows the normal launch checks. **Show in My Library** can leave a filter and open a folder. If a USB drive appears late, choose **Refresh installed titles** to pick up new results from the launcher scan. This does not recompile the installer list.
+- **Start** requires a live title and follows the normal launch checks. **Show on grid** can leave a filter and open a folder. If a USB drive appears late, choose **Refresh installed titles** to pick up new results from the launcher scan. This does not recompile the installer list.
 - **Add to wishlist** bookmarks a specific edition without installing it. The shared library and each personal library have their own `wishlist.txt` with room for 1,024 entries. Missing editions stay bookmarked across refreshes. Removing a wish leaves favorites and games alone.
 
 The browser never installs, deletes or modifies game packages. Rebuild the index on your computer when the catalog or installer inventory changes. Keep personalized indexes private.

@@ -116,7 +116,7 @@ struct MainWindow {
     void OnFolderMenuRequested(Grid *, uint64_t id) { organized = id; }
     void OnGameLaunchSplashScreen(Grid *, uint64_t id) { launch = id; }
     void openSearchTools() {}
-    void openUniversal() { title = "Search library"; }
+    void openUniversal() { title = "Console library"; }
     void drawSearchBar(CVideo *) {}
     bool handleSearchTap(int, int) { return false; }
     void applySearch(const std::string &) {}
@@ -230,7 +230,7 @@ static void preferences() {
     auto &state = QuickSettings::prefs;
     state.recent = {first + 1};
     w.openQuickMenu(false); // direct ZR entry
-    assert(!w.menu.back);
+    assert(!w.menu.back && w.menu.label(0) == "Console library");
     w.pick("Menu preferences");
     w.pick("Button hints");
     assert(state.hints == QuickSettings::Hints::Always);
@@ -253,8 +253,8 @@ static void preferences() {
     assert(!w.music && !state.music && !w.notice.empty());
     QuickSettings::writable = true;
     w.openQuickMenu(false);
-    w.pick("Search library");
-    assert(w.title == "Search library" && !w.pendingKeyboardFrames);
+    w.pick("Console library");
+    assert(w.title == "Console library" && !w.pendingKeyboardFrames);
 }
 
 static void continuePlaying() {
@@ -384,8 +384,8 @@ static void tapsAndPages() {
     assert(!w.handleGridTap(touch));
     touch.data.validPointer = true;
     assert(w.handleGridTap(touch) && w.title == "Quick menu" && !w.menu.back);
-    w.pick("Search library");
-    assert(w.title == "Search library");
+    w.pick("Console library");
+    assert(w.title == "Console library");
     w.title.clear(); // dismiss the mocked library before testing grid controls
     w.gridOnTv = w.badgeWiiRemote = true;
     w.grid.order.resize(301);

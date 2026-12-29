@@ -222,7 +222,7 @@ struct MainWindow {
     void search() { title = "Keyboard"; }
     void openQuickMenu(bool) { title = "Quick menu"; }
     void applySearch(const std::string &filter);
-    void openUniversal() { title = "Search library"; }
+    void openUniversal() { title = "Console library"; }
     void openSearchTools(int32_t = 0);
     void openSearchOrder();
     void openSearchScope();

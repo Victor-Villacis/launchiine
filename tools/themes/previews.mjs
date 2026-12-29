@@ -126,7 +126,7 @@ export function quickPreview(id, preferences) {
   const label = (y, text, size) => type(640, y, text, size, ink, 'text-anchor="middle"');
   const rows = preferences
     ? ['Button hints   ·   Auto', 'Menu music   ·   On', 'Sound effects   ·   On', 'Grid animation   ·   On', 'Recent launches   ·   On', 'Clear recent launches']
-    : ['Favorites   (8)', 'Recent launches   (12)', 'Add to favorites', 'Jump to page   ·   3 / 9', 'Search library', 'Menu preferences'];
+    : ['Favorites   (8)', 'Recent launches   (12)', 'Add to favorites', 'Jump to page   ·   3 / 9', 'Console library', 'Menu preferences'];
   let image = gridPreview(id, false) + rect(0, 0, 1280, 720, '#282e34', 0, alpha(0.47));
   // Clip the top and bottom panel textures as the PNG renderer would.
   const panel = (name, y, height) => {

@@ -92,6 +92,7 @@ void MainWindow::openQuickMenu(bool fromSettings) {
     MenuActions menu;
     if (fromSettings) menu.back = [this] { openSettings(); };
     menu.detail = id ? gridLabel(id) : "Choose a game to add a favorite";
+    menu.add("Console library", [this] { openUniversal(); });
     // Bind a small snapshot to the displayed labels. A late USB title
     // must never replace the game under a button in an open dialog.
     auto games = GameSuggestions::recentGames(prefs, [this](uint64_t game) { return gameList.getGameInfo(game) != nullptr; });
@@ -106,7 +107,6 @@ void MainWindow::openQuickMenu(bool fromSettings) {
     } else if (prefs.history) {
         menu.add("Recent launches   (" + std::to_string(prefs.recent.size()) + ")", [this] { openSavedTitles(true); });
     }
-    menu.add("Search library", [this] { openUniversal(); });
     menu.add("Favorites   (" + std::to_string(prefs.favorites.size()) + ")", [this] { openSavedTitles(false); });
     if (QuickMenu::eligible(id)) {
         menu.add(favoriteLabel(id), [this, id] { changeFavorite(id, [this] { openQuickMenu(quickFromSettings); }); });

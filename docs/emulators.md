@@ -1,10 +1,31 @@
 # Emulator library
 
-Open **ZL → Library and layout → Emulator library**. To reuse the grid search text, go through **ZR → Search library → Emulator library**. The Classic grid, theme and icon slots stay as you arranged them.
+Open **ZL → Library and layout → Emulator library**. To reuse the grid search text, go through **ZR → Console library → Emulator library**. The Classic grid, theme and icon slots stay as you arranged them.
+
+## Use native backup folders
+
+You can browse compatible backups directly in each standalone Wii U app. Each of these apps includes its own emulator. None needs a separate RetroArch core. Use files from your own library. Keep any required firmware separate and follow the app's instructions. Neither the offline catalog nor these folders contain games.
+
+| System | Standalone Wii U app | SD folder | Automatic scan |
+| --- | --- | --- | --- |
+| NES | [FCE Ultra GX](https://github.com/dborth/fceugx) | `sd:/fceugx/roms/` | .nes, .fds |
+| Super NES | [Snes9x GX](https://github.com/dborth/snes9xgx) | `sd:/snes9xgx/roms/` | .sfc, .smc |
+| GB, GBC, GBA | [Visual Boy Advance GX](https://github.com/dborth/vbagx) | `sd:/vbagx/roms/` | .gb, .gbc, .gba |
+| Genesis / Mega Drive | [Genesis Plus GX ULTIMATE](https://github.com/cassiojsl/Genesis-Plus-GX-ULTIMATE-for-Wii-U/blob/wiiu-v1.4.0/wiiu/README.md) | `sd:/wiiu/apps/genplusultimate/roms/` | .md, .gen, .smd |
+
+1. Open **Emulators & folders** to check the path for your system, even with no games or index. Use the standard directory or one subfolder, such as `vbagx/roms/gba/`. Keep files uncompressed for discovery. The emulator itself may accept additional formats.
+2. After adding files, reopen **Emulator library**. With filters cleared, **SD backups** shows file entries separately from installed Virtual Console titles. **Browse games** shows both. The file count includes imported rows, which can be stale. Inspect **Game information → Location** to see the full path. A ROM adds no Wii U Menu icon.
+3. **Open** uses a live homebrew listing and asks for confirmation. Select the game in the emulator. If [Homebrew on Menu](https://github.com/wiiu-env/homebrew_on_menu_plugin#usage) hides the apps, keep your current visibility settings. With [Homebrew Loader](https://github.com/Sudachi-E/Homebrew-Loader/tree/V1.7) installed, return to the grid and use its default **L + R + D-pad Down** overlay. Select the corresponding app. The overlay controls can be remapped. Hidden apps cannot be started from Launchiine's list. A folder hint does not prove an app is installed.
+
+Opening the emulator browser runs the scan on a worker. Boot, grid browsing and idle frames do not scan these folders in Launchiine. Other plugins may search under `wiiu/apps` independently, so try a small Genesis set first. The scan reads names and file metadata and ignores hidden entries. It stops at 2,048 native files, 8,192 visited entries, 128 subfolders or 10,000 combined native and imported file entries. On a scan limit or error, the browser warns that the list can be stale and retains the last complete scan. A successful refresh replaces scanned rows. Back requests cancellation between filesystem calls. Keep the SD inserted while the console is on.
+
+The [unofficial RetroArch Aroma 0.6 release](https://github.com/vbarros22/RetroArch/blob/wiiu-aroma-0.6/README.md#install) warns that changing games or cores can freeze a modified Launchiine build. Compatibility with this fork is unverified. Prefer standalone apps during hardware trials. No RetroArch installation or core switching is part of this setup.
+
+## Search and launch
 
 1. Use **Platform** or **Collection** to narrow the list. **Search games** matches names and metadata. Browse with the D-pad or jump by range.
 2. Choose **Game information** for a poster and location. The browser tries a local game poster or an installed game's in-memory cover before falling back to the platform image. Each visit refreshes the installed titles. Reopen the browser after a late USB scan. Restart Launchiine to replace a previously loaded file index.
-3. **Start installed game** uses the normal Wii U checks. The browser recognizes six Virtual Console platform families by product code, including digital `WUP-N-` codes. Injects can inherit a donor’s platform label. Live title IDs come exclusively from the console. No ROM index is needed for these entries. Uninstalled packages remain in **Available to Install**.
+3. **Start installed game** uses the normal Wii U checks. The browser recognizes six Virtual Console platform families by product code, including digital `WUP-N-` codes. Injects can inherit a donor’s platform label. Live title IDs come exclusively from the console. No ROM index is needed for these entries. Uninstalled packages remain in **SD installers**.
 4. For a standalone file, set **Preferred emulator** after selecting a platform or on an individual game. Launchiine tries the game choice, platform choice and imported suggestion in order among recognized apps currently visible through Homebrew on Menu. **Automatic** clears the override at that level. The file is checked for a matching size and the app is rechecked at handoff.
 5. **Open** starts the emulator. Pick the game inside the app, using a playlist if available. The standard [Aroma RPX loader](https://github.com/wiiu-env/librpxloader) has no content argument on this route. An app name alone cannot verify its installed cores. A Wii-only emulator in vWii will not appear as an Aroma app.
 
@@ -16,9 +37,9 @@ On a mismatch, choose **Cancel**, **Check again**, **Controller Center** or **Co
 
 Preferences use the shared or personal library’s `game-profiles.tsv`. The limit is 2,048 settings and 256 KiB. The writer verifies a temporary copy and checks for concurrent changes before replacing the file. A missing primary can use the previous file. An unreadable or corrupted store disables preferences and preserves normal game launches. Recovery mode bypasses controller checks and the emulator browser.
 
-## Build the index on a Mac
+## Optional custom index on a Mac
 
-Use Python 3.9 or newer and local copies of your own games. Run from the repository on the Mac with a separate source folder for each platform. The builder reads filenames and sizes, with optional local metadata and artwork. It never opens the games, extracts archives, downloads content or installs anything. Keep the source folders, CSV, artwork and staging folder outside the repository.
+For extra systems, custom artwork, metadata or playlists, use Python 3.9 or newer and local copies of your own games. Run from the repository on the Mac with a separate source folder for each platform. The builder reads filenames and sizes, with optional local metadata and artwork. It never opens the games, extracts archives, downloads content or installs anything. Keep the source folders, CSV, artwork and staging folder outside the repository.
 
 ## Create a staging folder
 

@@ -6,8 +6,12 @@
 #include "menu/SearchInput.h"
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <charconv>
+#include <dirent.h>
+#include <iterator>
 #include <map>
+#include <memory>
 #include <set>
 #include <string_view>
 #include <sys/stat.h>
@@ -18,21 +22,24 @@ namespace EmulatorLibrary {
     namespace {
         using View = std::string_view;
 
+        constexpr View FCE = "fceugx/roms", SNES = "snes9xgx/roms", VBA = "vbagx/roms", GENESIS = "wiiu/apps/genplusultimate/roms";
+
         // Exact names from the live Aroma list. RetroArch entries reflect
         // platforms with Wii U cores, not every system RetroArch can run.
         struct Platform {
             View id, label;
             std::array<View, 3> extensions;
             std::array<View, 6> apps;
+            View folder = {};
         };
 
         constexpr Platform platforms[] = {
-                {"nes", "NES", {"nes", "fds"}, {"RetroArch", "FCE Ultra GX", "FCEUGX"}},
-                {"snes", "Super NES", {"sfc", "smc"}, {"RetroArch", "Snes9x GX", "Snes9xGX"}},
-                {"gb", "Game Boy", {"gb"}, {"RetroArch", "VBA GX", "Visual Boy Advance GX", "mGBA", "Gambatte", "VBAGX"}},
-                {"gbc", "Game Boy Color", {"gbc"}, {"RetroArch", "VBA GX", "Visual Boy Advance GX", "mGBA", "Gambatte", "VBAGX"}},
-                {"gba", "Game Boy Advance", {"gba"}, {"RetroArch", "VBA GX", "Visual Boy Advance GX", "mGBA", "NooDS", "VBAGX"}},
-                {"genesis", "Genesis / Mega Drive", {"md", "gen", "smd"}, {"RetroArch", "Genesis Plus GX"}},
+                {"nes", "NES", {"nes", "fds"}, {"RetroArch", "FCE Ultra GX", "FCEUGX"}, FCE},
+                {"snes", "Super NES", {"sfc", "smc"}, {"RetroArch", "Snes9x GX", "Snes9xGX"}, SNES},
+                {"gb", "Game Boy", {"gb"}, {"RetroArch", "VBA GX", "Visual Boy Advance GX", "mGBA", "Gambatte", "VBAGX"}, VBA},
+                {"gbc", "Game Boy Color", {"gbc"}, {"RetroArch", "VBA GX", "Visual Boy Advance GX", "mGBA", "Gambatte", "VBAGX"}, VBA},
+                {"gba", "Game Boy Advance", {"gba"}, {"RetroArch", "VBA GX", "Visual Boy Advance GX", "mGBA", "NooDS", "VBAGX"}, VBA},
+                {"genesis", "Genesis / Mega Drive", {"md", "gen", "smd"}, {"RetroArch", "Genesis Plus GX", "Genesis Plus GX ULTIMATE", "GenPlusGX"}, GENESIS},
                 {"n64", "Nintendo 64", {"z64", "n64", "v64"}, {"Our64"}},
                 {"nds", "Nintendo DS", {"nds"}, {"NooDS"}},
                 {"pce", "PC Engine / TurboGrafx-16", {"pce"}, {"RetroArch"}},
@@ -63,6 +70,16 @@ namespace EmulatorLibrary {
             return true;
         }
 
+        bool validExtension(const Platform &platform, View path) {
+            const auto dot = path.rfind('.');
+            if (!dot || dot == path.npos) return false;
+            const auto ext = path.substr(dot + 1);
+            for (auto allowed : platform.extensions) {
+                if (!allowed.empty() && same(ext, allowed)) return true;
+            }
+            return false;
+        }
+
         bool validPath(const Platform &platform, View path) {
             if (path.size() > 512 || !validText(path)) return false;
             for (;;) {
@@ -72,14 +89,105 @@ namespace EmulatorLibrary {
                 if (end == path.npos) break;
                 path.remove_prefix(end + 1);
             }
-            const auto dot = path.rfind('.');
-            if (!dot || dot == path.npos) return false;
-            const auto ext = path.substr(dot + 1);
-            for (auto allowed : platform.extensions) {
-                if (!allowed.empty() && same(ext, allowed)) return true;
-            }
-            return false;
+            return validExtension(platform, path);
         }
+
+        // Check all ancestors before opening a root or handing off a file.
+        // Directory iteration checks each child once without retracing the root.
+        int inspect(const std::string &path, struct stat &st, bool parents = true) {
+#ifdef __WIIU__
+            // FAT32 does not support symbolic links.
+            return stat(path.c_str(), &st);
+#else
+            if (parents) {
+                for (size_t slash = path.find('/'); slash != path.npos; slash = path.find('/', slash + 1)) {
+                    if (lstat(path.substr(0, slash).c_str(), &st)) return -1;
+                    if (!S_ISDIR(st.st_mode)) {
+                        errno = S_ISLNK(st.st_mode) ? ENOENT : ENOTDIR;
+                        return -1;
+                    }
+                }
+            }
+            return lstat(path.c_str(), &st);
+#endif
+        }
+
+        // A stable file identity for poster/profile keys. Include the fixed
+        // emulator root and fold ASCII case for FAT. Never use as a title ID.
+        std::string nativeKey(View root, View relative) {
+            uint64_t hash = 14695981039346656037ULL;
+            for (View part : {root, View("/"), relative}) {
+                for (char c : part) hash = (hash ^ static_cast<unsigned char>(lower(c))) * 1099511628211ULL;
+            }
+            return titleIdText(hash | 0x8000000000000000ULL);
+        }
+
+        struct NativeScan {
+            explicit NativeScan(const std::atomic<bool> *flag) : cancel(flag) {}
+            const std::atomic<bool> *cancel;
+            bool stopped() const { return cancel && cancel->load(std::memory_order_relaxed); }
+
+            std::vector<Entry> found;
+            size_t visited = 0, folders = 0;
+
+            Scan read(View root, const std::string &prefix = {}) {
+                if (stopped()) return Scan::Cancelled;
+                auto path = "fs:/vol/external01/" + std::string(root);
+                struct stat st {};
+                if (prefix.empty()) {
+                    if (inspect(path, st)) return errno == ENOENT ? Scan::Ready : Scan::Error;
+#ifndef __WIIU__
+                    if (S_ISLNK(st.st_mode)) return Scan::Ready;
+#endif
+                    if (!S_ISDIR(st.st_mode)) return Scan::Error;
+                } else {
+                    path += "/" + prefix;
+                }
+                std::unique_ptr<DIR, decltype(&closedir)> dir(opendir(path.c_str()), closedir);
+                if (!dir) return Scan::Error;
+                for (;;) {
+                    if (stopped()) return Scan::Cancelled;
+                    errno             = 0;
+                    const auto *child = readdir(dir.get());
+                    if (!child) {
+                        // WUT maps FS_ERROR_END_OF_DIR to ENOENT.
+                        if (errno && errno != ENOENT) return Scan::Error;
+                        return closedir(dir.release()) ? Scan::Error : Scan::Ready;
+                    }
+                    if (++visited > Index::MAX_VISITED) return Scan::Limit;
+                    const View name(child->d_name);
+                    if (!PackageCheck::validFolder(name) || name.front() == ' ' || !validText(name)) continue;
+                    const Platform *match = nullptr;
+                    for (const auto &p : platforms) {
+                        if (p.folder == root && validExtension(p, name)) {
+                            match = &p;
+                            break;
+                        }
+                    }
+                    // Avoid an SD metadata round-trip for known non-ROMs. An
+                    // unknown type at the root may still be a subdirectory.
+                    if (!match && (!prefix.empty() || child->d_type == DT_REG)) continue;
+                    const std::string filename(name);
+                    if (inspect(path + "/" + filename, st, false)) return Scan::Error;
+                    if (S_ISDIR(st.st_mode) && prefix.empty()) {
+                        if (++folders > Index::MAX_FOLDERS) return Scan::Limit;
+                        const auto result = read(root, filename);
+                        if (result != Scan::Ready) return result;
+                        continue;
+                    }
+                    if (!match || !S_ISREG(st.st_mode) || st.st_size <= 0 || static_cast<uint64_t>(st.st_size) > UINT32_MAX) continue;
+                    if (found.size() == Index::MAX_NATIVE) return Scan::Limit;
+                    auto &entry      = found.emplace_back();
+                    entry.platform   = match->id;
+                    entry.path       = prefix.empty() ? filename : prefix + "/" + filename;
+                    entry.key        = nativeKey(root, entry.path);
+                    entry.title      = name.substr(0, name.rfind('.'));
+                    entry.collection = "SD";
+                    entry.bytes      = st.st_size;
+                    entry.native     = true;
+                }
+            }
+        };
 
         template<size_t N>
         bool split(View line, std::array<View, N> &out) {
@@ -178,6 +286,50 @@ namespace EmulatorLibrary {
         return true;
     }
 
+    Scan Index::scanNative(const std::atomic<bool> *cancel) {
+        // Rows are kept in imported, scanned, then live order. Never detach
+        // the last good snapshot on a partial scan, overflow or key collision.
+        NativeScan scan(cancel);
+        for (auto root : {FCE, SNES, VBA, GENESIS}) {
+            auto result = scan.read(root);
+            if (result != Scan::Ready) return result;
+        }
+        size_t first = 0;
+        while (first < rows.size() && !rows[first].native && !rows[first].liveId) ++first;
+        size_t last = first;
+        while (last < rows.size() && rows[last].native) ++last;
+        auto &files = scan.found;
+        if (first + files.size() > MAX_ENTRIES) return Scan::Limit;
+        if (files.empty() && first == last) return Scan::Ready;
+        std::vector<View> keys;
+        keys.reserve(first + files.size());
+        for (size_t i = 0; i < first; ++i) keys.push_back(rows[i].key);
+        for (const auto &e : files) keys.push_back(e.key);
+        std::sort(keys.begin(), keys.end());
+        if (std::adjacent_find(keys.begin(), keys.end()) != keys.end()) return Scan::Error;
+
+        std::sort(files.begin(), files.end(), [](const auto &a, const auto &b) {
+            if (a.title != b.title) return a.title < b.title;
+            if (a.platform != b.platform) return a.platform < b.platform;
+            return a.path < b.path;
+        });
+        std::vector<Terms> incoming;
+        incoming.reserve(files.size());
+        for (const auto &e : files) incoming.push_back(termsFor(e));
+        if (scan.stopped()) return Scan::Cancelled;
+        const auto total = rows.size() - (last - first) + files.size();
+        // Leave the same live-binding headroom as parse when a new scan grows.
+        if (rows.capacity() < total) rows.reserve(total + 128);
+        if (terms.capacity() < total) terms.reserve(total + 128);
+        auto replace = [first, last](auto &target, auto &source) {
+            auto pos = target.erase(target.begin() + first, target.begin() + last);
+            target.insert(pos, std::make_move_iterator(source.begin()), std::make_move_iterator(source.end()));
+        };
+        replace(rows, files);
+        replace(terms, incoming);
+        return Scan::Ready;
+    }
+
     void Index::bindInstalled(std::vector<Entry> installed) {
         // Keep all disk rows, including a ROM whose key happens to match a
         // title ID. Never turn a file or a preferred app into a live title.
@@ -191,7 +343,8 @@ namespace EmulatorLibrary {
             for (auto &c : e.title) {
                 if (c == '\r' || c == '\n' || c == '\t') c = ' ';
             }
-            e.key = titleIdText(e.liveId);
+            e.key    = titleIdText(e.liveId);
+            e.native = false;
             e.path.clear();
             e.preferred.clear();
             e.bytes               = 0;
@@ -240,6 +393,8 @@ namespace EmulatorLibrary {
         return result;
     }
 
+    bool isRetroArch(const App &app) { return same(app.name, "RetroArch"); }
+
     std::string label(const std::string &platform) {
         const auto *p = lookup(platform);
         return p ? std::string(p->label) : std::string{};
@@ -255,10 +410,19 @@ namespace EmulatorLibrary {
         return lookup(code) ? std::string(code) : std::string{};
     }
 
+    std::string nativeFolder(const std::string &platform) {
+        const auto *p = lookup(platform);
+        return p && !p->folder.empty() ? "sd:/" + std::string(p->folder) + "/" : std::string{};
+    }
+
     std::string contentPath(const Entry &entry) {
         if (entry.liveId) return {};
         const auto *p = lookup(entry.platform);
         if (!p || !validPath(*p, entry.path)) return {};
+        if (entry.native) {
+            if (p->folder.empty() || std::count(entry.path.begin(), entry.path.end(), '/') > 1) return {};
+            return nativeFolder(entry.platform) + entry.path;
+        }
         return "sd:/roms/" + entry.platform + "/" + entry.path;
     }
 
@@ -267,16 +431,7 @@ namespace EmulatorLibrary {
         if (path.empty() || !entry.bytes || entry.bytes > UINT32_MAX) return false;
         const auto native = "fs:/vol/external01/" + path.substr(4);
         struct stat st {};
-#ifdef __WIIU__
-        // FAT32 does not support symbolic links.
-        if (stat(native.c_str(), &st)) return false;
-#else
-        // A disposable host fixture can have symlinks even in its ancestors.
-        for (size_t slash = native.find('/'); slash != std::string::npos; slash = native.find('/', slash + 1)) {
-            if (lstat(native.substr(0, slash).c_str(), &st) || !S_ISDIR(st.st_mode)) return false;
-        }
-        if (lstat(native.c_str(), &st)) return false;
-#endif
+        if (inspect(native, st)) return false;
         return S_ISREG(st.st_mode) && st.st_size > 0 && static_cast<uint64_t>(st.st_size) == entry.bytes;
     }
 

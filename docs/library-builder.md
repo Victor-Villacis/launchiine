@@ -1,6 +1,6 @@
 # Build an offline library on a Mac or PC
 
-The normal grid and **My Library** use titles discovered by the console. A separate `library-v1.tsv` adds searchable GameTDB editions, alternate names, filters and an optional inventory of installer packages. The index contains metadata and folder names. It contains no games, artwork, tickets, saves, keys or accounts. Keep personal indexes and inventories out of public repositories and release archives.
+The normal grid and **Installed games & apps** use titles discovered by the console. A separate `library-v1.tsv` adds searchable GameTDB editions, alternate names, filters and an optional inventory of installer packages. The index contains metadata and folder names. It contains no games, artwork, tickets, saves, keys or accounts. Keep personal indexes and inventories out of public repositories and release archives.
 
 ## Prepare the inputs
 
@@ -9,7 +9,7 @@ Use Python 3.9 or newer. No extra libraries or online requests are needed during
 1. Obtain the [GameTDB Wii U catalog](https://www.gametdb.com/wiiutdb.zip?LANG=EN). Save the ZIP as downloaded.
 2. For Wii, GameCube, WiiWare and additional legacy entries, also obtain the [GameTDB Wii and GameCube catalog](https://www.gametdb.com/wiitdb.zip?LANG=EN&FALLBACK=TRUE&WIIWARE=TRUE&GAMECUBE=TRUE).
 3. Optionally save the [WiiUBrew title database](https://wiiubrew.org/wiki/Title_database) page as HTML. The compiler reads the ID and product columns from this local copy. Only unambiguous game mappings get a Wii U title ID. Product codes can refer to multiple editions.
-4. To populate **Available to Install**, choose a saved CSV inventory or a local copy of the package folders. The compiler reads one source per build. Without either, the collection is empty.
+4. To populate **SD installers**, choose a saved CSV inventory or a local copy of the package folders. The compiler reads one source per build. Without either, the collection is empty.
 
 ## Compile
 

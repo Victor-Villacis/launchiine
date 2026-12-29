@@ -213,6 +213,113 @@ namespace {
         }
     }
 
+    void scanNativeFolders() {
+        namespace fs = std::filesystem;
+        assert(nativeFolder("nes") == "sd:/fceugx/roms/");
+        assert(nativeFolder("snes") == "sd:/snes9xgx/roms/");
+        for (auto id : {"gb", "gbc", "gba"}) assert(nativeFolder(id) == "sd:/vbagx/roms/");
+        assert(nativeFolder("genesis") == "sd:/wiiu/apps/genplusultimate/roms/");
+        assert(nativeFolder("n64").empty() && nativeFolder("../nes").empty());
+        const fs::path sd = "fs:/vol/external01";
+        auto put          = [&](const fs::path &relative) {
+            const auto path = sd / relative;
+            fs::create_directories(path.parent_path());
+            std::ofstream(path, std::ios::binary) << "fixture";
+        };
+        Index index;
+        assert(index.scanNative() == Scan::Ready && index.entries().empty());
+        assert(index.parse(file(row(example))));
+        const auto imported = contentPath(index.entries().front());
+        const auto nes      = sd / "fceugx/roms";
+        put("fceugx/roms/Alpha.NES");
+        put("fceugx/roms/Family/Beta.fds");
+        put("snes9xgx/roms/Super.sMc");
+        put("snes9xgx/roms/Other.SFC");
+        put("vbagx/roms/Green.gb");
+        put("vbagx/roms/gbc/Color.GBC");
+        put("vbagx/roms/gba/Advance.GBA");
+        for (auto ext : {"md", "GEN", "smd"}) put("wiiu/apps/genplusultimate/roms/Drive."s + ext);
+        put("wiiu/apps/genplusultimate/roms/Unknown.bin");
+        for (auto name : {".hidden.nes", "._Alpha.NES", ".hidden/game.nes", " Bad.nes", "bad?.nes", "wrong.sfc",
+                          "Family/Nested/Deep.nes", "Unsupported.zip", "Fake.nes.wuhb"}) {
+            put("fceugx/roms/"s + name);
+        }
+        std::ofstream(nes / "Empty.nes");
+        fs::create_symlink(fs::absolute(nes / "Alpha.NES"), nes / "Alias.nes");
+        fs::create_directory_symlink(fs::absolute(nes / "Family"), nes / "Alias");
+        assert(index.scanNative() == Scan::Ready);
+        const auto &rows = index.entries();
+        assert(rows.size() == 11 && contentPath(rows[0]) == imported && !rows[0].native);
+        assert(rows[1].title == "Advance" && rows[2].title == "Alpha");
+        std::set<std::string> keys;
+        for (size_t i = 1; i < rows.size(); ++i) {
+            const auto &e = rows[i];
+            assert(e.native && !e.liveId && e.bytes == 7 && e.collection == "SD");
+            assert(hex(e.key, 16) && keys.insert(e.key).second && e.key != example[0]);
+            assert(contentPath(e) == nativeFolder(e.platform) + e.path && available(e));
+            if (i > 1) assert(rows[i - 1].title <= e.title);
+        }
+        assert(index.search("Drive", "genesis").size() == 3);
+        assert(index.search("", "snes", "SD").size() == 2);
+        for (auto id : {"gb", "gbc", "gba"}) assert(index.search("", id).size() == 1);
+        const auto alpha = rows[2];
+        assert(contentPath(alpha) == "sd:/fceugx/roms/Alpha.NES");
+        assert(contentPath(rows[index.search("Beta").at(0)]) == "sd:/fceugx/roms/Family/Beta.fds");
+        auto bad = alpha;
+        bad.path = "a/b/c.nes";
+        assert(contentPath(bad).empty() && !available(bad));
+        bad.path = "../Alpha.NES";
+        assert(contentPath(bad).empty() && !available(bad));
+        auto collision = example;
+        collision[0]   = alpha.key;
+        Index conflict;
+        assert(conflict.parse(file(row(collision))));
+        assert(conflict.scanNative() == Scan::Error && conflict.entries().size() == 1);
+        assert(contentPath(conflict.entries().front()) == imported);
+
+        Entry live;
+        live.liveId   = 0x000500001234ABCDULL;
+        live.platform = "nes";
+        live.title    = "Installed";
+        index.bindInstalled({live});
+        assert(index.scanNative() == Scan::Ready && rows.size() == 12 && rows[2].key == alpha.key);
+        assert(rows.back().liveId == live.liveId && index.search("Installed").at(0) == 11);
+        fs::remove(nes / "Family/Beta.fds");
+        fs::rename(sd / "vbagx/roms", sd / "vbagx/old");
+        put("vbagx/roms"); // A regular file blocks the root after two readable systems.
+        assert(index.scanNative() == Scan::Error && rows.size() == 12 && !index.search("Beta").empty());
+        fs::remove(sd / "vbagx/roms");
+        fs::create_directory_symlink(fs::absolute(sd / "vbagx/old"), sd / "vbagx/roms");
+        assert(index.scanNative() == Scan::Ready && rows.size() == 8);
+        assert(index.search("Beta").empty() && index.search("", "gba").empty());
+        assert(rows.back().liveId == live.liveId && index.search("Installed").at(0) == 7);
+        assert(rows[index.search("Alpha").at(0)].key == alpha.key);
+        std::ofstream(nes / "Alpha.NES", std::ios::app) << "changed";
+        assert(!available(alpha));
+        fs::rename(sd / "fceugx", sd / "old");
+        fs::create_directory_symlink(fs::absolute(sd / "old"), sd / "fceugx");
+        assert(index.scanNative() == Scan::Ready && index.search("Alpha").empty());
+        fs::remove_all(sd);
+        std::atomic<bool> cancel{true};
+        const auto prior = rows.size();
+        assert(index.scanNative(&cancel) == Scan::Cancelled && rows.size() == prior && rows.back().liveId == live.liveId);
+        cancel = false;
+        assert(index.scanNative(&cancel) == Scan::Ready && rows.size() == 2 && rows.back().liveId == live.liveId);
+        assert(isRetroArch({0, "rETroaRCh"}) && !isRetroArch({0, "RetroArch Plus"}));
+        index.bindInstalled({});
+        assert(rows.size() == 1 && contentPath(rows.front()) == imported);
+
+        for (size_t i = 0; i < Index::MAX_FOLDERS + 1; ++i) fs::create_directories(nes / std::to_string(i));
+        assert(index.scanNative() == Scan::Limit && rows.size() == 1);
+        fs::remove_all(nes);
+        fs::create_directories(nes);
+        for (size_t i = 0; i < Index::MAX_NATIVE; ++i) std::ofstream(nes / (std::to_string(i) + ".nes")) << "x";
+        assert(index.scanNative() == Scan::Ready && rows.size() == Index::MAX_NATIVE + 1);
+        put("fceugx/roms/Extra.nes");
+        assert(index.scanNative() == Scan::Limit && rows.size() == Index::MAX_NATIVE + 1 && index.search("Extra").empty());
+        fs::remove_all(sd);
+    }
+
     void preflight() {
         namespace fs     = std::filesystem;
         const auto cwd   = fs::current_path();
@@ -250,6 +357,7 @@ namespace {
         fs::remove(path);
         entry.path = example[2];
         assert(!available(entry));
+        scanNativeFolders();
         fs::current_path(cwd);
         fs::remove_all(temp);
     }
@@ -293,5 +401,5 @@ int main(int argc, char **argv) {
         assert(index.parse(std::string(std::istreambuf_iterator<char>(stream), {})));
         std::cout << "Builder replay PASS for " << index.entries().size() << " entries\n";
     }
-    std::cout << "Emulator library PASS for import, filtering, adapter allowlist and content preflight\n";
+    std::cout << "Emulator library PASS for import, native scans, filtering, adapter allowlist and content preflight\n";
 }
