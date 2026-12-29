@@ -24,6 +24,7 @@
 #include "resources/Resources.h"
 #include "system/BootTrace.h"
 #include "system/MenuAudio.h"
+#include "system/MenuMusic.h"
 #include "system/RenderThread.h"
 #include "system/StartupHealth.h"
 #include "utils/AsyncExecutor.h"
@@ -123,16 +124,15 @@ void Application::loadMusic() {
                 DEBUG_FUNCTION_LINE("Music: %s is %d bytes, more than %d, not played", path, (int) st.st_size, (int) MAX_MUSIC_SIZE);
                 continue;
             }
-            bgMusic = new GuiSound(path);
+            bgMusic = MenuMusic::custom(path);
             DEBUG_FUNCTION_LINE("Music: %s (%d bytes)", path, (int) st.st_size);
             break;
         }
     }
     if (bgMusic == nullptr) {
-        bgMusic = new GuiSound(Resources::GetFile("bgMusic.ogg"), Resources::GetFileSize("bgMusic.ogg"));
+        bgMusic = MenuMusic::bundled(Resources::GetFile("bgMusic.ogg"), Resources::GetFileSize("bgMusic.ogg"));
         DEBUG_FUNCTION_LINE("Music: built-in bgMusic.ogg (%d bytes)", (int) Resources::GetFileSize("bgMusic.ogg"));
     }
-    bgMusic->SetLoop(true);
     bgMusic->SetVolume(50);
 }
 
@@ -419,6 +419,7 @@ void Application::executeThread() {
             auto &startup = StartupHealth::session();
             if (startup.pending()) reportStartup(startup.observe(renderedFrames, mainWindow->acceptsGridInput(), reportedLibrary));
             MenuAudio::reportActivity();
+            if (BootTrace::session().requestedForSession()) MenuMusic::report();
             DEBUG_FUNCTION_LINE_VERBOSE("render thread alive, frame %u", renderedFrames);
         }
     }

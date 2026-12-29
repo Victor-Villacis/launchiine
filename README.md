@@ -305,6 +305,8 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 | Menu music | `music.ogg`, `music.mp3` or `music.wav`, up to 5 MiB |
 | Sound effects | Files under `sounds/` named `select`, `page`, `open`, `folder`, `back`, `launch`, `menu` or `error`, up to 2 MiB each. Prefer MP3 or Ogg. WAV and very short clips may play only once. |
 
+The built-in music keeps its original file, pitch and 15.74-second period. On each repeat, Launchiine eases from the final sample into the first 3 ms of the loop during playback. The first play and custom music files skip this treatment. See [how to verify the loop in Cemu](docs/cemu.md#verify-music-loops).
+
 ## Build and test
 
 Run from the repository root with Docker. These commands build the paired menu and plugin using the pinned toolchains. Use a clean checkout or run `make clean` in the corresponding container when changing compiler flags.

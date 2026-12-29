@@ -98,6 +98,8 @@ Use a title or folder you can identify easily. Run these checks on a matched tes
 4. Favorite a known working title and a homebrew app. Launch through their detail screens and check recent order on return. Verify delayed favorites can be rechecked. Cancel a clear request, then clear or disable history and check that favorites and last focus survive a reboot.
 5. With the built-in sounds, listen for the menu loop and a page change on TV and GamePad. In **ZR → Menu preferences**, disable each channel separately. Start again with both off, then re-enable each from the menu. Confirm that the sounds return. Launch a known-working USB game and compare its sound to a launch from the original menu on the same output. Return with HOME and listen for the menu loop again.
 6. Switch music, sound effects and grid animation independently. Check persistence, page snapping, input response and the recent-frame diagnostics before and after. Record the controller, screen, preference and title count if behavior differs.
+   - Once out of quiet recovery, check the built-in music with no SD music override. In **ZR → Menu preferences**, turn music on and effects off. Listen on the TV and GamePad for a minute. Note any tick, gap or repeated fragment around 16, 32 and 47 seconds from the start of playback.
+   - Enable effects, navigate between pages and listen across another repeat. Restore the previous settings. A sustained buzz or frozen menu is a separate failure. Stop that trial and save the trace.
 
 ### Theme checks on the console
 

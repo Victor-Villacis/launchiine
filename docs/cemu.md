@@ -106,6 +106,22 @@ Repeat the launch and verification at least twice to check for intermittent fail
 
 The test keeps Cemu's TV and GamePad volume at zero in every mode. It checks startup and callback execution. It cannot establish that the mix is audible, that a button produced the right effect or that a particular game outputs sound. For a listening check on Wii U, use [the console audio steps](usb-startup.md#quick-menu-checks-on-the-console).
 
+### Verify music loops
+
+Use the installable menu RPX in a fresh, idle profile. Leave the emulator in the foreground and avoid competing builds. Wait about a minute after startup for three complete loops. Repeat with `--audio music` in a second folder to isolate the background track.
+
+```sh
+trial="$HOME/Launchiine-loop-both"
+options=(--count 30 --audio both --single-window --trace --grid-on-tv --fast)
+python3 tests/cemu.py prepare "$trial" --rpx ./men.rpx "${options[@]}"
+# Copy portable Cemu and run the wrapped title as above. Close after three Music wrap lines.
+python3 tests/cemu.py verify "$trial" "${options[@]}" --music-loops 3
+```
+
+Each report checks the bundled track's 694,033 decoded frames, the signed step between samples before and after smoothing, and decoder errors. AX counts 4,096-frame buffer switches. The menu checks progress every 30 rendered frames and reports only after the voice passes the expected boundary. The verifier allows 12 extra buffers for reporting delay. A larger offset warrants another run on an idle host and investigation of scheduling or repeated buffers. These counters cannot prove uninterrupted speaker output.
+
+The pinned libgui 20220109 decoder [uses a byte count to index 16-bit stereo samples](https://github.com/wiiu-env/libgui/blob/7895e052647f80bac355e1e45598df9a148615ea/source/sounds/SoundDecoder.cpp#L164-L203). The RPX wraps its C++ `SoundDecoder::Decode` entry to bound stereo reads and loop retries. It preserves the library's left-channel playback. The worker smooths only the bundled track and the optional report runs on the menu thread. Before changing libgui, verify the symbol, codec vtables, buffer sizes, resampling defaults and channel layout again. Run `tests/run.sh music` and the two emulator trials.
+
 ## Check results
 
 Allow at least three scans and wait for the icons to load. Confirm the last page shows **316** and **317** and the TV details show **Fixture 317**. Close Cemu and check the log and caches.

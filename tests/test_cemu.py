@@ -480,6 +480,22 @@ class EmulatorTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 cemu.verify(self.args)
 
+    def test_music_loop_evidence(self):
+        log = "\n".join(f"Music wrap={i} frames=694033 blocks={b} raw_step=-3017 joined_step=0 errors=0"
+                        for i, b in enumerate((172, 339, 511), 1))
+        with redirect_stdout(io.StringIO()):
+            cemu.check_music_loops(log, 3)
+        for old, new in (("wrap=2", "wrap=1"), ("339", "172"), ("172", "209"), ("511", "508"),
+                         ("694033", "694030"), ("-3017", "0"), ("joined_step=0", "joined_step=2"),
+                         ("errors=0", "errors=1"), ("blocks=", "??")):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                cemu.check_music_loops(log.replace(old, new), 3)
+        with self.assertRaises(ValueError):
+            cemu.check_music_loops(log, 4)
+        self.log.write_text(self.log.read_text() + "\nMusic decoder stopped after a read or seek failure")
+        with self.assertRaisesRegex(ValueError, "music decoder"):
+            cemu.verify(self.args)
+
     def test_pinned_search_and_typeface(self):
         with redirect_stdout(io.StringIO()):
             self.args.pin = "@wiiu Fixture 3"

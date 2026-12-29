@@ -456,9 +456,30 @@ def check_trace(prefs, recovery, manual, audio, after=0):
         raise ValueError("Unexpected or missing startup trace stage")
 
 
+def check_music_loops(log, required):
+    """Check the bundled 44.1 kHz Ogg against the running AX voice in an idle trial."""
+    pattern = re.compile(r"Music wrap=(\d+) frames=(\d+) blocks=(\d+) raw_step=(-?\d+) joined_step=(-?\d+) errors=(\d+)")
+    records = pattern.findall(log)
+    if len(records) < required or len(records) != log.count("Music wrap="):
+        raise ValueError(f"Expected at least {required} complete music loop reports")
+    for index, record in enumerate(records, 1):
+        count, frames, blocks, raw, joined, errors = map(int, record)
+        if count != index or frames != 694033 or not raw or joined or errors:
+            raise ValueError(f"Unexpected decoder result at music loop {index}")
+        # One 16 KiB stereo block yields 4096 mono frames. The render
+        # heartbeat samples every 30 frames, normally within six blocks.
+        # Allow a second heartbeat, but flag stall or host overload.
+        crossing = count * frames // 4096 + 1
+        if not crossing <= blocks <= crossing + 12:
+            raise ValueError(f"AX progress out of range at music loop {index} ({blocks} blocks)")
+    print(f"Music PASS for {len(records)} full loops with continuous sample joins and advancing AX blocks.")
+
+
 def verify(args):
     portable = args.root / "portable"
     log = (portable / "log.txt").read_text(errors="replace")
+    if "Music decoder stopped" in log:
+        raise ValueError("The music decoder reported a read or seek failure")
     if re.search(r"Error: signal|Crashlog|Unhandled exception", log, re.I):
         raise ValueError("Cemu reported a crash")
     if "Universal test " in log:
@@ -585,6 +606,10 @@ def verify(args):
             raise ValueError("Warm trace verification needs --trace-after with the pre-boot byte count")
         check_trace(prefs, recovery, manual, audio, after or 0)
     music, effects = AUDIO_MODES[audio]
+    if getattr(args, "music_loops", 0):
+        if not music or not getattr(args, "trace", False):
+            raise ValueError("Music loop verification needs --trace and active music")
+        check_music_loops(log, args.music_loops)
     for message, enabled in (("Audio disabled at startup", not (music or effects)),
                              ("Audio callback active", music or effects),
                              ("Music: built-in bgMusic.ogg", music),
@@ -649,6 +674,7 @@ if __name__ == "__main__":
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
     parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
                         help="Exercise launcher audio at startup with host output muted (default off)")
+    parser.add_argument("--music-loops", type=int, help="Verify at least this many traced bundled music loops")
     parser.add_argument("--world", choices=WORLDS, default="auto", help="Library scene override or pack default")
     parser.add_argument("--residents", choices=RESIDENTS, default="visitors", help="Select a plaza cast")
     parser.add_argument("--expect-pack-fallback", action="store_true", help="Expect a missing or invalid character pack")
@@ -676,6 +702,8 @@ if __name__ == "__main__":
                         help="Require an intact icon cache and no metadata rewrites on a repeat run")
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
+    if options.music_loops is not None and (options.action != "verify" or options.music_loops < 1):
+        parser.error("Use --music-loops with verify and a positive count")
     options.recovery = options.recovery or options.manual
     if options.expect_pack_fallback and (options.residents != "custom" or options.recovery or options.plaza in ("off", "gallery")):
         parser.error("Pack fallback needs a custom cast and visible plaza outside recovery")
