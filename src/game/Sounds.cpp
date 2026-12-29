@@ -3,8 +3,8 @@
 #include "resources/Resources.h"
 #include "system/MenuAudio.h"
 #include "utils/logger.h"
-#include <coreinit/time.h>
 #include <gui/GuiSound.h>
+#include <gui/sounds/SoundHandler.hpp>
 #include <string>
 #include <sys/stat.h>
 
@@ -14,13 +14,25 @@ namespace {
     //! a sound effect is short; a big file would only eat memory (it is loaded completely)
     constexpr off_t MAX_USER_SIZE = 2 * 1024 * 1024;
 
+    class Effect final : public GuiSound {
+    public:
+        using GuiSound::GuiSound;
+
+        void playIfIdle() {
+            // In libgui 20220109, Play calls Stop and waits for the mixer.
+            // IsPlaying misses both a queued start and a pending stop.
+            // Only this menu thread can start a stopped effect.
+            auto *handler = SoundHandler::instance();
+            auto *slot    = handler->getVoice(voice);
+            if (!slot || !slot->getVoice() || slot->getState() != Voice::STATE_STOPPED || !handler->getDecoder(voice)) return;
+            Play();
+        }
+    };
+
     // A single owner for user and built-in effects. Explicit lifetime is
     // required: a stalled mixer must keep both its handler and these objects.
-    GuiSound *sounds[(int) Sounds::Id::Count] = {};
-    bool loaded                               = false;
-    // The menu thread owns these timestamps. A queued AX voice can take
-    // a frame to become visible to GuiSound::IsPlaying().
-    OSTime lastPlay[(int) Sounds::Id::Count] = {};
+    Effect *sounds[(int) Sounds::Id::Count] = {};
+    bool loaded                             = false;
 } // namespace
 
 namespace Sounds {
@@ -43,14 +55,14 @@ namespace Sounds {
                     DEBUG_FUNCTION_LINE("Sound %s: %d bytes, too big (max %d), using the built-in one", path.c_str(), (int) st.st_size, (int) MAX_USER_SIZE);
                     break;
                 }
-                sounds[i] = new GuiSound(path.c_str());
+                sounds[i] = new Effect(path.c_str());
                 users++;
                 break;
             }
             if (sounds[i] == nullptr) {
                 std::string builtIn = std::string("sfx_") + NAMES[i] + ".mp3";
                 const auto *bytes   = Resources::GetFile(builtIn.c_str());
-                if (bytes) sounds[i] = new GuiSound(bytes, Resources::GetFileSize(builtIn.c_str()));
+                if (bytes) sounds[i] = new Effect(bytes, Resources::GetFileSize(builtIn.c_str()));
             }
         }
         DEBUG_FUNCTION_LINE("Sounds: %d of %d from the SD card", users, (int) Id::Count);
@@ -61,7 +73,6 @@ namespace Sounds {
             delete sound;
             sound = nullptr;
         }
-        for (auto &time : lastPlay) time = 0;
         loaded = false;
     }
 
@@ -79,15 +90,6 @@ namespace Sounds {
         if (!loaded) {
             init();
         }
-        GuiSound *sound = sounds[(int) id];
-        if (!sound) return;
-        // libgui 20220109 Play calls Stop, which waits for the mixer.
-        // Two panels can be created on one frame during a user check.
-        // Let an active cue finish without restarting its decoder.
-        auto &last     = lastPlay[(int) id];
-        const auto now = OSGetTime();
-        if ((last && now >= last && now - last < static_cast<OSTime>(OSMillisecondsToTicks(32))) || sound->IsPlaying()) return;
-        sound->Play();
-        last = OSGetTime();
+        if (auto *sound = sounds[(int) id]) sound->playIfIdle();
     }
 } // namespace Sounds

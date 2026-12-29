@@ -15,8 +15,11 @@ public:
     }
     // A short report gap can occur normally. On dropout, require a
     // neutral sample before accepting a reconnect press or held touch.
-    bool missingGamePad() {
-        if (missed >= 3 || ++missed < 3) return false;
+    bool missingGamePad(bool disconnected = false) {
+        if (missed >= 3) return false;
+        if (disconnected) missed = 3;
+        else if (++missed < 3)
+            return false;
         rearm[0] = true;
         return true;
     }

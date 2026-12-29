@@ -42,6 +42,11 @@ case "${1:-all}" in
     residents|gallery|plaza|audio|music|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|shelf_layout|shelf_input|quick_menu|quick_actions|quick_settings|transitions|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|universal|library_worker|wishlist|package_check|emulators|game_profiles|emulator_actions) cases=("$1") ;;
     *) echo "Usage: $0 [all|threaded|residents|gallery|plaza|audio|music|accounts|system_apps|controllers|dashboard|player_tools|player_actions|search_input|shelf_layout|shelf_input|quick_menu|quick_actions|quick_settings|transitions|runtime|startup|library|desktop|picker|order|menu|theme|launch|boundary|restore|updates|updates_worker|gamedb|catalog|universal|library_worker|wishlist|package_check|emulators|game_profiles|emulator_actions|covers|scaling|cache_benchmark]" >&2; exit 2 ;;
 esac
+# The build job supplies both actual executables to player_tools. Check
+# those exact artifacts against the original-menu preflight as well.
+if [[ "${1:-}" == player_tools && $# == 3 ]]; then
+    cases+=(restore)
+fi
 for test_name in "${cases[@]}"; do
     echo "Checking $test_name ($check)"
     case "$test_name" in

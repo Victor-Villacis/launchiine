@@ -22,11 +22,13 @@ Choosing another user opens a confirmation with **Back to users** selected. **Op
 
 ### Returning from HOME or a system applet
 
-A normal foreground return checks the active slot and persistent account ID against the current session. If either differs or the system cannot supply an identity, pending keyboard actions and library callbacks are discarded. **Retry user check** requires a matching user before letting you continue. Use **Original Wii U Menu** to choose a different user. Quiet recovery skips the account query.
+A normal foreground return checks the active slot and persistent account ID against the current session. If either differs or the system cannot supply an identity, pending keyboard actions and library callbacks are discarded. Both displays hide the previous library until the active account is verified and confirmed. **Retry user check** requires a matching user before letting you continue. Use **Original Wii U Menu** to choose a different user. Quiet recovery skips the account query.
 
-If the system returns to the same launcher after it shut down its workers for a game, theme or menu request, the grid stays locked. Wait for the transition. If it has clearly failed, **Restart menu** explicitly requests a new menu. There is no automatic second launch. This prompt requires an actual foreground return to the same process. It cannot detect an OS hang or a call that never releases the foreground.
+If the system returns to the same launcher after it shut down its workers for a game, theme or menu request, the grid stays locked and hidden on both displays. Wait for the transition. If it has clearly failed, **Restart menu** explicitly requests a new menu. There is no automatic second launch. This prompt requires an actual foreground return to the same process. It cannot detect an OS hang or a call that never releases the foreground.
 
-**Original Wii U Menu** checks for one menu, readable and structurally valid menu and helper files, and no interrupted restore. It also checks for a pending plugin reload or a missing or duplicate helper when Aroma supplies a complete plugin list. Older or incomplete plugin reports leave activation unverified. The launcher creates and reads back a fresh marker before temporarily renaming its own file. A file check alone cannot confirm that Aroma will run the helper. Keep a powered-off rollback available.
+**Original Wii U Menu** checks for one menu and no interrupted restore. It checks the menu and helper sizes, headers and declared section ranges using the WUT layout for this build. A damaged or differently packaged pair can fail this check. Passing it does not verify file contents. Check both hashes against the approved package.
+
+The launcher blocks a reported plugin reload, two known copies of the helper, or a complete plugin list with no helper. Older or incomplete reports can leave activation unverified. The launcher creates and reads back a fresh marker before temporarily renaming its own file. A file check alone cannot confirm that Aroma will run the helper. Keep a powered-off rollback available.
 
 ## Optional startup trace
 

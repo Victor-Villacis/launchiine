@@ -80,6 +80,7 @@ public:
         hidePointer();
         lastData      = data;
         discontinuity = true;
+        freshDevice   = false;
     }
 
     // Read even when update() returns false or UI input is temporarily
@@ -90,9 +91,21 @@ public:
         return result;
     }
 
+    // Only a new, validated device report can restore the active pad's
+    // labels. Losing IR tracking alone must not repeat the model query.
+    bool restoreLabels(int lastChannel) {
+        if (!freshDevice) return false;
+        freshDevice       = false;
+        const int channel = static_cast<int>(chanIdx) - 1;
+        if (channel < 0 || channel >= 4 || channel != lastChannel) return false;
+        Controllers::activate(channel);
+        return Controllers::get(channel).connected;
+    }
+
     bool update(int32_t width, int32_t height) override {
-        lastData  = data;
-        auto chan = (WPADChan) (chanIdx - 1); // CHANNEL_2..5 -> WPAD_CHAN_0..3
+        freshDevice = false;
+        lastData    = data;
+        auto chan   = (WPADChan) (chanIdx - 1); // CHANNEL_2..5 -> WPAD_CHAN_0..3
         WPADExtensionType type;
         if (WPADProbe(chan, &type) != 0) {
             if (probedType >= 0) resetInput();
@@ -129,6 +142,7 @@ public:
                 // Attaching a Classic Controller does not unpair the Remote.
                 Controllers::disconnect(chanIdx - 1);
                 discontinuity = true;
+                freshDevice   = true;
                 data          = {};
                 hidePointer();
                 lastData = data;
@@ -282,5 +296,6 @@ private:
     int probedType     = -1;
     bool remote        = false;
     bool discontinuity = false;
+    bool freshDevice   = false;
 };
 #endif

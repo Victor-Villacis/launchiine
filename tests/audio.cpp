@@ -62,9 +62,23 @@ static AXResult AXDeregisterAppFrameCallback(AXFrameCallback callback) {
     return inFrame.load() ? -1 : AX_RESULT_SUCCESS;
 }
 
+struct Voice {
+    enum VoiceStates { STATE_STOPPED, STATE_START, STATE_PLAYING, STATE_STOP };
+    VoiceStates state = STATE_STOPPED;
+    bool acquired = true;
+    uint32_t getState() const { return state; }
+    void *getVoice() { return acquired ? this : nullptr; }
+};
+
+struct SoundDecoder {};
 struct SoundHandler {
-    static void instance() {
-        if (published) return;
+    Voice slots[16];
+    SoundDecoder decoders[16];
+    int missingVoice = -1, missingDecoder = -1;
+    Voice *getVoice(int i) { return i >= 0 && i < 16 && i != missingVoice ? &slots[i] : nullptr; }
+    SoundDecoder *getDecoder(int i) { return i >= 0 && i < 16 && i != missingDecoder ? &decoders[i] : nullptr; }
+    static SoundHandler *instance() {
+        if (published) return handlerInstance;
         static SoundHandler handler;
         std::thread worker([] {
             currentThread = &workerToken;
@@ -75,6 +89,7 @@ struct SoundHandler {
         worker.join();
         handlerInstance = &handler;
         published       = true;
+        return handlerInstance;
     }
     void *getThread() const { return &workerToken; }
     static void DestroyInstance() {
@@ -122,17 +137,15 @@ const uint8_t *Resources::GetFile(const char *name) {
 }
 uint32_t Resources::GetFileSize(const char *) { return sizeof(sample); }
 
-using OSTime = int64_t;
-static OSTime clockTick = 100, playCost = 0;
-static OSTime OSGetTime() { return clockTick; }
-static bool effectPlaying;
 static unsigned live, userSounds, plays;
+// Reserve slot zero for music. The effect ID is not its mixer slot.
+static constexpr int firstEffect = 1;
 struct GuiSound {
-    GuiSound(const uint8_t *data, int32_t size) {
+    GuiSound(const uint8_t *data, int32_t size) : voice(firstEffect + live) {
         assert(published && data == sample && size == sizeof(sample));
         ++live;
     }
-    explicit GuiSound(const char *path) {
+    explicit GuiSound(const char *path) : voice(firstEffect + live) {
         assert(published && strstr(path, "/open.ogg"));
         ++userSounds;
         ++live;
@@ -141,8 +154,19 @@ struct GuiSound {
         assert(published && !inFrame.load() && live);
         --live;
     }
-    bool IsPlaying() const { return effectPlaying; }
-    void Play() { ++plays; clockTick += playCost; }
+    void Play() {
+        // GuiSound::Play first calls Stop. Entering with any other state
+        // would block until the mixer acknowledges the stop.
+        auto *handler = SoundHandler::instance();
+        auto *slot    = handler->getVoice(voice);
+        assert(slot && slot->getVoice() && handler->getDecoder(voice));
+        assert(slot->getState() == Voice::STATE_STOPPED);
+        slot->state = Voice::STATE_START;
+        ++plays;
+    }
+
+protected:
+    int32_t voice;
 };
 static int sampleStat(const char *path, struct stat *info) {
     if (!strstr(path, "/open.ogg")) return -1;
@@ -191,29 +215,36 @@ int main() {
     assert(live == 8 && userSounds == 1 && plays == 1 && Sounds::activeCount() == live);
     // A replacement dialog can request the same effect before the mixer
     // has processed its first start. Other effects should still play.
+    auto *handler = SoundHandler::instance();
+    auto *open    = handler->getVoice(firstEffect + (int) Sounds::Id::Open);
+    assert(open->state == Voice::STATE_START);
     for (int i = 0; i < 100; ++i) Sounds::play(Sounds::Id::Open);
     Sounds::play(Sounds::Id::Back);
     assert(plays == 2);
-    clockTick += 31;
+    open->state = Voice::STATE_PLAYING;
     Sounds::play(Sounds::Id::Open);
     assert(plays == 2);
-    effectPlaying = true;
-    clockTick += 1000;
+    open->state = Voice::STATE_STOP;
     Sounds::play(Sounds::Id::Open);
     assert(plays == 2);
-    effectPlaying = false;
+    open->state = Voice::STATE_STOPPED;
     Sounds::play(Sounds::Id::Open);
+    assert(plays == 3 && open->state == Voice::STATE_START);
+
+    const int menu = firstEffect + (int) Sounds::Id::Menu;
+    handler->missingVoice = menu;
+    Sounds::play(Sounds::Id::Menu);
+    handler->missingVoice = -1;
+    handler->getVoice(menu)->acquired = false;
+    Sounds::play(Sounds::Id::Menu);
+    handler->getVoice(menu)->acquired = true;
+    handler->missingDecoder = menu;
+    Sounds::play(Sounds::Id::Menu);
     assert(plays == 3);
-    // Time spent inside Play must not consume the queued-voice guard.
-    playCost = 40;
+    handler->missingDecoder = -1;
     Sounds::play(Sounds::Id::Menu);
-    playCost = 0;
-    Sounds::play(Sounds::Id::Menu);
-    assert(plays == 4);
-    clockTick += 32;
-    Sounds::play(Sounds::Id::Menu);
-    assert(plays == 5);
-    puts("PASS queued, concurrent, slow-starting and completed sound effects");
+    assert(plays == 4 && handler->getVoice(menu)->state == Voice::STATE_START);
+    puts("PASS queued, playing, stopping, completed and unavailable sound effects");
     MenuAudio::reportActivity();
     assert(registrations == 2 && !frames && !activeLogs);
     std::thread audio([] {

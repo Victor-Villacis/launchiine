@@ -90,6 +90,13 @@ Use a title or folder you can identify easily. Run these checks on a matched tes
 - Time the same game in three phases. Measure power-on to first usable menu, launch request to title screen and HOME close to first usable menu. Compare repeated runs with the same user, library, display and plugin set. The launcher logs first frame, scan, classification, worker shutdown and launch preparation. The system's own transitions need an external timer.
 - With **Grid animation** off, open a known homebrew app and check that the launcher skips its splash. Turn the setting back on to check the splash and handoff. Try a returning applet and confirm a failed launch leaves the library responsive.
 
+### Targeted return checks
+
+- On the computer, run `tests/run.sh restore /path/to/men.rpx /path/to/launchiine_helper.wps` from the repository. It checks section ranges on that pair and tests marker creation and rollback on a separate disposable filesystem.
+- When a wireless controller opens a search, close the keyboard and check the prompts before pressing another button. Try again after HOME. Expect the correct labels for the last active controller once it reports a valid sample.
+- Open a folder rename or search edit and use HOME during the delay. Return with B or a touch held. Release it, then cancel with a fresh press. No stray action should reach the grid. Repeat after reconnecting the GamePad.
+- If a user warning appears, both displays should hide the previous library until the account is verified. Use Nintendo’s menu for changes. Stop if a warning leaves personal rows visible.
+
 ### Quick menu checks on the console
 
 1. Wait for the first usable grid. Check the hint strip on Light, Dark, Midnight and Retro 90s. Test Auto, Always and Off. Check for clipping on the GamePad and TV and verify that folder bars, update text and dialogs have priority.

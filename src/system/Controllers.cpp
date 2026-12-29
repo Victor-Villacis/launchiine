@@ -187,6 +187,12 @@ namespace Controllers {
         if (channel >= 0 && channel < 4 && !pads[channel + 1].connected) wireless(channel, nullptr);
     }
 
+    bool gamePadDisconnected() {
+        // The VPADRead wrapper clears this on an explicit invalid-controller
+        // report. A transient no-samples result preserves the previous value.
+        return battery.load(std::memory_order_relaxed) < 0;
+    }
+
     void observeCharging(int channel, bool value) {
         if (channel >= 0 && channel < 4) charging[channel] = value;
     }

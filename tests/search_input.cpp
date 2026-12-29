@@ -111,17 +111,42 @@ static void exerciseKeyboard() {
     }
     fsFailure = false;
     KeyboardHelper keyboard;
+    const auto drainOpening = [&] {
+        for (int i = 0; i < 3; ++i) {
+            assert(!keyboard.checkResult() && !forwardedTouch && !forwardedRemote);
+        }
+    };
+
+    // HOME may return before a delayed edit has opened its form. An old
+    // touch and B (including its release report) must stay out of swkbd.
+    keyboard.resuming();
     assert(keyboard.isReady() && keyboard.openKeyboard(64, -1, u8"東京🎮"));
+    gamepad.tpNormal.touched = true;
+    pads[0].hold = pads[0].trigger = WPAD_BUTTON_B;
+    ok = true;
+    drainOpening();
+    pads[0].trigger = 0;
+    assert(!keyboard.checkResult() && !forwardedTouch && !forwardedRemote);
+    pads[0].hold = 0;
+    pads[0].release = WPAD_BUTTON_B;
+    assert(!keyboard.checkResult() && !forwardedTouch && !forwardedRemote);
+    pads[0] = {};
+    gamepad = {};
+    assert(!keyboard.checkResult() && !forwardedRemote);
+    gamepad.tpNormal.touched = true;
+    assert(!keyboard.checkResult() && forwardedTouch && forwardedRemote);
+    gamepad = {};
     ok = true;
     assert(keyboard.checkResult() && keyboard.wasConfirmed() && keyboard.getResult() == u8"東京🎮");
-    const int before = polls;
-    assert(!keyboard.checkResult() && polls == before && calculations == 2);
+    const int before = polls, previousCalculations = calculations;
+    assert(!keyboard.checkResult() && polls == before && calculations == previousCalculations + 1);
     keyboard.drawTV();
     keyboard.drawDRC();
     assert(draws == 2);
 
     // A remote cancellation must also veto a simultaneous GamePad OK.
     assert(keyboard.openKeyboard());
+    drainOpening();
     ok = true;
     pads[0].trigger = WPAD_BUTTON_B;
     assert(keyboard.checkResult() && !keyboard.wasConfirmed());
@@ -129,6 +154,7 @@ static void exerciseKeyboard() {
 
     // A stale HOME-era OK, held touch and held B never leave the editor.
     assert(keyboard.openKeyboard());
+    drainOpening();
     keyboard.resuming();
     gamepad.tpNormal.touched = true;
     pads[0].trigger = WPAD_BUTTON_B;
@@ -143,6 +169,9 @@ static void exerciseKeyboard() {
 
     assert(keyboard.openKeyboard());
     pads[0] = {};
+    gamepad = {};
+    drainOpening();
+    gamepad.tpNormal.touched = true;
     vpadCount = 0;
     assert(!keyboard.checkResult() && !forwardedTouch);
     vpadCount = 1;
@@ -192,9 +221,12 @@ static void exerciseKeyboard() {
 
     // Unplugging, rejoining or missing several samples requires a neutral report.
     assert(keyboard.openKeyboard());
+    pads[0].classic.trigger = 0;
+    drainOpening();
     probes[0] = -1;
     assert(!keyboard.checkResult());
     probes[0] = WPAD_EXT_CLASSIC;
+    pads[0].classic.trigger = WPAD_CLASSIC_BUTTON_B;
     assert(!keyboard.checkResult() && !forwardedRemote);
     pads[0].classic.trigger = 0;
     assert(!keyboard.checkResult());
@@ -221,6 +253,7 @@ static void exerciseKeyboard() {
     assert(!keyboard.checkResult() && !keyboard.isOpen() && !keyboard.wasConfirmed() && keyboard.getResult().empty());
     assert(hiddenForms == forms + 1 && frames == draws && reads == polls);
     assert(keyboard.openKeyboard(32, 0, "new"));
+    drainOpening();
     keyboard.drawTV();
     assert(draws == frames + 1);
     ok = true;
@@ -230,7 +263,7 @@ static void exerciseKeyboard() {
 int main() {
     exerciseKeyboard();
     assert(registeredClients == 0);
-    std::cout << "PASS keyboard HOME, hotplug, stale reports, user changes and result delivery\n";
+    std::cout << "PASS keyboard opening, HOME, hotplug, stale reports, user changes and result delivery\n";
     using namespace SearchInput;
     assert(PathLines::split("").empty());
     for (int n = 0; n < 90; ++n) {

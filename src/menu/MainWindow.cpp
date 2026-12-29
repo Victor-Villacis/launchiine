@@ -159,6 +159,7 @@ void MainWindow::OnUserButtonClicked(GuiButton *button, const GuiController *con
 }
 
 void MainWindow::openUserCheck(bool unselected, const std::string &error) {
+    userCheckPending = true;
     BootTrace::session().mark("user-check");
     auto retry    = [this] { openAccountSelect(false); };
     auto original = [this, unselected] {
@@ -216,6 +217,7 @@ void MainWindow::OnAccountChosen(AccountSelectFrame *frame, uint8_t slot) {
         return openUserCheck(active.unselected);
     }
     if (ProfileHandoff::staysOnCurrentUser(slot, active.slot)) {
+        userCheckPending = false;
         Accounts::rememberChosenThisBoot();
         closeAccountSelect();
         BootTrace::session().mark("user-retained");
@@ -315,6 +317,11 @@ MainWindow::~MainWindow() {
 
     delete keyboardInstance;
     keyboardInstance = nullptr;
+}
+
+void MainWindow::observeWireless(WPadInput &pad) {
+    if (pad.takeDiscontinuity()) cancelInput(pad.chanIdx);
+    if (!StartupHealth::session().recovering() && pad.restoreLabels(lastWpadChannel)) setBadgeController(pad.isWiiRemote());
 }
 
 void MainWindow::cancelInput(int channel) {
@@ -449,8 +456,10 @@ void MainWindow::requestFolderName(FolderNameAction action) {
 
 void MainWindow::processKeyboard() {
     if (pendingKeyboardFrames > 0 && --pendingKeyboardFrames == 0) {
-        openTextKeyboard(onFolderName ? 32 : libraryKeyboard ? 64
-                                                             : -1);
+        // Present the form before its first poll. Otherwise a buffered B
+        // can open and close the form in one pass and steal the next sample.
+        return openTextKeyboard(onFolderName ? 32 : libraryKeyboard ? 64
+                                                                    : -1);
     }
     // The keyboard still needs checkResult during its fade-out.
     if (!keyboardInstance || !keyboardInstance->isReady() || !keyboardInstance->checkResult()) {
@@ -669,12 +678,22 @@ void MainWindow::update(GuiController *controller) {
     }
 }
 
-void MainWindow::drawDrc(CVideo *video) {
-    if (menuActions.shelf && listMenu) listMenu->draw(video);
-    else {
-        for (auto *element : drcElements) element->draw(video);
-        if (!gridOnTv) drawHints(video);
+void MainWindow::drawContent(CVideo *video, bool onTv) {
+    // CVideo has cleared this display. A translucent warning must never
+    // reveal another user's library, even during a failed handoff or retry.
+    if (hidesSession()) {
+        if (accountFrame) accountFrame->draw(video);
+        else if (listMenu)
+            listMenu->draw(video);
+        return;
     }
+    if (menuActions.shelf && listMenu) return listMenu->draw(video);
+    for (auto *element : (onTv ? tvElements : drcElements)) element->draw(video);
+    if (onTv == gridOnTv) drawHints(video);
+}
+
+void MainWindow::drawDrc(CVideo *video) {
+    drawContent(video, false);
 
     for (int32_t i = 0; i < 4; i++) {
         if (pointerValid[i]) {
@@ -684,17 +703,13 @@ void MainWindow::drawDrc(CVideo *video) {
         }
     }
 
-    if (keyboardInstance != nullptr && keyboardInstance->isReady()) {
+    if (!hidesSession() && keyboardInstance != nullptr && keyboardInstance->isReady()) {
         keyboardInstance->drawDRC();
     }
 }
 
 void MainWindow::drawTv(CVideo *video) {
-    if (menuActions.shelf && listMenu) listMenu->draw(video);
-    else {
-        for (auto *element : tvElements) element->draw(video);
-        if (gridOnTv) drawHints(video);
-    }
+    drawContent(video, true);
 
     for (int32_t i = 0; i < 4; i++) {
         if (pointerValid[i]) {
@@ -702,7 +717,7 @@ void MainWindow::drawTv(CVideo *video) {
             pointerValid[i] = false;
         }
     }
-    if (keyboardInstance != nullptr && keyboardInstance->isReady()) {
+    if (!hidesSession() && keyboardInstance != nullptr && keyboardInstance->isReady()) {
         keyboardInstance->drawTV();
     }
 }
@@ -981,7 +996,6 @@ void MainWindow::interruptedHandoff() {
     menu.back   = [this] { interruptedHandoff(); };
     menu.add("Keep waiting", menu.back);
     menu.add("Restart menu", [this] {
-        handoffReturned = false;
         BootTrace::session().mark("menu-restart");
         SYSLaunchMenu();
     });

@@ -49,6 +49,7 @@ class GameSplashScreen;
 class LibraryBrowser;
 class EmulatorBrowser;
 class PlazaView;
+class WPadInput;
 
 class MainWindow : public sigslot::has_slots<> {
 public:
@@ -112,6 +113,7 @@ public:
     void releaseVideo();
     void resumeVideo();
     void cancelInput(int channel = 0);
+    void observeWireless(WPadInput &pad);
     void systemInput() {
         cancelInput();
         finishSplash(true);
@@ -135,7 +137,7 @@ public:
     bool hasScannedLibrary() const { return gameList.usbStatus().successfulScans != 0; }
 
     bool isInputBlocked() const {
-        return (launchInProgress && !(handoffReturned && listMenu)) || inputCooldown > 0;
+        return (launchInProgress && !(handoffReturned && listMenu)) || (userCheckPending && !listMenu && !accountFrame) || inputCooldown > 0;
     }
 
 private:
@@ -143,6 +145,8 @@ private:
     friend class CemuStress;
 #endif
     void SetupMainView(void);
+    bool hidesSession() const { return userCheckPending || handoffReturned; }
+    void drawContent(CVideo *video, bool onTv);
     void openViewSwitcher(MenuActions::Action back);
     void openPlazaSetup(MenuActions::Action back, bool focusScene = false);
     void openPlazaScene(MenuActions::Action back);
@@ -308,6 +312,7 @@ private:
 
     int32_t width, height;
     Accounts::Identity sessionUser;
+    bool userCheckPending = false;
     std::vector<GuiElement *> drcElements;
     std::vector<GuiElement *> tvElements;
 

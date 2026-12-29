@@ -19,12 +19,12 @@ namespace MenuFallback {
     // establishes absence. Older WUPS backends may expose no metadata API.
     inline const char *helperError(const AromaPlugins::Status &status) {
         if (status.reload.value_or(false)) return "Restart after plugin changes, then retry";
-        if (!status.loaded || status.entries.size() != *status.loaded) return nullptr;
         const auto count = std::count_if(status.entries.begin(), status.entries.end(), [](const auto &plugin) {
             return plugin.name == "launchiine helper";
         });
-        if (count == 0) return "Enable Launchiine helper and restart";
-        return count == 1 ? nullptr : "Check duplicate Launchiine helpers";
+        if (count > 1) return "Check duplicate Launchiine helpers";
+        if (!count && status.loaded && status.entries.size() == *status.loaded) return "Enable Launchiine helper and restart";
+        return nullptr;
     }
 
     // Never prefer aroma by filename alone. Renaming the wrong menu
@@ -66,6 +66,29 @@ namespace MenuFallback {
         return std::fclose(file) == 0 && ok;
     }
 
+    // Launchiine's WUT RPX and WPS put their ELF32 big-endian section
+    // table in the first block. Reject a truncated copy before renaming
+    // either file. This verifies extents, not the contents of the sections.
+    inline bool sectionsFit(const unsigned char *data, size_t available, size_t fileSize) {
+        auto half               = [data](size_t offset) -> uint32_t { return (uint32_t(data[offset]) << 8) | data[offset + 1]; };
+        auto word               = [half](size_t offset) { return (half(offset) << 16) | half(offset + 2); };
+        constexpr size_t header = 52, entry = 40;
+        if (available < header || half(40) != header || half(46) != entry) return false;
+        const size_t table = word(32), count = half(48);
+        if (table < header || table > available || count < 2 || count > (available - table) / entry) return false;
+        bool hasCode = false;
+        for (size_t i = 1; i < count; ++i) {
+            const size_t row = table + entry * i;
+            const auto type  = word(row + 4);
+            if (type == 0 || type == 8) continue; // NULL and NOBITS have no file payload.
+            const size_t offset = word(row + 16), size = word(row + 20);
+            if (!size) continue;
+            if (offset < table + entry * count || offset > fileSize || size > fileSize - offset) return false;
+            if (type == 1 && (word(row + 8) & 4)) hasCode = true;
+        }
+        return hasCode;
+    }
+
     // Write exactly the helper's two-line format. Avoid truncating a
     // pre-existing handoff and check the closed file before hiding the RPX.
     inline std::string prepare() {
@@ -75,8 +98,8 @@ namespace MenuFallback {
         const auto menu = path + "/men.rpx";
         const auto off  = menu + ".launchiine-off";
         if (!absent(off) || !absent(MARKER)) return "Check the previous menu restore on SD";
-        if (!LauncherUpdate::validFile(menu, false)) return "Check men.rpx on SD";
-        if (!LauncherUpdate::validFile(path + "/plugins/launchiine_helper.wps", true)) return "Check launchiine_helper.wps on SD";
+        if (!LauncherUpdate::validFile(menu, false, nullptr, sectionsFit)) return "Check men.rpx on SD";
+        if (!LauncherUpdate::validFile(path + "/plugins/launchiine_helper.wps", true, nullptr, sectionsFit)) return "Check launchiine_helper.wps on SD";
         if (auto error = helperError(AromaPlugins::status())) return error;
         const auto record = off + "\n" + menu + "\n";
         if (record.size() >= 1024 || !FileIO::ensureDirectory("fs:/vol/external01/wiiu/launchiine")) return "Check the menu restore folder on SD";

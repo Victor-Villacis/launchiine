@@ -13,6 +13,16 @@ namespace {
         image.replace(0, 9, "\x7f" "ELF\x01\x02\x01\xca\xfe");
         if (plugin) image.replace(9, 2, "PL");
         image.replace(16, 4, "\xfe\x01\x00\x14", 4);
+        image[35] = 64; // Section table offset
+        image[41] = 52;
+        image[47] = 40;
+        image[49] = 3;
+        image[111] = 1; // PROGBITS
+        image[115] = 4; // EXECINSTR
+        image[122] = 1; // offset 256
+        image[126] = 3; // length 768
+        image[151] = 8; // NOBITS can extend beyond the file
+        image[164] = 1;
         return image;
     }
 
@@ -68,6 +78,16 @@ namespace {
         blocked(); // An RPX renamed .wps is still not a plugin.
         put(helper, "incomplete");
         blocked();
+        for (const auto field : {32, 40, 46, 48, 120, 124}) {
+            auto damaged = wps;
+            damaged[field] = char(0xff);
+            put(helper, damaged);
+            blocked();
+        }
+        auto noCode = wps;
+        noCode[115] = 0;
+        put(helper, noCode);
+        blocked();
         put(helper, wps);
         put(menu, wps);
         blocked();
@@ -78,6 +98,8 @@ namespace {
         blocked(); // Helper file present but inactive.
         backend = {2, false, {loaded, loaded}};
         blocked();
+        backend = {3, false, {loaded, loaded}};
+        blocked(); // Two known helpers are unsafe even with one missing metadata record.
         backend = {1, true, {loaded}};
         blocked(); // Queued plugin reload.
         backend = {1, false, {loaded}};
@@ -108,7 +130,12 @@ namespace {
 
 AromaPlugins::Status AromaPlugins::status() { return backend; }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 3) {
+        assert(LauncherUpdate::validFile(argv[1], false, nullptr, MenuFallback::sectionsFit));
+        assert(LauncherUpdate::validFile(argv[2], true, nullptr, MenuFallback::sectionsFit));
+        std::cout << "PASS executable sections for the built RPX and WPS\n";
+    }
     diskChecks();
     using RestoreMenu::State;
     const std::string root     = "fs:/vol/external01/wiiu/environments/";

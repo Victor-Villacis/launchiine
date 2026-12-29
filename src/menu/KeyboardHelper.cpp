@@ -87,10 +87,12 @@ bool KeyboardHelper::openKeyboard(int32_t maxTextLength, int32_t wpadChannel, co
         nn::swkbd::SetCursorPos(static_cast<int>(length));
     }
     hidden       = false;
-    drainFrames  = 0;
     gamePad      = {};
     wireless     = {};
     keyboardOpen = true;
+    // A delayed form may open just after HOME. Drain buffered input and
+    // require each controller to report neutral before it can edit.
+    resuming();
     return true;
 }
 

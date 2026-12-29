@@ -75,6 +75,18 @@ namespace {
             f.sample<Keys>(0,Report{Keys::A,Keys::A},false);
             assert(f.take(0));
         }
+        // A confirmed disconnect differs from a dropped sample. Even
+        // one frame must rearm touch and A before accepting the next edge.
+        f.begin();
+        assert(f.missingGamePad(true) && !f.missingGamePad(true));
+        for (const auto contact : {Report{Keys::A, Keys::A}, Report{0, 0, 0, true}, Report{}}) {
+            f.begin();
+            f.sample<Keys>(0, contact, false);
+            assert(!f.take(0));
+        }
+        f.begin();
+        f.sample<Keys>(0,Report{Keys::A, Keys::A},false);
+        assert(f.take(0));
         assert(InputFrame::ambiguous(Report{0,Keys::A|Keys::X}));
         assert(InputFrame::ambiguous(Report{0,Keys::A,0,true}));
         assert(!InputFrame::ambiguous(Report{Keys::A,Keys::A}));

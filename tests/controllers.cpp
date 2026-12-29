@@ -17,7 +17,8 @@ struct IOSVec { void *vaddr; uint32_t len; void *paddr; };
 enum { VPAD_CHAN_0 = 0, VPAD_READ_INVALID_CONTROLLER = -2, WPAD_EXT_CORE = 0, WPAD_EXT_MPLUS = 5, WPAD_EXT_CLASSIC = 2, WPAD_EXT_MPLUS_CLASSIC = 7,
        WPAD_EXT_NUNCHUK = 1, WPAD_EXT_MPLUS_NUNCHUK = 6, WPAD_EXT_PRO_CONTROLLER = 31 };
 
-static unsigned opens, closes, probes, reads;
+static unsigned opens, closes, probes, reads, wpadProbes;
+static int expectedChannel;
 static int version = 0x010100, info = 6, mappingCount = 10, model = 0x10, level = 5;
 static int IOS_Open(const char *name, int mode) {
     assert(!std::strcmp(name, "/dev/usb/btrm") && mode == 0);
@@ -48,13 +49,14 @@ static int IOS_Ioctlv(int fd, int command, int inputs, int outputs, IOSVec *vecs
 static int types[] = {31, 2, 1, -1};
 static int WPADProbe(int channel, int *type) {
     assert(channel >= 0 && channel < 4);
+    ++wpadProbes;
     *type = types[channel];
     return *type < 0 ? -1 : 0;
 }
 static uint8_t WPADGetBatteryLevel(int channel) { return channel ? 0xff : 3; }
 static bool channelHandle(int channel, uint8_t &handle) {
     ++probes;
-    assert(channel == 0);
+    assert(channel == expectedChannel);
     handle = 9;
     return true;
 }
@@ -116,7 +118,7 @@ struct KPADStatus {
 };
 static KPADStatus packet;
 static bool noReport;
-static int expectedChannel, irRequests;
+static int irRequests;
 static int KPADRead(int chan, KPADStatus *out, int count) {
     assert(chan == expectedChannel && count == 1);
     *out = packet;
@@ -308,12 +310,82 @@ static void controllerTransitions() {
     puts("WPAD HOME routing, hotplug, extension boundaries and stale IR confirmation PASS");
 }
 
+static void labelRestoration() {
+    version = 0x010100;
+    info = 6;
+    for (int slot = 0; slot < 4; ++slot) {
+        expectedChannel = slot;
+        WPadInput pad(slot + 1);
+        auto sample = [&](int last, bool restored) {
+            const auto before = probes, queries = wpadProbes;
+            assert(pad.update(1280, 720) == (types[slot] >= 0));
+            pad.takeDiscontinuity(); // Pointer invalidation is independent.
+            assert(pad.restoreLabels(last) == restored);
+            assert(!pad.restoreLabels(slot));
+            assert(wpadProbes == queries + 1 + restored);
+            assert(probes == before + (restored && types[slot] == WPAD_EXT_PRO_CONTROLLER));
+        };
+        packet = {};
+        types[slot] = packet.extensionType = WPAD_EXT_PRO_CONTROLLER;
+        model = int(Model::DualSense);
+        mappingCount = 10;
+        sample(-1, false);
+        assert(!get(slot).connected);
+        pad.resetInput();
+        sample((slot + 1) % 4, false);
+        sample(slot, false);
+        assert(!get(slot).connected);
+        pad.resetInput();
+        sample(slot, true);
+        assert(get(slot).name == "DualSense" && get(slot).key(Button::A) == "Cross"sv);
+
+        // HOME or keyboard exit invalidates cached labels. Held input
+        // on the first valid report must still restore them without an edge.
+        pad.resetInput();
+        assert(!get(slot).connected && !pad.restoreLabels(slot));
+        packet.pro.hold = WPAD_PRO_BUTTON_A;
+        packet.error = -1;
+        sample(slot, false);
+        packet.error = 0;
+        sample(slot, true);
+        assert(!pad.data.buttons_d && get(slot).name == "DualSense" && get(slot).key(Button::A) == "Cross"sv);
+        for (int i = 0; i < 120; ++i) sample(slot, false);
+        noReport = true;
+        for (int i = 0; i < 5; ++i) sample(slot, false);
+        assert(!get(slot).connected);
+        noReport = false;
+        model = int(Model::XboxSeries);
+        mappingCount = -1;
+        sample(slot, true);
+        assert(get(slot).name == "Xbox Series" && get(slot).key(Button::A) == "B"sv);
+        types[slot] = -1;
+        sample(slot, false);
+        types[slot] = WPAD_EXT_PRO_CONTROLLER;
+        sample(slot, true);
+        types[slot] = WPAD_EXT_CORE;
+        sample(slot, false); // Old Pro packet.
+        packet.extensionType = WPAD_EXT_CORE;
+        packet.posValid = 1;
+        sample(slot, true);
+        assert(get(slot).remote && get(slot).key(Button::X) == "1"sv);
+        packet.posValid = 0;
+        sample(slot, false);
+        types[slot] = packet.extensionType = 99;
+        sample(slot, false);
+        assert(!get(slot).connected);
+        types[slot] = -1;
+    }
+    assert(opens == closes);
+    puts("Wireless label recovery, model changes and one probe per active device PASS");
+}
+
 int main() {
     wirelessSamples();
     VPADStatus sample{};
     int error = -1;
     assert(__wrap_VPADRead(0,&sample,1,&error) == 1 && sample.battery == 5 && error == 0);
     refresh();
+    assert(!gamePadDisconnected());
     assert(reads == 1 && get(-1).connected && get(-1).battery == "Battery 5/6");
     assert(opens == 1 && closes == 1 && probes == 1 && bloopairStatus() == "Bloopair 1.1.0");
     assert(get(0).name == "DualSense" && get(0).source == "Active mapping" && get(0).battery == "Battery 3/4");
@@ -358,6 +430,7 @@ int main() {
     level = -1;
     assert(__wrap_VPADRead(0,&sample,1,&error) == 0 && error == VPAD_READ_INVALID_CONTROLLER);
     refresh();
+    assert(gamePadDisconnected());
     assert(!get(-1).connected && opens == closes && probes == before);
     for (int channel : {-9, 4, 9}) {
         activate(channel);
@@ -395,4 +468,5 @@ int main() {
     assert(pad.key(Button::Count) == "?"sv);
     puts("Controller snapshots, live mappings, fallback labels and battery samples PASS");
     controllerTransitions();
+    labelRestoration();
 }

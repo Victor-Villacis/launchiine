@@ -23,6 +23,7 @@
 #include "menu/ProfileHandoff.h"
 #include "resources/Resources.h"
 #include "system/BootTrace.h"
+#include "system/Controllers.h"
 #include "system/MenuAudio.h"
 #include "system/MenuMusic.h"
 #include "system/RenderThread.h"
@@ -271,9 +272,9 @@ void Application::readControllers() {
     for (size_t i = 0; i < InputFrame::CHANNELS; ++i) {
         auto *pad       = controller[i];
         const bool read = pad->update(LAYOUT_WIDTH, LAYOUT_HEIGHT);
-        if (i && static_cast<WPadInput *>(pad)->takeDiscontinuity()) mainWindow->cancelInput(i);
+        if (i) mainWindow->observeWireless(*static_cast<WPadInput *>(pad));
         if (read) inputs.sample<GuiTrigger>(i, pad->data, pad->lastData.touched);
-        else if (!i && inputs.missingGamePad())
+        else if (!i && inputs.missingGamePad(Controllers::gamePadDisconnected()))
             mainWindow->cancelInput();
     }
     if (inputs.systemInput()) return mainWindow->systemInput();
