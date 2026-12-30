@@ -346,13 +346,13 @@ namespace {
     }
 
     //! Loader thread: reads and sanitizes the icon. No GX2 calls here.
-    bool readTitleIcon(uint64_t titleId, const std::string &metaDir, std::vector<uint8_t> &outTga) {
+    bool readTitleIcon(uint64_t titleId, const std::string &metaDir, std::vector<uint8_t> &outTga, bool *mediaFailure = nullptr) {
         std::string iconPath = metaDir + "/iconTex.tga";
         //! Own FSClient, never the shared devoptab one: the render thread reads splash
         //! screens through devoptab at the same time. Also the only way that works for the
         //! virtual homebrew files.
         std::vector<uint8_t> raw;
-        if (!FSUtils::LoadFileRawFS(iconPath.c_str(), raw) || raw.empty()) {
+        if (!FSUtils::LoadFileRawFS(iconPath.c_str(), raw, mediaFailure) || raw.empty()) {
             DEBUG_FUNCTION_LINE("%016llX: no icon file", titleId);
             return false;
         }
@@ -708,7 +708,23 @@ private:
     };
 
     bool canRead(const Job &job) const {
-        return !job.usbScan || job.usbScan == usb.scans;
+        return !job.usbScan || (!usb.mediaError && job.usbScan == usb.scans);
+    }
+
+    // A successful title listing does not guarantee a readable volume.
+    // Stop this worker's USB metadata reads until a fresh loader starts.
+    bool readIcon(const Job &job, std::vector<uint8_t> &tga) {
+        bool mediaFailure = false;
+        if (readTitleIcon(job.titleId, job.metaDir, tga, &mediaFailure)) return true;
+        if (job.usbScan && mediaFailure) {
+            usb.mediaError = true;
+            {
+                std::lock_guard<std::mutex> guard(list.listLock);
+                list.usb.mediaError = true;
+            }
+            DEBUG_FUNCTION_LINE("USB media error, skipping background USB metadata for this session");
+        }
+        return false;
     }
 
     int64_t elapsedMs() const {
@@ -752,7 +768,7 @@ private:
                 auto &job = jobs[last.jobIndex];
                 if (job.info->gamePath == std::string_view(title.path, strnlen(title.path, sizeof(title.path)))) {
                     job.usbScan = usb.scans;
-                    if (job.deferred) {
+                    if (job.deferred && !usb.mediaError) {
                         pending.append(last.jobIndex, id);
                         job.deferred = false;
                     }
@@ -844,7 +860,7 @@ private:
         // Still publish cached art. A later matching scan retries missing data.
         const auto icon = icons.find(job.titleId);
         if (!canRead(job)) {
-            job.deferred = !job.cachedName || icon == icons.end();
+            job.deferred = !usb.mediaError && (!job.cachedName || icon == icons.end());
         } else if (!job.cachedName) {
             lookupName(job, event);
         }
@@ -853,7 +869,7 @@ private:
             job.cachedIcon = true;
         } else if (canRead(job)) {
             std::vector<uint8_t> tga;
-            if (readTitleIcon(job.titleId, job.metaDir, tga)) {
+            if (readIcon(job, tga)) {
                 event.iconTga      = IconBytes(std::move(tga));
                 icons[job.titleId] = event.iconTga;
                 iconsDirty         = true;
@@ -866,10 +882,10 @@ private:
 
     void publishReady() {
         // Consumers index a contiguous prefix. Do not declare missing details
-        // ready ahead of their retry. After the final scan, use placeholders
+        // ready ahead of their retry. When no retry remains, use placeholders
         // for absent entries so they cannot block the rest of the library.
         const auto before = published;
-        while (published < jobs.size() && (!jobs[published].deferred || scan.finished())) ++published;
+        while (published < jobs.size() && (!jobs[published].deferred || scan.finished() || usb.mediaError)) ++published;
         if (published == before) return;
         // The marker follows the batch's update events even when the texture
         // limit leaves a backlog spanning many render frames.
@@ -916,7 +932,7 @@ private:
         }
         job.cachedIcon = false;
         std::vector<uint8_t> tga;
-        if (!readTitleIcon(job.titleId, job.metaDir, tga) || (previous != icons.end() && previous->second.matches(tga))) {
+        if (!readIcon(job, tga) || (previous != icons.end() && previous->second.matches(tga))) {
             return;
         }
         auto icon = IconBytes(std::move(tga));

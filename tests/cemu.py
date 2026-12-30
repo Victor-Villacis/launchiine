@@ -451,7 +451,7 @@ def check_trace(prefs, recovery, manual, audio, after=0, *, before_continue=Fals
         forbidden.update(("preferences", "user-tile", "check-startup-user"))
         if before_continue:
             forbidden.update(("library-start", "library-scan", "library-details", "grid-interactive",
-                              "usb-no-games", "usb-games-listed", "usb-count-dropped", "title-scan-failed"))
+                              "usb-no-games", "usb-games-listed", "usb-count-dropped", "title-scan-failed", "usb-media-error"))
         else:
             ordered.append("library-start")
     else:

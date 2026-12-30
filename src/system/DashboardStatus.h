@@ -54,7 +54,7 @@ namespace DashboardStatus {
                 char console[] = "/vol/storage_mlc01", sd[] = "/vol/external01";
                 space.console = read(console);
                 space.sd      = read(sd);
-                if (!status.scanFailed() && status.volume == UsbStatus::Volume::Mount && status.mountPath[0]) {
+                if (status.canQuerySpace()) {
                     auto path = status.mountPath;
                     space.usb = read(path.data());
                 }

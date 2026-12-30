@@ -39,6 +39,7 @@ struct UsbStatus {
     // USB games are distinct IDs across all USB records, even if a copy on
     // internal storage was picked for the grid. Updates and DLC are data only.
     bool hasUsbRecords = false;
+    bool mediaError    = false; // latched independently of MCP for this loader
     size_t latestGames = 0;
     size_t seenGames   = 0;
 
@@ -46,7 +47,12 @@ struct UsbStatus {
         return error != Error::None;
     }
 
+    bool canQuerySpace() const {
+        return !mediaError && !scanFailed() && volume == Volume::Mount && mountPath[0];
+    }
+
     std::string scanDetails() const {
+        if (mediaError) return "Power off before checking USB";
         if (!scans) return "Checking USB";
         const auto duration = std::to_string(durationMs) + " ms";
         switch (error) {
@@ -81,6 +87,7 @@ struct UsbStatus {
     }
 
     std::string summary() const {
+        if (mediaError) return "USB media error";
         if (scans == 0) {
             return "Checking USB";
         }
