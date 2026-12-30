@@ -155,6 +155,8 @@ python3 tests/cemu.py verify "$trial" --layout rows --count 315 --audio both --r
 python3 tests/cemu.py verify "$trial" --layout rows --count 315 --audio both
 ```
 
+To check the prompt on its own, create a separate fresh fixture with `--recovery --trace` or `--manual --trace`. Wait ten seconds at the prompt without input and close Cemu. Run the matching verify command with `--before-continue`. It checks the trace, markers, logs and absence of new name and icon caches. Use a fresh fixture for the normal confirmation test above.
+
 A recovery pass checks that the console selected Classic, suppressed audio and cleared both markers without changing the prepared preferences or theme. The second pass checks normal startup. Leave the original-menu shortcut for the physical console.
 
 ## Desktop startup profiles

@@ -134,6 +134,7 @@ public:
     uint32_t uploadedIcons() const { return gameList.uploadedIcons(); }
     size_t deferredIcons() const { return gameList.deferredIcons(); }
     size_t readyTitles() const { return gameList.readyTitleCount(); }
+    UsbStatus libraryStatus() const { return gameList.usbStatus(); }
     bool hasScannedLibrary() const { return gameList.usbStatus().successfulScans != 0; }
 
     bool isInputBlocked() const {
@@ -159,6 +160,8 @@ private:
     void showNotice(const std::string &message);
     void dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display = {}, MenuActions::Action fail = {});
     void launchFailure(uint64_t id, TitleLauncher::Result result);
+
+    void startTitleLoader(uint64_t last);
 
     //! stop the background title loader and wait for it, must happen before we leave the foreground for good
     void stopTitleLoader();

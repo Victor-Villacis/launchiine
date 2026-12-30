@@ -28,6 +28,7 @@
 #include "system/MenuMusic.h"
 #include "system/RenderThread.h"
 #include "system/StartupHealth.h"
+#include "system/UsbTrace.h"
 #include "utils/AsyncExecutor.h"
 #include "utils/CustomFont.h"
 #include "utils/logger.h"
@@ -295,6 +296,7 @@ static void reportStartup(StartupHealth::Result result) {
 
 void Application::executeThread() {
     DEBUG_FUNCTION_LINE("Entering main loop, cores=%u render_core=%u budget_us=%u", OSGetCoreCount(), OSGetCoreId(), FrameMetrics::BUDGET_US);
+    UsbTrace usbTrace;
     uint32_t renderedFrames = 0;
     OSTime previousStart    = 0;
     bool reportedLibrary    = false;
@@ -420,7 +422,10 @@ void Application::executeThread() {
             auto &startup = StartupHealth::session();
             if (startup.pending()) reportStartup(startup.observe(renderedFrames, mainWindow->acceptsGridInput(), reportedLibrary));
             MenuAudio::reportActivity();
-            if (BootTrace::session().requestedForSession()) MenuMusic::report();
+            if (BootTrace::session().requestedForSession()) {
+                usbTrace.observe(mainWindow->libraryStatus(), BootTrace::session());
+                MenuMusic::report();
+            }
             DEBUG_FUNCTION_LINE_VERBOSE("render thread alive, frame %u", renderedFrames);
         }
     }

@@ -453,6 +453,53 @@ namespace {
         check(list.size() == 9 && loadNameCache().size() == 9 && loadIconCache().size() == 9, "late empty list evicted live entries");
     }
 
+    // Interrupt a batch at 2s. The grid must keep previously discovered IDs
+    // and cached icons, but no new reads may target a missing USB path. A
+    // partial title list and the same IDs on usb02 do not revive usb01.
+    void verifyUsbMetadataReads() {
+        files.clear();
+        for (bool warm : {false, true}) {
+            ms = counts = lists = acps = icons = 0;
+            scanLog.clear();
+            writes.clear();
+            active = [] {
+                usbDevice = counts == 4 ? "usb02" : "usb01";
+                return counts == 3 ? Scenario{9, 9, 0} : Scenario{24, 24, 0};
+            };
+            GameList loader;
+            std::map<unsigned, int> namesRead, iconsRead;
+            int previousNames = 0, previousIcons = 0;
+            step = [&] {
+                if (counts == 2 && lists == 1) badList = 1;
+                loader.pollEvents();
+                const auto status = loader.usbStatus();
+                namesRead[status.scans] += acps - previousNames;
+                iconsRead[status.scans] += icons - previousIcons;
+                previousNames = acps;
+                previousIcons = icons;
+                if (status.scans >= 2 && status.scans <= 4) {
+                    check(loader.size() == 24, "USB interruption evicted menu tiles");
+                    if (warm) check(GuiImageData::live == 24, "cached USB icons lost");
+                    else check(loader.readyTitleCount() < 24, "initial details marker overtook deferred USB reads");
+                }
+            };
+            check(loader.load() == 24, "missing titles after USB revalidation");
+            step = {};
+            active = {};
+            loader.pollEvents();
+            check(namesRead[1] > 7 && namesRead[1] < 24, "fixture did not interrupt USB reads");
+            check(namesRead[2] == 0 && iconsRead[2] == (warm ? 7 : 0), "failed MCP scan accessed USB metadata or blocked internal refresh");
+            check(namesRead[3] == 0 && iconsRead[3] == (warm ? 2 : 0), "partial snapshot read a missing USB title");
+            check(namesRead[4] == 0 && iconsRead[4] == 0, "remapped USB title accessed its stale path");
+            check(namesRead[5] > 0 && iconsRead[5] > 0, "restored USB scan did not resume pending reads");
+            check(acps == 24 && icons == 24 && GuiImageData::live == 24, "USB recovery lost or duplicated metadata reads");
+            check(loader.readyTitleCount() == 24, "USB recovery never published initial details");
+            check(loader.usbStatus().scans == 11 && badList == 0 && !opens, "unexpected retries or leaked handle");
+            if (warm) check(writes.empty(), "temporary USB loss rewrote warm caches");
+        }
+        puts("USB metadata PASS: failed scan, partial list, changed path, reconnect and cached tiles");
+    }
+
     size_t observed = 0;
     Result run(const Boot &b) {
         Result result;
@@ -602,6 +649,7 @@ int main() {
         verifyCacheBounds();
         verifyScanErrors();
         verifyUsbStatus();
+        verifyUsbMetadataReads();
         verify({"seed", fullLog, fullLog, 0});
         Boot warm{"warm-issue-4", shortLog, fullLog, 4000, -1, false, true};
         verify(warm);
