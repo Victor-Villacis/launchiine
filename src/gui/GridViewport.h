@@ -23,7 +23,9 @@ namespace GamePicker {
             return Target::Selection;
         }
 
-        void clear() { *this = {}; }
+        void clear(int channel = 0) {
+            if (!channel || owner == channel) *this = {};
+        }
 
         void observe(int channel, bool continuous, bool held) {
             if (channel != owner) return;

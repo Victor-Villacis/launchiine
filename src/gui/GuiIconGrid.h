@@ -48,7 +48,7 @@ public:
     uint64_t getSelectedGame(void);
 
     void update(GuiController *t) override;
-    void cancelPointer() { pointer.clear(); }
+    void cancelPointer(int channel = 0) { pointer.clear(channel); }
 
     // Only called on the render thread after applying title and folder changes.
     // Folder textures belong to this grid. Game textures belong to GameList.

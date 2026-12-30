@@ -20,6 +20,16 @@ If Launchiine cannot verify the active account at startup, it uses read-only pre
 
 Choosing another user opens a confirmation with **Back to users** selected. **Open Wii U Menu** requests the same one-time handoff as the original-menu shortcut. Select your Mii and **Switch User** there. You must choose the user again in Nintendo's menu. Launchiine leaves the active account in place while it is running. If the handoff is unavailable, return to the picker. If the menu stops responding again, use the [powered-off rollback procedure](../README.md#return-to-the-original-menu).
 
+### Returning from HOME or a system applet
+
+A normal foreground return checks the active slot and persistent account ID against the current session. If either differs or the system cannot supply an identity, pending keyboard actions and library callbacks are discarded. Both displays hide the previous library until the active account is verified and confirmed. **Retry user check** requires a matching user before letting you continue. Use **Original Wii U Menu** to choose a different user. Quiet recovery skips the account query.
+
+If the system returns to the same launcher after it shut down its workers for a game, theme or menu request, the grid stays locked and hidden on both displays. Wait for the transition. If it has clearly failed, **Restart menu** explicitly requests a new menu. There is no automatic second launch. This prompt requires an actual foreground return to the same process. It cannot detect an OS hang or a call that never releases the foreground.
+
+**Original Wii U Menu** checks for one menu and no interrupted restore. It checks the menu and helper sizes, headers and declared section ranges using the WUT layout for this build. A damaged or differently packaged pair can fail this check. Passing it does not verify file contents. Check both hashes against the approved package.
+
+The launcher blocks a reported plugin reload, two known copies of the helper, or a complete plugin list with no helper. Older or incomplete reports can leave activation unverified. The launcher creates and reads back a fresh marker before temporarily renaming its own file. A file check alone cannot confirm that Aroma will run the helper. Keep a powered-off rollback available.
+
 ## Optional startup trace
 
 On builds with this feature, create `sd:/wiiu/launchiine/diagnostics.txt` while the console is off. Its exact contents must be `launchiine diagnostics v1` followed by one LF newline, with no BOM. Remove the request file to disable logging on the next start. Earlier builds including `50d5f7d` did not write this trace.
@@ -27,6 +37,8 @@ On builds with this feature, create `sd:/wiiu/launchiine/diagnostics.txt` while 
 * `boot-trace.txt` in that directory begins with `launchiine trace v1`. Each new `boot` starts a session. The trace contains stage names only. There are no account IDs, names, game IDs, addresses or per-frame writes. A trace ends at 8 KiB or earlier if a write would exceed the limit. Preserve a full log on a computer and move it aside before another test.
 * Look for `recovery` or `preferences`, `audio-off` or `audio-setup`, `first-frame`, `library-scan` and `grid-interactive`. The last two can occur in either order. The empty grid may have no `grid-interactive` line. `startup-complete` records the automatic monitor retiring its markers. Manual recovery does not create or retire them. If marker deletion fails, the logger reports the failure once and the trace attempts to record `marker-cleanup-failed`. Check the card while powered off. A full or read-only card can also prevent tracing.
 * During a switch, `picker-confirm` can be followed by `user-retained` or, after explicit confirmation, `user-handoff`. A failed preflight records `handoff-blocked`. `menu-request` means the system call is about to run. `exit-begin` and `render-stopped` bracket render teardown.
+* A normal return records `foreground-release` and `foreground-restored`. An intervening `foreground-user-check` means the account could not be matched. A late return to the stopped launcher records `handoff-returned`. Choosing Restart menu records `menu-restart`.
+
 * Each line is closed separately. A power loss can still lose writes. An incomplete line can be labelled `[incomplete]` on the next boot. This is a progress record, not a crash dump. A buzz alone cannot identify a sound, account or storage fault.
 
 ## Recovering a preference file

@@ -1,4 +1,5 @@
 #include "game/Folders.h"
+#include "menu/DialogInput.h"
 #include "menu/MenuActions.h"
 #include "menu/ScreenElements.h"
 #include <cassert>
@@ -258,7 +259,81 @@ static void testLongMenus() {
     }
 }
 
+static void testDialogInput() {
+    using DialogInput::Action;
+    struct Keys {
+        enum {
+            CHANNEL_1 = 1,
+            BUTTON_A = 1, BUTTON_B = 2, BUTTON_UP = 4, BUTTON_DOWN = 8,
+            BUTTON_LEFT = 16, BUTTON_RIGHT = 32, STICK_L_UP = 64, STICK_L_DOWN = 128,
+            STICK_L_LEFT = 256, STICK_L_RIGHT = 512,
+        };
+    };
+    struct Pad {
+        int chan = Keys::CHANNEL_1;
+        struct {
+            unsigned buttons_d = 0;
+            bool touched = false, validPointer = false;
+        } data, lastData;
+    } pad, remote;
+    remote.chan = 2;
+    DialogInput::Gate gate;
+    const auto edge = [&](Pad &p, unsigned buttons) {
+        p.data.buttons_d = buttons;
+        return gate.take<Keys>(p);
+    };
+
+    // An account picker or launch prompt may open between two controller
+    // reads. Never let another controller accept an unseen default.
+    assert(edge(remote, Keys::BUTTON_A) == Action::None);
+    gate.presented();
+    assert(edge(pad, 0) == Action::None);
+    assert(edge(remote, Keys::BUTTON_RIGHT) == Action::Right);
+    assert(edge(pad, Keys::BUTTON_A) == Action::None);
+    gate.presented();
+    assert(edge(pad, Keys::BUTTON_A) == Action::Confirm);
+    assert(edge(remote, Keys::BUTTON_B) == Action::None);
+    gate.presented();
+    assert(edge(remote, Keys::BUTTON_B) == Action::Cancel);
+
+    const Action single[] = {Action::Confirm, Action::Cancel, Action::Up, Action::Down, Action::Left,
+                             Action::Right, Action::Up, Action::Down, Action::Left, Action::Right};
+    for (unsigned i = 0; i < 10; ++i) {
+        for (unsigned j = 0; j < 10; ++j) {
+            gate.presented();
+            assert(edge(pad, (1u << i) | (1u << j)) == (i == j ? single[i] : Action::None));
+        }
+    }
+    // A release and reacquisition over a different row must not acknowledge
+    // a highlighted command when IR tracking disappears on the press.
+    remote.lastData.validPointer = true;
+    gate.presented();
+    assert(edge(remote, Keys::BUTTON_A) == Action::None);
+    remote.data.validPointer = true;
+    gate.presented();
+    assert(edge(remote, Keys::BUTTON_A) == Action::Point);
+    gate.presented();
+    assert(edge(remote, Keys::BUTTON_B) == Action::Cancel);
+
+    // Held contact, bad calibration or a simultaneous button cannot tap a
+    // row in the newly opened menu. A fresh valid touch is still accepted.
+    pad.data.touched = true;
+    gate.presented();
+    assert(edge(pad, 0) == Action::None);
+    pad.data.validPointer = pad.lastData.touched = true;
+    gate.presented();
+    assert(edge(pad, 0) == Action::None);
+    assert(edge(pad, Keys::BUTTON_A) == Action::None);
+    pad.lastData.touched = false;
+    gate.presented();
+    assert(edge(pad, Keys::BUTTON_B) == Action::None);
+    gate.presented();
+    assert(edge(pad, 0) == Action::Point);
+    assert(edge(remote, Keys::BUTTON_A) == Action::None);
+}
+
 int main() {
+    testDialogInput();
     testThemePicker();
     testLongMenus();
     testWidgetOwnership();

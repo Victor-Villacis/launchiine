@@ -14,13 +14,11 @@ public:
 
     virtual void draw(CVideo *v);
 
-    sigslot::signal3<GuiElement *, gameInfo *, bool> gameGameSplashScreenFinished;
+    bool complete() const { return frameCounter >= 3; }
 
 private:
     GuiImage bgImageColor;
     GuiImageData *splashScreenData = nullptr;
-    gameInfo *info                 = nullptr;
     bool launchGame                = false;
     uint32_t frameCounter          = 0;
-    bool onTV                      = false;
 };

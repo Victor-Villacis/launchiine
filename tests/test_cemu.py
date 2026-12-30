@@ -157,11 +157,19 @@ class EmulatorTest(unittest.TestCase):
             log += ("SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
                     f"Lifecycle restored={index} dialog={index - 1}\nEnabled TV and GamePad on first frame\n"
                     "Menu first restored frame in 12 ms\n")
-        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1 scenes=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
-                "Menu workers stopped in 20 ms\nStop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
+        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1 scenes=1\n"
+                "SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
+                "Lifecycle restored=3 dialog=1\nEnabled TV and GamePad on first frame\nMenu first restored frame in 11 ms\n"
+                "Menu workers stopped in 20 ms\n"
+                "Lifecycle guards swaps=2 pointer=1 identities=3 handoff=1\nLifecycle PASS restores=3 moves=12 dialogs=5 refusals=1\n"
+                "Stop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
         with redirect_stdout(io.StringIO()):
             cemu.check_lifecycle(log, 30)
-        for bad in (log.replace("restored=2", "restored=1"), log.replace("dialog=1", "dialog=0"),
+        stopped = "Menu workers stopped in 20 ms\n"
+        late = log.replace(stopped, "").replace("Stop sound handler", stopped + "Stop sound handler")
+        for bad in (late, log.replace(stopped, ""), log + stopped, log + "Lifecycle guards swaps=2",
+                    log.replace("handoff=1", "handoff=0"), log.replace("identities=3", "identities=2"),
+                    log.replace("restored=3", "restored=2"), log.replace("restored=2", "restored=1"), log.replace("dialog=1", "dialog=0"),
                     log.replace("fps_x10=598", "fps_x10=0"), log.replace("intervals=80", "intervals=79"),
                     log.replace("coreinit.exit(0)", ""), log.replace("stopped (0)", "stopped (1)"),
                     log.replace("Launch failed", "Lifecycle FAIL"), log + "AXFreeVoice() called on free voice",
@@ -471,6 +479,22 @@ class EmulatorTest(unittest.TestCase):
             self.log.write_text(original.replace(off, bad))
             with self.assertRaises(ValueError):
                 cemu.verify(self.args)
+
+    def test_music_loop_evidence(self):
+        log = "\n".join(f"Music wrap={i} frames=694033 blocks={b} raw_step=-3017 joined_step=0 errors=0"
+                        for i, b in enumerate((172, 339, 511), 1))
+        with redirect_stdout(io.StringIO()):
+            cemu.check_music_loops(log, 3)
+        for old, new in (("wrap=2", "wrap=1"), ("339", "172"), ("172", "209"), ("511", "508"),
+                         ("694033", "694030"), ("-3017", "0"), ("joined_step=0", "joined_step=2"),
+                         ("errors=0", "errors=1"), ("blocks=", "??")):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                cemu.check_music_loops(log.replace(old, new), 3)
+        with self.assertRaises(ValueError):
+            cemu.check_music_loops(log, 4)
+        self.log.write_text(self.log.read_text() + "\nMusic decoder stopped after a read or seek failure")
+        with self.assertRaisesRegex(ValueError, "music decoder"):
+            cemu.verify(self.args)
 
     def test_pinned_search_and_typeface(self):
         with redirect_stdout(io.StringIO()):

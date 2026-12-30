@@ -70,6 +70,16 @@ Use a known-working title with a safe save point. Leave the powered USB drive at
 
 Stop the test on a freeze, repeat launch, storage prompt, missing save or unexpected user. Record the step, code and time. Do not format or disconnect storage to diagnose a failure.
 
+### Interrupted input and handoff checks
+
+Use a title or folder you can identify easily. Run these checks on a matched test pair with the usual user first. Do not unplug the USB drive.
+
+1. Highlight a folder game with a Remote and press A once. Open HOME where available. Return, release all inputs and point at the same game. The next A should only select it. Repeat after losing IR, reconnecting a Remote, changing to a Classic Controller and using another player’s Remote.
+2. Open Settings with the GamePad while someone presses HOME on a Remote with a Classic Controller attached. Check that HOME takes priority when both arrive in one frame. Try X and the Remote’s 1 separately. Each swap should preserve focus and ignore the closing press.
+3. Open a search keyboard. Interrupt it, return with touch or B held, then release. It should require fresh input. Cancel a throwaway edit. Disconnect a controller while it owns a prompt and verify another pad can back out.
+4. Interrupt a homebrew splash before dispatch if the system permits it. Check for a cancellation message and a usable grid. If **Waiting for Wii U** appears after a switch, record the trace and wait. Use **Restart menu** only if the transition has stalled. Do not repeat a launch.
+5. Test the original-menu shortcut before attempting a different profile. Cancel the user change first. Only then confirm a handoff and choose the other profile in Nintendo’s menu. Verify the active Mii before opening any game. Stop if the account or saved progress looks wrong.
+
 ### System shortcuts and switching
 
 - Open **ZL → System apps** once during discovery and again after it settles. Check Mii Maker and Daily Log against the installed system apps. Open Mii Maker, exit without changing a Mii and check that the launcher returns. Verify the current portrait. In the picker, choose the active user, then try another user and cancel. Confirm the profile remains the same. On a matched test pair, confirm **Open Wii U Menu**, switch users in Nintendo’s menu, then verify the active user and personal settings on the next Launchiine start. Stop on any unexpected user or freeze. See [startup trace and recovery](recovery.md).
@@ -80,6 +90,13 @@ Stop the test on a freeze, repeat launch, storage prompt, missing save or unexpe
 - Time the same game in three phases. Measure power-on to first usable menu, launch request to title screen and HOME close to first usable menu. Compare repeated runs with the same user, library, display and plugin set. The launcher logs first frame, scan, classification, worker shutdown and launch preparation. The system's own transitions need an external timer.
 - With **Grid animation** off, open a known homebrew app and check that the launcher skips its splash. Turn the setting back on to check the splash and handoff. Try a returning applet and confirm a failed launch leaves the library responsive.
 
+### Targeted return checks
+
+- On the computer, run `tests/run.sh restore /path/to/men.rpx /path/to/launchiine_helper.wps` from the repository. It checks section ranges on that pair and tests marker creation and rollback on a separate disposable filesystem.
+- When a wireless controller opens a search, close the keyboard and check the prompts before pressing another button. Try again after HOME. Expect the correct labels for the last active controller once it reports a valid sample.
+- Open a folder rename or search edit and use HOME during the delay. Return with B or a touch held. Release it, then cancel with a fresh press. No stray action should reach the grid. Repeat after reconnecting the GamePad.
+- If a user warning appears, both displays should hide the previous library until the account is verified. Use Nintendo’s menu for changes. Stop if a warning leaves personal rows visible.
+
 ### Quick menu checks on the console
 
 1. Wait for the first usable grid. Check the hint strip on Light, Dark, Midnight and Retro 90s. Test Auto, Always and Off. Check for clipping on the GamePad and TV and verify that folder bars, update text and dialogs have priority.
@@ -88,6 +105,8 @@ Stop the test on a freeze, repeat launch, storage prompt, missing save or unexpe
 4. Favorite a known working title and a homebrew app. Launch through their detail screens and check recent order on return. Verify delayed favorites can be rechecked. Cancel a clear request, then clear or disable history and check that favorites and last focus survive a reboot.
 5. With the built-in sounds, listen for the menu loop and a page change on TV and GamePad. In **ZR → Menu preferences**, disable each channel separately. Start again with both off, then re-enable each from the menu. Confirm that the sounds return. Launch a known-working USB game and compare its sound to a launch from the original menu on the same output. Return with HOME and listen for the menu loop again.
 6. Switch music, sound effects and grid animation independently. Check persistence, page snapping, input response and the recent-frame diagnostics before and after. Record the controller, screen, preference and title count if behavior differs.
+   - Once out of quiet recovery, check the built-in music with no SD music override. In **ZR → Menu preferences**, turn music on and effects off. Listen on the TV and GamePad for a minute. Note any tick, gap or repeated fragment around 16, 32 and 47 seconds from the start of playback.
+   - Enable effects, navigate between pages and listen across another repeat. Restore the previous settings. A sustained buzz or frozen menu is a separate failure. Stop that trial and save the trace.
 
 ### Theme checks on the console
 

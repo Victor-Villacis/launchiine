@@ -106,6 +106,8 @@ LDFLAGS	=	-g $(ARCH) $(RPXSPECS) -Wl,-Map,$(notdir $*.map)
 
 # Guard the libgui audio callback until its singleton has been published.
 LDFLAGS += -Wl,--wrap=AXRegisterAppFrameCallback -Wl,--wrap=AXQuit
+# Bound libgui 20220109 stereo reads and smooth the bundled music at EOF.
+LDFLAGS += -Wl,--wrap=_ZN12SoundDecoder6DecodeEv
 # Observe GamePad battery without consuming a second input sample.
 LDFLAGS += -Wl,--wrap=VPADRead
 ifeq ($(CEMU_USB),1)

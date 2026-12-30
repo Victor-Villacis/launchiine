@@ -23,7 +23,9 @@
 #include "menu/ProfileHandoff.h"
 #include "resources/Resources.h"
 #include "system/BootTrace.h"
+#include "system/Controllers.h"
 #include "system/MenuAudio.h"
+#include "system/MenuMusic.h"
 #include "system/RenderThread.h"
 #include "system/StartupHealth.h"
 #include "utils/AsyncExecutor.h"
@@ -123,16 +125,15 @@ void Application::loadMusic() {
                 DEBUG_FUNCTION_LINE("Music: %s is %d bytes, more than %d, not played", path, (int) st.st_size, (int) MAX_MUSIC_SIZE);
                 continue;
             }
-            bgMusic = new GuiSound(path);
+            bgMusic = MenuMusic::custom(path);
             DEBUG_FUNCTION_LINE("Music: %s (%d bytes)", path, (int) st.st_size);
             break;
         }
     }
     if (bgMusic == nullptr) {
-        bgMusic = new GuiSound(Resources::GetFile("bgMusic.ogg"), Resources::GetFileSize("bgMusic.ogg"));
+        bgMusic = MenuMusic::bundled(Resources::GetFile("bgMusic.ogg"), Resources::GetFileSize("bgMusic.ogg"));
         DEBUG_FUNCTION_LINE("Music: built-in bgMusic.ogg (%d bytes)", (int) Resources::GetFileSize("bgMusic.ogg"));
     }
-    bgMusic->SetLoop(true);
     bgMusic->SetVolume(50);
 }
 
@@ -185,6 +186,8 @@ bool Application::procUI(int64_t &acquiredAt) {
                 //! Keep the font alive: every GuiText stores a pointer to the font it was created
                 //! with, and the glyph textures live in MEM2, which is not released here.
 
+                BootTrace::session().mark("foreground-release");
+                resetControllers();
                 DEBUG_FUNCTION_LINE("delete video");
                 delete video;
                 video = nullptr;
@@ -242,6 +245,9 @@ bool Application::procUI(int64_t &acquiredAt) {
                             if (bgMusic) bgMusic->Play();
                         }
                     };
+                } else {
+                    mainWindow->resumeVideo();
+                    BootTrace::session().mark("foreground-restored");
                 }
             }
             executeProcess = true;
@@ -253,6 +259,29 @@ bool Application::procUI(int64_t &acquiredAt) {
     }
 
     return executeProcess;
+}
+
+void Application::resetControllers() {
+    inputs.reset();
+    for (size_t i = 1; i < InputFrame::CHANNELS; ++i) static_cast<WPadInput *>(controller[i])->resetInput();
+    mainWindow->cancelInput();
+}
+
+void Application::readControllers() {
+    inputs.begin();
+    for (size_t i = 0; i < InputFrame::CHANNELS; ++i) {
+        auto *pad       = controller[i];
+        const bool read = pad->update(LAYOUT_WIDTH, LAYOUT_HEIGHT);
+        if (i) mainWindow->observeWireless(*static_cast<WPadInput *>(pad));
+        if (read) inputs.sample<GuiTrigger>(i, pad->data, pad->lastData.touched);
+        else if (!i && inputs.missingGamePad(Controllers::gamePadDisconnected()))
+            mainWindow->cancelInput();
+    }
+    if (inputs.systemInput()) return mainWindow->systemInput();
+    for (size_t i = 0; i < InputFrame::CHANNELS; ++i) {
+        if (mainWindow->isInputBlocked() || mainWindow->isKeyboardOpen()) break;
+        if (inputs.take(i)) mainWindow->update(controller[i]);
+    }
 }
 
 static void reportStartup(StartupHealth::Result result) {
@@ -284,7 +313,8 @@ void Application::executeThread() {
 
         OSTime frameStart = OSGetTime();
         if (previousStart) mainWindow->recordInterval(OSTicksToMicroseconds(frameStart - previousStart));
-        previousStart = frameStart;
+        previousStart                            = frameStart;
+        [[maybe_unused]] const bool keyboardRead = mainWindow->isKeyboardOpen();
         mainWindow->process(video);
         OSTime processDone = OSGetTime();
 
@@ -295,24 +325,11 @@ void Application::executeThread() {
         if (workload.finished()) exitApplication = true;
 #endif
 #else
-        //! Read out inputs. While the software keyboard is open it reads the GamePad itself;
-        //! a second VPADRead per frame would steal button presses from one of the two.
-        const bool keyboardOpen = mainWindow->isKeyboardOpen();
-        for (auto &i : controller) {
-            if (keyboardOpen) {
-                break;
-            }
-            if (!i->update(LAYOUT_WIDTH, LAYOUT_HEIGHT))
-                continue;
-
-            //! still read the controllers so their "last state" is fresh, but don't act on it
-            //! (e.g. the finger that just tapped OK on the keyboard must not tap an icon)
-            if (mainWindow->isInputBlocked())
-                continue;
-
-            //! update controller states
-            mainWindow->update(i);
-        }
+        // KeyboardHelper may have consumed the closing edge in process().
+        // Never issue a second VPADRead in that same frame.
+        if (!keyboardRead && !mainWindow->isKeyboardOpen()) readControllers();
+        else if (keyboardRead && !mainWindow->isKeyboardOpen())
+            resetControllers();
 #endif
         OSTime inputDone = OSGetTime();
 
@@ -403,6 +420,7 @@ void Application::executeThread() {
             auto &startup = StartupHealth::session();
             if (startup.pending()) reportStartup(startup.observe(renderedFrames, mainWindow->acceptsGridInput(), reportedLibrary));
             MenuAudio::reportActivity();
+            if (BootTrace::session().requestedForSession()) MenuMusic::report();
             DEBUG_FUNCTION_LINE_VERBOSE("render thread alive, frame %u", renderedFrames);
         }
     }

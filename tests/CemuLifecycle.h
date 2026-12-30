@@ -7,6 +7,14 @@
 // transition. Never issue a confirm button, launch a title or write a save.
 class CemuStress : private GuiController {
     static constexpr uint64_t FIRST = 0x00050000FA000001ULL;
+    // The window owns this invisible widget on both displays. Count actual
+    // draws before and during identity checks, including a stopped handoff.
+    struct DrawProbe final : GuiFrame {
+        DrawProbe() : GuiFrame(1, 1) {}
+        void draw(CVideo *) override { ++draws; }
+        unsigned draws = 0;
+    };
+    DrawProbe *probe = nullptr;
     unsigned frame = 0, returns = 0, changes = 0, waiting = 0;
     uint64_t selected = 0;
     bool done = false, dialog = false;
@@ -61,6 +69,12 @@ public:
             // A buffered Back would dismiss the restored menu if it leaked.
             press(window, GuiTrigger::BUTTON_B);
             check((window.listMenu != nullptr) == dialog, "input leaked on resume");
+            if (returns == 2) {
+                const auto &page = window.menuActions.shelf;
+                check(page && !page->drawn && !page->pointer.confirm(2, selected, 0), "stale pointer after release");
+                if (done) return;
+                page->pointer.clear();
+            }
             waiting = 0;
             ++returns;
             DEBUG_FUNCTION_LINE("Lifecycle restored=%u dialog=%u", returns, (unsigned) dialog);
@@ -176,6 +190,70 @@ public:
             check(window.gridInteractive() && grid.getSelectedGame() == selected, "selection after views");
             if (done) return;
             DEBUG_FUNCTION_LINE("Lifecycle edges=3 views=3 chooser=1 residents=1 scenes=1");
+            press(window, GuiTrigger::BUTTON_X);
+            check(window.isInputBlocked(), "screen swap did not isolate input");
+        } else if (slot == 600) {
+            MenuActions menu;
+            menu.shelf=std::make_shared<Shelf::Page>(1,0,nullptr);
+            menu.shelf->add(Shelf::Kind::Installed,"Fixture","Console","U",0x08759a,selected);
+            menu.add("Fixture",[this] { check(false, "accidental launch after restore"); });
+            window.openListMenu("Foreground test",std::move(menu));
+        } else if (slot == 607) {
+            auto page=window.menuActions.shelf;
+            check(page && page->drawn && !page->pointer.confirm(2,selected,0),"arm remote");
+            if(done) return;
+            page->pointer.observe(2,true,false);
+            dialog=true;
+            waiting=1;
+            SYSSwitchToEManual();
+        } else if (slot == 625) {
+            check(returns == 3 && window.menuActions.shelf && window.menuActions.shelf->drawn,"resume shelf");
+            if(done) return;
+            press(window,GuiTrigger::BUTTON_B);
+        } else if (slot == 645) {
+            press(window,GuiTrigger::BUTTON_X);
+            check(window.isInputBlocked() && grid.getSelectedGame()==selected,"swap back");
+            probe = new DrawProbe;
+            window.append(probe);
+        } else if (slot == 650) {
+            check(probe && probe->draws == 10, "draw probe missing before account check");
+            // Substitute only the observed identity, never change the emulated user.
+            check(window.sessionUser.active() && window.gridInteractive(), "before account guard");
+            if (done) return;
+            const auto before=window.sessionUser;
+            window.openQuickMenu(false);
+            window.verifyResumeIdentity(before);
+            check(window.listMenu && window.menuActions.size()>2 && !window.hidesSession(),"same identity lost dialog");
+            auto changed=before;
+            changed.persistentId=before.persistentId==1 ? 2 : 1;
+            window.verifyResumeIdentity(changed);
+            check(window.listMenu && window.menuActions.size()==2 && window.menuActions.label(0)=="Retry user check" &&
+                  window.menuActions.label(1)=="Original Wii U Menu" && window.sessionUser.persistentId==before.persistentId && !window.launchInProgress && window.hidesSession(),"changed identity");
+        } else if(slot==670) {
+            check(probe->draws == 10, "previous library visible during account check");
+            window.verifyResumeIdentity({});
+            check(window.listMenu && window.menuActions.size()==2 && window.menuActions.label(0)=="Retry user check" &&
+                  !window.launchInProgress && window.hidesSession() && grid.getSelectedGame()==selected,"missing identity");
+            if(done) return;
+            // Same-process return after dispatch. Never call a real launch API.
+            window.closeListMenu();
+            check(window.hidesSession() && window.isInputBlocked(), "identity gap exposed grid");
+            window.userCheckPending = false; // Test the stopped-session guard independently.
+            window.launchInProgress = true;
+            window.gameList.setPaused(true);
+            window.stopTitleLoader();
+            window.resumeVideo();
+            check(window.handoffReturned && window.listMenu && window.menuActions.silent && window.menuActions.size()==2 &&
+                    window.menuActions.label(0)=="Keep waiting" && window.menuActions.label(1)=="Restart menu" &&
+                    !window.canStartAudio() && !window.acceptsGridInput() && window.hidesSession(), "late handoff return");
+        } else if (slot == 690) {
+            check(probe->draws == 10, "previous library visible after interrupted handoff");
+            check(!window.isInputBlocked() && !window.acceptsGridInput(),"waiting menu accessible");
+            press(window,GuiTrigger::BUTTON_B);
+            check(window.launchInProgress && window.handoffReturned && window.listMenu && window.isInputBlocked() &&
+                  window.menuActions.label(0)=="Keep waiting" && grid.getSelectedGame()==selected, "escape from stopped session");
+            if(done) return;
+            DEBUG_FUNCTION_LINE("Lifecycle guards swaps=2 pointer=1 identities=3 handoff=1");
             DEBUG_FUNCTION_LINE("Lifecycle PASS restores=%u moves=%u dialogs=5 refusals=1", returns, changes);
             done = true;
         } else
