@@ -119,6 +119,7 @@ struct Scenario {
 namespace sim {
     inline Cache files;
     inline Bytes customIcon;
+    inline const char *usbDevice = "usb01";
     inline int64_t ms = 0;
     inline std::function<Scenario()> active;
     inline std::function<void()> step;
@@ -188,7 +189,7 @@ inline int MCP_TitleList(int handle, uint32_t *out, MCPTitleListType *titles, ui
         t                  = {};
         t.titleId          = id;
         t.appType          = type;
-        const char *device = usb ? "usb01" : "mlc01";
+        const char *device = usb ? sim::usbDevice : "mlc01";
         std::snprintf(t.indexedDevice, sizeof(t.indexedDevice), "%s", device);
         std::snprintf(t.path, sizeof(t.path), "/vol/storage_%s/usr/title/%08x/%08x", device, (unsigned) (id >> 32), (unsigned) id);
     };

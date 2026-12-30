@@ -129,12 +129,23 @@ static void checkProfileHandoff() {
     assert(returns == 3 && requests == 1 && marker.empty() && !sessions);
     // Recovery remains usable without the account service. A failed
     // original-menu request stays visible and requires an explicit retry.
-    auto retry = recovery(false, "Missing helper", open);
-    assert(retry.detail == "Missing helper" && !retry.back);
-    retry.take(0)();
-    assert(requests == 1);
-    recovery(true, "", open).take(1)();
-    assert(requests == 2 && marker.empty() && !sessions);
+    unsigned scans = 0;
+    const auto scan = [&] { ++scans; };
+    for (const bool manual : {false, true}) {
+        auto choose = recovery(manual, "", scan, open, back);
+        assert(choose.size() == 2 && choose.label(0) == "Continue with active user");
+        assert(choose.label(1) == "Original Wii U Menu");
+        const auto before = scans;
+        choose.back();
+        assert(scans == before);
+        recovery(manual, "", scan, open, back).take(1)();
+        assert(scans == before);
+        auto retry = recovery(manual, "Missing helper", scan, open, back);
+        assert(retry.detail == "Missing helper" && retry.back);
+        retry.take(0)();
+        assert(!retry.take(0) && scans == before + 1);
+    }
+    assert(requests == 3 && returns == 5 && scans == 2 && marker.empty() && !sessions);
 }
 
 static void checkUnavailableUser() {

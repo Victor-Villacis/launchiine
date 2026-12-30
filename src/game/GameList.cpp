@@ -695,8 +695,21 @@ private:
         uint64_t titleId;
         std::string metaDir;
         bool cachedName;
-        bool cachedIcon = false;
+        bool cachedIcon  = false;
+        bool deferred    = false;
+        unsigned usbScan = 0; // zero for internal and homebrew jobs
     };
+
+    // Jobs are append-only. Keep an index across vector reallocations and
+    // track device-wide counts separately from the grid's original path.
+    struct UsbRecord {
+        unsigned listed = 0;
+        size_t jobIndex = SIZE_MAX;
+    };
+
+    bool canRead(const Job &job) const {
+        return !job.usbScan || job.usbScan == usb.scans;
+    }
 
     int64_t elapsedMs() const {
         return OSTicksToMilliseconds(OSGetTime() - start);
@@ -726,16 +739,26 @@ private:
                 continue;
             }
             usb.hasUsbRecords = true;
-            if (!isCatalogTitleId(id) || title.appType == MCP_APP_TYPE_GAME_UPDATE || title.appType == MCP_APP_TYPE_GAME_DLC) {
+            if (title.appType == MCP_APP_TYPE_GAME_UPDATE || title.appType == MCP_APP_TYPE_GAME_DLC) {
                 continue;
             }
             auto &last = lastUsbScan[id];
-            if (last != usb.scans) {
+            if (isCatalogTitleId(id) && last.listed != usb.scans) {
+                if (!last.listed) ++usb.seenGames;
                 ++usb.latestGames;
-                last = usb.scans;
+                last.listed = usb.scans;
+            }
+            if (last.jobIndex < jobs.size()) {
+                auto &job = jobs[last.jobIndex];
+                if (job.info->gamePath == std::string_view(title.path, strnlen(title.path, sizeof(title.path)))) {
+                    job.usbScan = usb.scans;
+                    if (job.deferred) {
+                        pending.append(last.jobIndex, id);
+                        job.deferred = false;
+                    }
+                }
             }
         }
-        usb.seenGames = lastUsbScan.size();
         if (usb.latestGames && usb.firstGameMs < 0) {
             usb.firstGameMs = usb.elapsedMs;
         }
@@ -772,6 +795,10 @@ private:
             }
             pending.append(jobs.size(), id);
             jobs.push_back({info.get(), id, metaDirectoryFor(info.get()), it != names.end()});
+            if (isUsbTitle(*info)) {
+                lastUsbScan[id].jobIndex = jobs.size() - 1;
+                jobs.back().usbScan      = usb.scans;
+            }
             newIds.emplace(id, info.get());
             added.push_back(std::move(info));
         }
@@ -813,14 +840,18 @@ private:
     void loadDetails(Job &job) {
         PendingEvent event{PendingEvent::TITLE_UPDATED};
         event.info = job.info;
-        if (!job.cachedName) {
+        // A newer scan can fail or omit this title while the queue drains.
+        // Still publish cached art. A later matching scan retries missing data.
+        const auto icon = icons.find(job.titleId);
+        if (!canRead(job)) {
+            job.deferred = !job.cachedName || icon == icons.end();
+        } else if (!job.cachedName) {
             lookupName(job, event);
         }
-        auto icon = icons.find(job.titleId);
         if (icon != icons.end()) {
+            if (!job.cachedIcon) event.iconTga = icon->second;
             job.cachedIcon = true;
-            event.iconTga  = icon->second;
-        } else {
+        } else if (canRead(job)) {
             std::vector<uint8_t> tga;
             if (readTitleIcon(job.titleId, job.metaDir, tga)) {
                 event.iconTga      = IconBytes(std::move(tga));
@@ -834,12 +865,14 @@ private:
     }
 
     void publishReady() {
-        if (published == jobs.size()) {
-            return;
-        }
+        // Consumers index a contiguous prefix. Do not declare missing details
+        // ready ahead of their retry. After the final scan, use placeholders
+        // for absent entries so they cannot block the rest of the library.
+        const auto before = published;
+        while (published < jobs.size() && (!jobs[published].deferred || scan.finished())) ++published;
+        if (published == before) return;
         // The marker follows the batch's update events even when the texture
         // limit leaves a backlog spanning many render frames.
-        published = jobs.size();
         PendingEvent ready{PendingEvent::DETAILS_READY};
         ready.count = published;
         list.queueEvent(std::move(ready));
@@ -863,7 +896,7 @@ private:
     }
 
     void refreshName(Job &job) {
-        if (!job.cachedName && names.count(job.titleId)) {
+        if (!canRead(job) || (!job.cachedName && names.count(job.titleId))) {
             return;
         }
         job.cachedName = false;
@@ -876,6 +909,7 @@ private:
     }
 
     void refreshIcon(Job &job) {
+        if (!canRead(job)) return;
         auto previous = icons.find(job.titleId);
         if (!job.cachedIcon && previous != icons.end()) {
             return;
@@ -913,7 +947,7 @@ private:
     const OSTime start = OSGetTime();
     StartupScan scan;
     UsbStatus usb;
-    std::map<uint64_t, unsigned> lastUsbScan;
+    std::map<uint64_t, UsbRecord> lastUsbScan;
     TitleLoadOrder pending;
     std::vector<Job> jobs;
     size_t published = 0, nextName = 0, nextIcon = 0;

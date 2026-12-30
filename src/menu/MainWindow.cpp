@@ -69,8 +69,12 @@ MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
     gameList.titleListChanged.connect(this, &MainWindow::OnGameTitleListChanged);
     gameList.titleUpdated.connect(this, &MainWindow::OnGameTitleUpdated);
     gameList.observeTitles = Updates::observe;
-    if (!StartupHealth::session().recovering()) Updates::start();
-    titleLoader = std::async(std::launch::async, [this, last] { gameList.load(last); });
+    // On a normal boot keep discovery concurrent with UI setup. Recovery
+    // must be usable without starting the title reader or the badge worker.
+    if (!StartupHealth::session().recovering()) {
+        Updates::start();
+        startTitleLoader(last);
+    }
 
     for (int32_t i = 0; i < 4; i++) {
         std::string filename = "player" + std::to_string(i + 1) + "_point.png";
@@ -78,11 +82,13 @@ MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
         pointerImg[i]->setScale(1.5f);
         pointerValid[i] = false;
     }
+    BootTrace::session().mark("view-init");
     SetupMainView();
     // Avoid account queries and portraits on the recovery path. The user
     // can still open a text-only picker explicitly with Minus.
     if (StartupHealth::session().recovering()) {
         openRecovery();
+        BootTrace::session().mark("recovery-prompt");
     } else if (!sessionUser.active()) {
         openUserCheck(sessionUser.unselected);
     } else {
@@ -93,11 +99,22 @@ MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
     }
 }
 
+void MainWindow::startTitleLoader(uint64_t last) {
+    // A failed handoff can reopen recovery after the user already continued.
+    if (titleLoader.valid() || launchInProgress) return;
+    BootTrace::session().mark("library-start");
+    titleLoader = std::async(std::launch::async, [this, last] { gameList.load(last); });
+}
+
 void MainWindow::openRecovery(const std::string &error) {
-    auto menu = ProfileHandoff::recovery(StartupHealth::session().manual(), error, [this] {
-        const auto reason = requestOriginalMenu();
-        if (!reason.empty()) openRecovery(reason);
-    });
+    auto menu = ProfileHandoff::recovery(
+            StartupHealth::session().manual(), error,
+            [this] { startTitleLoader(0); },
+            [this] {
+                const auto reason = requestOriginalMenu();
+                if (!reason.empty()) openRecovery(reason);
+            },
+            [this, error] { openRecovery(error); });
     openListMenu("Launchiine recovery", std::move(menu));
 }
 
