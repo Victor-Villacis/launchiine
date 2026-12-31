@@ -300,6 +300,7 @@ void Application::executeThread() {
     uint32_t renderedFrames = 0;
     OSTime previousStart    = 0;
     bool reportedLibrary    = false;
+    bool updatesPending     = true;
     bool reportedDetails = false, interactive = false;
     uint32_t stableFrames = 0, previousIcons = 0;
     size_t previousDeferred = 0;
@@ -371,6 +372,7 @@ void Application::executeThread() {
             BootTrace::session().mark("library-scan");
             DEBUG_FUNCTION_LINE("Menu first successful scan observed at %lld ms", OSTicksToMilliseconds(frameEnd - startedAt));
         }
+        if (reportedLibrary && updatesPending && !exitApplication) updatesPending = !mainWindow->startUpdatesWhenReady();
         if (!reportedDetails && mainWindow->readyTitles()) {
             reportedDetails = true;
             BootTrace::session().mark("library-details");
@@ -399,6 +401,7 @@ void Application::executeThread() {
         }
 
         video->waitForVSync();
+        if (!renderedFrames && !exitApplication) mainWindow->firstFramePresented();
 #ifdef LAUNCHIINE_CEMU_LIBRARY
         const auto waited = OSTicksToMilliseconds(OSGetTime() - frameEnd);
         if (waited >= 50) DEBUG_FUNCTION_LINE("Search VSync ms=%lld", waited);

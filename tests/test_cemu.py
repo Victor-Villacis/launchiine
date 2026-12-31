@@ -198,9 +198,9 @@ class EmulatorTest(unittest.TestCase):
         self.assertEqual((prefs / "diagnostics.txt").read_bytes(), cemu.TRACE_TOKEN)
         trace = prefs / "boot-trace.txt"
         start = b"launchiine trace v1\nboot\npreferences\naudio-off\nprocess-init\nwindow-init\n"
-        end = b"first-frame\nlibrary-scan\nlibrary-details\n"
-        valid = (start + b"library-start\nview-init\nuser-tile\ncheck-startup-user\n" +
-                 end + b"startup-complete\n")
+        ui = b"pointers-ready\nview-init\nuser-tile\ncheck-startup-user\nfirst-frame\n"
+        library = b"library-start\nlibrary-dispatched\nlibrary-scan\nlibrary-details\n"
+        valid = start + ui + library + b"startup-complete\n"
         trace.write_bytes(valid)
         cemu.check_trace(prefs, False, False, "off")
         with self.assertRaisesRegex(ValueError, "No new boot"):
@@ -209,19 +209,50 @@ class EmulatorTest(unittest.TestCase):
         cemu.check_trace(prefs, False, False, "off", len(valid))
         for bad in (valid + b"boot\n", valid[:-1], valid + b"recovery\n", valid + b"marker-cleanup-failed\n",
                     valid + b"audio-setup\n", valid + b"x\n" * 4100, valid + b"recovery-prompt\n",
-                    valid.replace(b"library-start\n", b""),
-                    valid.replace(b"library-start\nview-init\nuser-tile", b"user-tile\nview-init\nlibrary-start")):
+                    valid.replace(b"pointers-ready\n", b""), valid.replace(b"view-init\n", b""),
+                    valid.replace(b"library-start\n", b""), valid.replace(b"library-dispatched\n", b""),
+                    valid.replace(b"first-frame\nlibrary-start", b"library-start\nfirst-frame"),
+                    valid.replace(b"pointers-ready\nview-init", b"view-init\npointers-ready"),
+                    valid.replace(b"library-start\nlibrary-dispatched", b"library-dispatched\nlibrary-start")):
             trace.write_bytes(bad)
             with self.assertRaisesRegex(ValueError, "startup trace"):
                 cemu.check_trace(prefs, False, False, "off")
-        manual = (valid + b"boot\nrecovery\naudio-off\nprocess-init\nwindow-init\nview-init\nrecovery-prompt\n"
-                  b"first-frame\nlibrary-start\nlibrary-scan\nlibrary-details\n")
+        manual = (valid + b"boot\nrecovery\naudio-off\nprocess-init\nwindow-init\npointers-ready\nview-init\n"
+                  b"recovery-prompt\nfirst-frame\n" + library)
         trace.write_bytes(manual)
         cemu.check_trace(prefs, True, True, "off")
-        for forbidden in (b"user-tile", b"check-startup-user", b"startup-complete"):
+        for forbidden in (b"user-tile", b"check-startup-user", b"startup-complete", b"updates-start"):
             trace.write_bytes(manual + forbidden + b"\n")
             with self.assertRaisesRegex(ValueError, "startup trace"):
                 cemu.check_trace(prefs, True, True, "off")
+
+    def test_return_trace_requires_a_fresh_dispatch_after_first_frame(self):
+        (self.prefs / "diagnostics.txt").write_bytes(cemu.TRACE_TOKEN)
+        trace = self.prefs / "boot-trace.txt"
+        start = b"boot\npreferences\naudio-setup\nprocess-init\nwindow-init\n"
+        ui = b"pointers-ready\nview-init\nuser-tile\ncheck-startup-user\nfirst-frame\n"
+        dispatch = b"library-start\nlibrary-dispatched\n"
+        ready = (b"library-scan\ngrid-interactive\nusb-games-listed\nlibrary-details\nupdates-start\n"
+                 b"startup-complete\nforeground-release\nforeground-restored\n")
+        valid = start + ui + dispatch + ready
+        previous = b"launchiine trace v1\n" + valid + b"foreground-release\nexit-begin\nrender-stopped\n"
+        trace.write_bytes(previous + valid)
+        cemu.check_trace(self.prefs, False, False, "both", len(previous))
+
+        # Two observed game returns stopped at library-start. A previous
+        # render-stopped and a successful scan must never validate a new boot.
+        for bad in (start + b"library-start\n", start + ui + b"library-start\n",
+                    start + ui + dispatch, start + dispatch + ui + ready, valid + dispatch):
+            trace.write_bytes(previous + bad)
+            with self.assertRaisesRegex(ValueError, "startup trace"):
+                cemu.check_trace(self.prefs, False, False, "both", len(previous))
+        for event in (b"usb-no-games", b"usb-games-listed", b"usb-count-dropped",
+                      b"usb-media-error", b"title-scan-failed"):
+            with self.subTest(event=event):
+                early = valid.replace(b"library-dispatched", event + b"\nlibrary-dispatched")
+                trace.write_bytes(previous + early)
+                with self.assertRaisesRegex(ValueError, "USB activity"):
+                    cemu.check_trace(self.prefs, False, False, "both")
 
     def check_pending_markers(self, prefs):
         for n in (1, 2):
@@ -240,7 +271,7 @@ class EmulatorTest(unittest.TestCase):
         self.args.audio = "both"
         self.args.layout = "rows"
         start = b"launchiine trace v1\nboot\nrecovery\naudio-off\nprocess-init\nwindow-init\n"
-        prompt = start + b"view-init\nrecovery-prompt\nfirst-frame\n"
+        prompt = start + b"pointers-ready\nview-init\nrecovery-prompt\nfirst-frame\n"
         for manual in (False, True):
             with self.subTest(manual=manual), redirect_stdout(io.StringIO()):
                 self.args.manual, self.args.recovery = manual, not manual
@@ -260,8 +291,9 @@ class EmulatorTest(unittest.TestCase):
                 log.write_text(idle)
                 trace.write_bytes(prompt)
                 cemu.verify(self.args)
-                for bad in (start, start + b"first-frame\nrecovery-prompt\n", prompt + b"library-start\n",
-                            prompt + b"library-scan\n", prompt + b"library-details\n",
+                for bad in (start, prompt.replace(b"recovery-prompt\nfirst-frame", b"first-frame\nrecovery-prompt"),
+                            prompt + b"library-start\n", prompt + b"library-dispatched\n", prompt + b"updates-start\n",
+                            prompt + b"library-scan\n", prompt + b"library-details\n", prompt + b"usb-media-error\n",
                             prompt + b"usb-no-games\n", prompt + b"usb-games-listed\n",
                             prompt + b"usb-count-dropped\n", prompt + b"title-scan-failed\n",
                             prompt + b"startup-complete\n", prompt + b"user-tile\n", prompt + b"audio-setup\n"):
@@ -286,7 +318,7 @@ class EmulatorTest(unittest.TestCase):
                 log.write_text(full)
                 for name in ("icons.bin", "names.txt"):
                     (prefs / name).write_bytes((self.prefs / name).read_bytes())
-                complete = prompt + b"library-start\nlibrary-scan\nlibrary-details\n"
+                complete = prompt + b"library-start\nlibrary-dispatched\nlibrary-scan\nlibrary-details\n"
                 if not manual:
                     complete += b"startup-complete\n"
                     trace.write_bytes(complete)
@@ -296,7 +328,9 @@ class EmulatorTest(unittest.TestCase):
                         (prefs / f"startup-{n}.pending").unlink()
                 for bad in (prompt, complete.replace(b"library-start\n", b""),
                             complete.replace(b"first-frame\nlibrary-start", b"library-start\nfirst-frame"),
-                            complete.replace(b"library-start\nlibrary-scan", b"library-scan\nlibrary-start")):
+                            complete.replace(b"library-dispatched\nlibrary-scan", b"library-scan\nlibrary-dispatched"),
+                            complete.replace(b"library-dispatched", b"usb-games-listed\nlibrary-dispatched"),
+                            complete + b"updates-start\n"):
                     trace.write_bytes(bad)
                     with self.assertRaisesRegex(ValueError, "startup trace"):
                         cemu.verify(self.args)

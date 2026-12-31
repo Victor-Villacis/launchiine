@@ -60,21 +60,14 @@
 
 MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
     : width(w), height(h), sessionUser(user) {
-    // Polling starts only once construction finishes. The worker can scan
-    // during UI creation, but it never touches controls or creates textures.
-    const auto last = loadLastTitle();
-    if (QuickSettings::usesSharedStore()) sharedLaunchId = last;
-    startupFocus.arm(last, !QuickSettings::get().pinnedSearch.empty());
+    // Build controller textures and the first view before creating workers.
+    initialTitle = loadLastTitle();
+    if (QuickSettings::usesSharedStore()) sharedLaunchId = initialTitle;
+    startupFocus.arm(initialTitle, !QuickSettings::get().pinnedSearch.empty());
     if (QuickSettings::get().ultraFast) gameList.deferIcons();
     gameList.titleListChanged.connect(this, &MainWindow::OnGameTitleListChanged);
     gameList.titleUpdated.connect(this, &MainWindow::OnGameTitleUpdated);
     gameList.observeTitles = Updates::observe;
-    // On a normal boot keep discovery concurrent with UI setup. Recovery
-    // must be usable without starting the title reader or the badge worker.
-    if (!StartupHealth::session().recovering()) {
-        Updates::start();
-        startTitleLoader(last);
-    }
 
     for (int32_t i = 0; i < 4; i++) {
         std::string filename = "player" + std::to_string(i + 1) + "_point.png";
@@ -82,6 +75,7 @@ MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
         pointerImg[i]->setScale(1.5f);
         pointerValid[i] = false;
     }
+    BootTrace::session().mark("pointers-ready");
     BootTrace::session().mark("view-init");
     SetupMainView();
     // Avoid account queries and portraits on the recovery path. The user
@@ -99,11 +93,25 @@ MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
     }
 }
 
+void MainWindow::firstFramePresented() {
+    if (!StartupHealth::session().recovering()) startTitleLoader(initialTitle);
+}
+
+bool MainWindow::startUpdatesWhenReady() {
+    if (StartupHealth::session().recovering() || !titleLoader.valid()) return true;
+    // A launch request may still be cancelled. Retry on the next idle frame.
+    if (launchInProgress) return false;
+    BootTrace::session().mark("updates-start");
+    Updates::start();
+    return true;
+}
+
 void MainWindow::startTitleLoader(uint64_t last) {
     // A failed handoff can reopen recovery after the user already continued.
     if (titleLoader.valid() || launchInProgress) return;
     BootTrace::session().mark("library-start");
     titleLoader = std::async(std::launch::async, [this, last] { gameList.load(last); });
+    BootTrace::session().mark("library-dispatched");
 }
 
 void MainWindow::openRecovery(const std::string &error) {
@@ -353,6 +361,7 @@ void MainWindow::cancelInput(int channel) {
 }
 
 void MainWindow::releaseVideo() {
+    usbLaunch.cancel(gameList);
     // Drain buffered confirm/touch input while the first restored frames
     // are drawn. Preserve any longer block and any outstanding handoff.
     inputCooldown = std::max(inputCooldown, 3u);
@@ -397,6 +406,7 @@ void MainWindow::verifyResumeIdentity(Accounts::Identity active) {
 void MainWindow::updateEffects() {
     ScreenElements::forEach(drcElements, tvElements, [](GuiElement *element) { element->updateEffects(); });
     finishSplash(false);
+    if (usbLaunch.pending()) usbLaunch.poll(gameList, OSGetTime());
 }
 
 void MainWindow::process(CVideo *video) {
@@ -1230,8 +1240,44 @@ void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t tit
 
 void MainWindow::beginTitleLaunch(uint64_t titleID) {
     if (TitleLauncher::appletFor(titleID) == TitleLauncher::Applet::Menu) return openOriginalMenu();
+    withTitleAccess(titleID, [this, titleID] { inspectTitle(titleID); });
+}
+
+void MainWindow::withTitleAccess(uint64_t id, MenuActions::Action action) {
+    if (launchInProgress || usbLaunch.pending()) return;
+    const auto *info = gameList.getGameInfo(id);
+    if (!info || !isCatalogTitleId(id) || !isUsbTitle(*info)) return action();
+
+    // A tile, even one with cached artwork, is not permission to launch.
+    // Keep rendering and handling HOME until the worker acknowledges pause.
+    const auto until = OSGetTime() + OSMillisecondsToTicks(2500);
+    launchInProgress = true;
+    BootTrace::session().mark("usb-launch-wait");
+    usbLaunch.begin(until, [this, id, action = std::move(action)](UsbLaunchWait::Result result) {
+        launchInProgress = false;
+        if (result == UsbLaunchWait::Result::Ready) {
+            BootTrace::session().mark("usb-launch-check");
+            return action();
+        }
+        inputCooldown = 15;
+        if (result == UsbLaunchWait::Result::Cancelled) {
+            BootTrace::session().mark("usb-launch-cancelled");
+            return;
+        }
+        if (result == UsbLaunchWait::Result::Busy) {
+            BootTrace::session().mark("usb-launch-timeout");
+            return launchFailure(id, TitleLauncher::Result::Busy);
+        }
+        BootTrace::session().mark("usb-launch-unavailable");
+        launchFailure(id, TitleLauncher::Result::StorageNotReady);
+    });
+    usbLaunch.poll(gameList, OSGetTime());
+}
+
+void MainWindow::inspectTitle(uint64_t titleID) {
     auto *info = gameList.getGameInfo(titleID);
     if (!info) {
+        gameList.setPaused(false);
         launchFailure(titleID, TitleLauncher::Result::Unavailable);
         return;
     }
@@ -1246,7 +1292,10 @@ void MainWindow::beginTitleLaunch(uint64_t titleID) {
         return;
     }
     if (plan.route == TitleLauncher::Route::Wii) {
+        // The display chooser may stay open or be cancelled. Reacquire
+        // the reader before the live record check on confirmation.
         askWiiDisplay(plan);
+        gameList.setPaused(false);
     } else {
         dispatch(plan);
     }
@@ -1265,7 +1314,7 @@ void MainWindow::askWiiDisplay(const TitleLauncher::Plan &plan) {
         if (hasLast && option == last) {
             selection = (int32_t) i;
         }
-        choices.add(WiiDisplay::label(option), [this, plan, option] { dispatch(plan, option); });
+        choices.add(WiiDisplay::label(option), [this, plan, option] { withTitleAccess(plan.id, [this, plan, option] { dispatch(plan, option); }); });
     }
     openListMenu("Select a display option", std::move(choices), selection);
 }
@@ -1309,7 +1358,9 @@ void MainWindow::dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisp
     auto result       = TitleLauncher::launch(
                   plan, [this, id, before] {
                 setMusicEnabled(false);
+                BootTrace::session().mark("launch-stop");
                 stopTitleLoader();
+                BootTrace::session().mark("launch-stopped");
                 if (!isSystemTitleId(id)) {
                     if (id != sharedLaunchId) saveLastTitle(id);
                     if (!QuickSettings::remember(id)) DEBUG_FUNCTION_LINE("Could not save recent launch");

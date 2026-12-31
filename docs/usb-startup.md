@@ -4,7 +4,13 @@
 
 ## How the fix works
 
-The loader reads a full list immediately and again at 2, 4, 8, 15, 30, 60, 90, 120, 150 and 180 seconds from startup. Slow reads or a pause can delay a check. Missed checks are coalesced. The list is read even if the raw count stayed constant, as the set of IDs can change independently of the count. A launch or shutdown stops the worker without waiting for the three minutes to expire.
+On an ordinary start, the launcher builds the pointers and grid, presents both displays and then dispatches the title reader. The automatic update badge worker starts after the first successful title scan. Quiet recovery waits for Continue and skips the badge worker.
+
+The reader requests a full list immediately and again at 2, 4, 8, 15, 30, 60, 90, 120, 150 and 180 seconds after it starts. Slow reads or a pause can delay a check. Missed checks are coalesced. The list is read even if the raw count stayed constant, as the set of IDs can change independently of the count. A launch or shutdown stops the worker without waiting for the three minutes to expire.
+
+When you select a USB game or demo, the menu waits for the reader to finish its current operation before checking the installed title. It continues drawing frames while it waits. A pause still unconfirmed after 2.5 seconds returns **System busy. Try again.** There is no queued launch after a timeout, system input or foreground loss. This timeout covers the pause only. Native title checks and shutdown calls can still block. A failed scan, empty USB list or reported media error prevents launch through this path. The title must still pass its live check. If the title has moved between console and USB storage since listing, restart the menu to rediscover it.
+
+The Wii display chooser releases the pause once its metadata checks finish. Confirmation waits for the reader again and repeats the live record check. Cancelling the chooser leaves discovery running.
 
 The worker keeps the first entry for each title ID for the life of this menu session. The render thread receives list changes before updates to the new entries. A short snapshot cannot delete another game's cached name, icon or saved folder assignment. Uninstalled titles may retain cache entries. Cache entries alone cannot create menu icons.
 

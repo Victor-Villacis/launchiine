@@ -84,6 +84,14 @@ namespace TitleLauncher {
         }
         Plan plan{id, {}, Route::Missing};
         LaunchCheck::installed(id, [&](const MCPTitleListType &title) {
+            // The grid retains the first device for duplicate IDs. Do not
+            // follow a changed live record onto USB without a reader pause.
+            if (isCatalogTitleId(id) && cached.path[0]) {
+                constexpr char usb[] = "/vol/storage_usb";
+                const bool fromUsb   = std::strncmp(cached.path, usb, sizeof(usb) - 1) == 0;
+                const bool nowUsb    = std::strncmp(title.path, usb, sizeof(usb) - 1) == 0;
+                if (fromUsb != nowUsb) return;
+            }
             plan.record = title;
             plan.route  = Route::Installed;
             if (!isCatalogTitleId(id)) {

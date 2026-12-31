@@ -442,23 +442,23 @@ def check_trace(prefs, recovery, manual, audio, after=0, *, before_continue=Fals
     if not 0 <= after <= start:
         raise ValueError("No new boot in startup trace")
     stages = data[start:].decode("ascii").splitlines()[1:]
-    # Deferred music, grid readiness and marker cleanup can vary with load.
-    # The prompt must render before the worker is allowed to start in recovery.
-    ordered = ["recovery" if recovery else "preferences", "process-init", "window-init"]
+    # A normal boot must draw its first frame before dispatching the reader.
+    # Recovery also waits for Continue, and never starts the badge worker.
+    ordered = ["recovery" if recovery else "preferences", "process-init", "window-init",
+               "pointers-ready", "view-init"]
     forbidden = {"marker-cleanup-failed", "audio-setup" if audio == "off" else "audio-off"}
     if recovery:
         ordered += ["recovery-prompt", "first-frame"]
-        forbidden.update(("preferences", "user-tile", "check-startup-user"))
-        if before_continue:
-            forbidden.update(("library-start", "library-scan", "library-details", "grid-interactive",
-                              "usb-no-games", "usb-games-listed", "usb-count-dropped", "title-scan-failed", "usb-media-error"))
-        else:
-            ordered.append("library-start")
+        forbidden.update(("preferences", "user-tile", "check-startup-user", "updates-start"))
     else:
-        ordered += ["library-start", "user-tile", "check-startup-user", "first-frame"]
+        ordered += ["user-tile", "check-startup-user", "first-frame"]
         forbidden.update(("recovery", "recovery-prompt"))
-    if not before_continue:
-        ordered += ["library-scan", "library-details"]
+    library = ["library-start", "library-dispatched", "library-scan", "library-details"]
+    if before_continue:
+        forbidden.update(library)
+        forbidden.add("grid-interactive")
+    else:
+        ordered += library
     required = ordered + ["audio-off" if audio == "off" else "audio-setup"]
     if manual or before_continue:
         forbidden.add("startup-complete")
@@ -468,6 +468,10 @@ def check_trace(prefs, recovery, manual, audio, after=0, *, before_continue=Fals
         raise ValueError("Unexpected or missing startup trace stage")
     if [stage for stage in stages if stage in ordered] != ordered:
         raise ValueError("Out-of-order startup trace stage")
+    # USB reports are optional and sampled independently of the first scan.
+    early = stages if before_continue else stages[:stages.index("library-dispatched")]
+    if any(stage.startswith("usb-") or stage == "title-scan-failed" for stage in early):
+        raise ValueError("USB activity before library dispatch in startup trace")
 
 
 def check_music_loops(log, required):
