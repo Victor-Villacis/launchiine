@@ -75,7 +75,9 @@ namespace LauncherUpdate {
         return stat(path.c_str(), &st) != 0 && errno == ENOENT;
     }
 
-    inline bool validFile(const std::string &path, bool plugin, const Asset *expect = nullptr) {
+    using HeaderCheck = bool (*)(const unsigned char *, size_t, size_t);
+
+    inline bool validFile(const std::string &path, bool plugin, const Asset *expect = nullptr, HeaderCheck check = nullptr) {
         struct stat st {};
         if (stat(path.c_str(), &st) || !S_ISREG(st.st_mode) || st.st_size < 1024 ||
             st.st_size > (plugin ? 2 << 20 : 16 << 20) || (expect && st.st_size != expect->size)) return false;
@@ -87,6 +89,7 @@ namespace LauncherUpdate {
                                                                    "ELF\x01\x02\x01\xca\xfe",
                                                 9) &&
                      !memcmp(block.data() + 9, plugin ? "PL" : "\0\0", 2) && !memcmp(block.data() + 16, "\xfe\x01\x00\x14", 4);
+        if (valid && check) valid = check(block.data(), size, st.st_size);
         if (valid && expect) {
             auto sum     = crc32(0, block.data(), size);
             size_t bytes = size;

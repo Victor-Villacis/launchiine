@@ -82,7 +82,14 @@ int32_t FSUtils::saveBufferToFile(const char *path, const void *buffer, uint32_t
     return result;
 }
 
-bool FSUtils::LoadFileRawFS(const char *path, std::vector<uint8_t> &out) {
+bool FSUtils::LoadFileRawFS(const char *path, std::vector<uint8_t> &out, bool *mediaFailure) {
+    bool failedMedia = false;
+    const auto track = [&failedMedia](FSStatus status) {
+        if (status == FS_STATUS_MEDIA_ERROR || status == FS_STATUS_MEDIA_NOT_READY) {
+            failedMedia = true;
+        }
+        return status;
+    };
     out.clear();
     auto *client             = (FSClient *) memalign(0x40, sizeof(FSClient));
     auto *block              = (FSCmdBlock *) memalign(0x40, sizeof(FSCmdBlock));
@@ -94,10 +101,10 @@ bool FSUtils::LoadFileRawFS(const char *path, std::vector<uint8_t> &out) {
         if (FSAddClient(client, FS_ERROR_FLAG_ALL) == FS_STATUS_OK) {
             FSInitCmdBlock(block);
             FSFileHandle handle = 0;
-            if (FSOpenFile(client, block, path, "r", &handle, FS_ERROR_FLAG_ALL) == FS_STATUS_OK) {
+            if (track(FSOpenFile(client, block, path, "r", &handle, FS_ERROR_FLAG_ALL)) == FS_STATUS_OK) {
                 result = true;
                 while (true) {
-                    FSStatus read = FSReadFile(client, block, chunk, 1, CHUNK, handle, 0, FS_ERROR_FLAG_ALL);
+                    FSStatus read = track(FSReadFile(client, block, chunk, 1, CHUNK, handle, 0, FS_ERROR_FLAG_ALL));
                     if (read < 0) {
                         result = false;
                         break;
@@ -111,7 +118,7 @@ bool FSUtils::LoadFileRawFS(const char *path, std::vector<uint8_t> &out) {
                         break;
                     }
                 }
-                FSCloseFile(client, block, handle, FS_ERROR_FLAG_ALL);
+                track(FSCloseFile(client, block, handle, FS_ERROR_FLAG_ALL));
             }
             FSDelClient(client, FS_ERROR_FLAG_ALL);
         }
@@ -119,8 +126,7 @@ bool FSUtils::LoadFileRawFS(const char *path, std::vector<uint8_t> &out) {
     free(chunk);
     free(block);
     free(client);
-    if (!result) {
-        out.clear();
-    }
-    return result;
+    if (mediaFailure) *mediaFailure = failedMedia;
+    if (!result || failedMedia) out.clear();
+    return result && !failedMedia;
 }

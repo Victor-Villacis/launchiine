@@ -157,11 +157,19 @@ class EmulatorTest(unittest.TestCase):
             log += ("SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
                     f"Lifecycle restored={index} dialog={index - 1}\nEnabled TV and GamePad on first frame\n"
                     "Menu first restored frame in 12 ms\n")
-        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1 scenes=1\nLifecycle PASS restores=2 moves=12 dialogs=5 refusals=1\n"
-                "Menu workers stopped in 20 ms\nStop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
+        log += ("Launch failed 00050000FA00001E reason 2\nLifecycle edges=3 views=3 chooser=1 residents=1 scenes=1\n"
+                "SYSSwitchToEManual called\nPROCUI_STATUS_RELEASE_FOREGROUND\nPROCUI_STATUS_IN_FOREGROUND\n"
+                "Lifecycle restored=3 dialog=1\nEnabled TV and GamePad on first frame\nMenu first restored frame in 11 ms\n"
+                "Menu workers stopped in 20 ms\n"
+                "Lifecycle guards swaps=2 pointer=1 identities=3 handoff=1\nLifecycle PASS restores=3 moves=12 dialogs=5 refusals=1\n"
+                "Stop sound handler\nMain application stopped (0)\ncoreinit.exit(0)\n")
         with redirect_stdout(io.StringIO()):
             cemu.check_lifecycle(log, 30)
-        for bad in (log.replace("restored=2", "restored=1"), log.replace("dialog=1", "dialog=0"),
+        stopped = "Menu workers stopped in 20 ms\n"
+        late = log.replace(stopped, "").replace("Stop sound handler", stopped + "Stop sound handler")
+        for bad in (late, log.replace(stopped, ""), log + stopped, log + "Lifecycle guards swaps=2",
+                    log.replace("handoff=1", "handoff=0"), log.replace("identities=3", "identities=2"),
+                    log.replace("restored=3", "restored=2"), log.replace("restored=2", "restored=1"), log.replace("dialog=1", "dialog=0"),
                     log.replace("fps_x10=598", "fps_x10=0"), log.replace("intervals=80", "intervals=79"),
                     log.replace("coreinit.exit(0)", ""), log.replace("stopped (0)", "stopped (1)"),
                     log.replace("Launch failed", "Lifecycle FAIL"), log + "AXFreeVoice() called on free voice",
@@ -191,7 +199,8 @@ class EmulatorTest(unittest.TestCase):
         trace = prefs / "boot-trace.txt"
         start = b"launchiine trace v1\nboot\npreferences\naudio-off\nprocess-init\nwindow-init\n"
         end = b"first-frame\nlibrary-scan\nlibrary-details\n"
-        valid = start + b"user-tile\ncheck-startup-user\n" + end + b"startup-complete\n"
+        valid = (start + b"library-start\nview-init\nuser-tile\ncheck-startup-user\n" +
+                 end + b"startup-complete\n")
         trace.write_bytes(valid)
         cemu.check_trace(prefs, False, False, "off")
         with self.assertRaisesRegex(ValueError, "No new boot"):
@@ -199,17 +208,100 @@ class EmulatorTest(unittest.TestCase):
         trace.write_bytes(valid + valid.split(b"\n", 1)[1])
         cemu.check_trace(prefs, False, False, "off", len(valid))
         for bad in (valid + b"boot\n", valid[:-1], valid + b"recovery\n", valid + b"marker-cleanup-failed\n",
-                    valid + b"audio-setup\n", valid + b"x\n" * 4100):
+                    valid + b"audio-setup\n", valid + b"x\n" * 4100, valid + b"recovery-prompt\n",
+                    valid.replace(b"library-start\n", b""),
+                    valid.replace(b"library-start\nview-init\nuser-tile", b"user-tile\nview-init\nlibrary-start")):
             trace.write_bytes(bad)
             with self.assertRaisesRegex(ValueError, "startup trace"):
                 cemu.check_trace(prefs, False, False, "off")
-        manual = valid + b"boot\nrecovery\naudio-off\nprocess-init\nwindow-init\n" + end
+        manual = (valid + b"boot\nrecovery\naudio-off\nprocess-init\nwindow-init\nview-init\nrecovery-prompt\n"
+                  b"first-frame\nlibrary-start\nlibrary-scan\nlibrary-details\n")
         trace.write_bytes(manual)
         cemu.check_trace(prefs, True, True, "off")
         for forbidden in (b"user-tile", b"check-startup-user", b"startup-complete"):
             trace.write_bytes(manual + forbidden + b"\n")
             with self.assertRaisesRegex(ValueError, "startup trace"):
                 cemu.check_trace(prefs, True, True, "off")
+
+    def check_pending_markers(self, prefs):
+        for n in (1, 2):
+            marker = prefs / f"startup-{n}.pending"
+            original = marker.read_bytes()
+            marker.write_bytes(b"foreign")
+            with self.assertRaisesRegex(ValueError, "startup markers"):
+                cemu.verify(self.args)
+            marker.unlink()
+            with self.assertRaisesRegex(ValueError, "startup markers"):
+                cemu.verify(self.args)
+            marker.write_bytes(original)
+
+    def test_recovery_prompt_waits_for_continue(self):
+        self.args.trace = True
+        self.args.audio = "both"
+        self.args.layout = "rows"
+        start = b"launchiine trace v1\nboot\nrecovery\naudio-off\nprocess-init\nwindow-init\n"
+        prompt = start + b"view-init\nrecovery-prompt\nfirst-frame\n"
+        for manual in (False, True):
+            with self.subTest(manual=manual), redirect_stdout(io.StringIO()):
+                self.args.manual, self.args.recovery = manual, not manual
+                self.args.before_continue = True
+                self.args.root = self.root.parent / ("manual-prompt" if manual else "auto-prompt")
+                cemu.prepare(self.args)
+                profile = self.args.root / "portable"
+                prefs = profile / "sdcard/wiiu/launchiine"
+                trace = prefs / "boot-trace.txt"
+                log = profile / "log.txt"
+                line = cemu.MANUAL_LOG if manual else cemu.RECOVERY_LOG
+                full = self.log.read_text().replace("Theme: midnight\nLast title: 00050000FA000003",
+                                                    line + "\nMenu layout: classic")
+                idle = "".join(row for row in full.splitlines(keepends=True)
+                               if not row.startswith(("Menu first details", "Menu first successful", "Details ready:",
+                                                      "MCP_TitleList:", "Scan ")))
+                log.write_text(idle)
+                trace.write_bytes(prompt)
+                cemu.verify(self.args)
+                for bad in (start, start + b"first-frame\nrecovery-prompt\n", prompt + b"library-start\n",
+                            prompt + b"library-scan\n", prompt + b"library-details\n",
+                            prompt + b"usb-no-games\n", prompt + b"usb-games-listed\n",
+                            prompt + b"usb-count-dropped\n", prompt + b"title-scan-failed\n",
+                            prompt + b"startup-complete\n", prompt + b"user-tile\n", prompt + b"audio-setup\n"):
+                    trace.write_bytes(bad)
+                    with self.assertRaisesRegex(ValueError, "startup trace"):
+                        cemu.verify(self.args)
+                trace.write_bytes(prompt)
+                for message in ("MCP_TitleList: 4 titles total", "Scan 1 at 1 ms: failed=1", "Details ready: 3 titles"):
+                    log.write_text(idle + message)
+                    with self.assertRaisesRegex(ValueError, "before Continue"):
+                        cemu.verify(self.args)
+                log.write_text(idle)
+                for name in ("names.txt", "icons.bin"):
+                    (prefs / name).touch()
+                    with self.assertRaisesRegex(ValueError, "before Continue"):
+                        cemu.verify(self.args)
+                    (prefs / name).unlink()
+                if not manual:
+                    self.check_pending_markers(prefs)
+                # The same fixture is checked again once the user accepts the prompt.
+                self.args.before_continue = False
+                log.write_text(full)
+                for name in ("icons.bin", "names.txt"):
+                    (prefs / name).write_bytes((self.prefs / name).read_bytes())
+                complete = prompt + b"library-start\nlibrary-scan\nlibrary-details\n"
+                if not manual:
+                    complete += b"startup-complete\n"
+                    trace.write_bytes(complete)
+                    with self.assertRaisesRegex(ValueError, "startup markers"):
+                        cemu.verify(self.args)
+                    for n in (1, 2):
+                        (prefs / f"startup-{n}.pending").unlink()
+                for bad in (prompt, complete.replace(b"library-start\n", b""),
+                            complete.replace(b"first-frame\nlibrary-start", b"library-start\nfirst-frame"),
+                            complete.replace(b"library-start\nlibrary-scan", b"library-scan\nlibrary-start")):
+                    trace.write_bytes(bad)
+                    with self.assertRaisesRegex(ValueError, "startup trace"):
+                        cemu.verify(self.args)
+                trace.write_bytes(complete)
+                cemu.verify(self.args)
 
     def test_recovery_markers_and_saved_preferences(self):
         self.args.recovery = True
@@ -471,6 +563,22 @@ class EmulatorTest(unittest.TestCase):
             self.log.write_text(original.replace(off, bad))
             with self.assertRaises(ValueError):
                 cemu.verify(self.args)
+
+    def test_music_loop_evidence(self):
+        log = "\n".join(f"Music wrap={i} frames=694033 blocks={b} raw_step=-3017 joined_step=0 errors=0"
+                        for i, b in enumerate((172, 339, 511), 1))
+        with redirect_stdout(io.StringIO()):
+            cemu.check_music_loops(log, 3)
+        for old, new in (("wrap=2", "wrap=1"), ("339", "172"), ("172", "209"), ("511", "508"),
+                         ("694033", "694030"), ("-3017", "0"), ("joined_step=0", "joined_step=2"),
+                         ("errors=0", "errors=1"), ("blocks=", "??")):
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                cemu.check_music_loops(log.replace(old, new), 3)
+        with self.assertRaises(ValueError):
+            cemu.check_music_loops(log, 4)
+        self.log.write_text(self.log.read_text() + "\nMusic decoder stopped after a read or seek failure")
+        with self.assertRaisesRegex(ValueError, "music decoder"):
+            cemu.verify(self.args)
 
     def test_pinned_search_and_typeface(self):
         with redirect_stdout(io.StringIO()):

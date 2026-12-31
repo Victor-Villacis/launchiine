@@ -110,6 +110,18 @@ struct MainWindow {
         std::cerr << "Missing " << prefix << " in " << title << "\n";
         assert(false);
     }
+    void back() {
+        auto action = std::move(menu.back);
+        assert(action);
+        menu = {};
+        action();
+    }
+    void focus(size_t i) {
+        assert(menu.shelf && i < menu.shelf->total);
+        auto show = menu.shelf->reopen;
+        menu = {};
+        show(i);
+    }
 };
 void LibraryBrowser::stop() {}
 void LibraryBrowser::scopes() {}
@@ -124,6 +136,91 @@ void LibraryBrowser::message(const std::string &label, Action back) {
     window.openListMenu(label, std::move(m));
 }
 #include "menu/EmulatorBrowser.cpp"
+
+static void testShelves() {
+    MainWindow w;
+    Item vc{0x0005000011223344ULL, "Console", "WUP-N-FABC", "Console"};
+    w.gameList.rows = {&vc};
+    // Same key as the installed NES title. The file must remain a separate
+    // cartridge, even when a previous search left the live snapshot bound.
+    const std::string body =
+            "0005000011223344\tnes\tFile.nes\tExample\tSample\tPuzzle\t1993\t2\tFamily\tFCE Ultra GX\t7\n"
+            "0000000000000002\tnds\tTest.nds\tDS test\t\t\t\t\t\t\t7\n"
+            "0000000000000003\tn64\tTest.z64\t64 test\t\t\t\t\t\t\t7\n"
+            "0000000000000004\tarcade\tTest.zip\tArcade test\t\t\t\t\t\t\t7\n";
+    char header[48];
+    std::snprintf(header, sizeof(header), "LUE1\t4\t%08X\n", unsigned(crc32(0, reinterpret_cast<const Bytef *>(body.data()), body.size())));
+    FSUtils::fixture = header + body;
+    const std::string root = "fs:/vol/external01/fceugx/roms/";
+    std::filesystem::create_directories(root);
+    std::ofstream(root + "alpha.nes") << "fixture";
+    for (int i = 0; i < 8; ++i) std::ofstream(root + "Z" + std::to_string(i) + ".nes") << "fixture";
+    w.openEmulators(false);
+    assert(w.menu.detail == "13 SD files · 1 Virtual Console");
+    bool returned = false;
+    w.emulators->open(false, [&] { returned = true; });
+    assert(w.title == "Library   /   SD emulators" && w.menu.shelf && w.menu.shelf->total == 9);
+    assert(w.menu.label(0) == "NES" && w.menu.shelf->tiles[0].note == "10 files");
+    assert(w.menu.shelf->tiles[1].note == "Folder setup");
+    assert(w.menu.shelf->tiles[0].description=="FCE Ultra GX · sd:/fceugx/roms/");
+    for (size_t i = 0; i < w.menu.size(); ++i) {
+        const auto &tile = w.menu.shelf->tiles[i];
+        assert(tile.label == w.menu.label(i) && tile.kind == Shelf::Kind::Folder && !tile.liveId);
+    }
+    w.pick("Super NES");
+    assert(!w.menu.shelf && w.menu.detail == "sd:/snes9xgx/roms/");
+    w.pick("Homebrew Loader help");
+    w.back();
+    w.pick("Other systems");
+    assert(w.menu.shelf->focus == 1);
+    w.pick("Game Boy Advance");
+    w.back();
+    assert(w.menu.shelf->focus == 4);
+
+    w.pick("NES");
+    assert(w.title == "SD emulators   /   NES" && w.menu.shelf->total == 10 && w.menu.size() == ShelfLayout::PAGE);
+    assert(w.menu.label(0) == "alpha" && w.menu.label(1) == "Example");
+    for (size_t i = 0; i < w.menu.size(); ++i) {
+        const auto &tile = w.menu.shelf->tiles[i];
+        assert(tile.kind == Shelf::Kind::Cartridge && !tile.liveId && tile.label == w.menu.label(i));
+    }
+    w.pick("Example");
+    assert(!w.menu.shelf && w.menu.hint.find("FCE Ultra GX") != std::string::npos);
+    assert(w.menu.label(0) == "Game information");
+    w.pick("Location");
+    assert(w.title == "sd:/roms/nes/File.nes");
+    w.pick("Return");
+    w.back();
+    assert(w.menu.shelf->focus == 1);
+    w.focus(9);
+    w.pick("Z7");
+    w.pick("Game information");
+    assert(w.menu.hint == "File size matches inventory");
+    w.pick("Location");
+    assert(w.title == "sd:/fceugx/roms/Z7.nes");
+    w.pick("Return");
+    w.back();
+    assert(w.menu.shelf->focus == 9 && w.menu.label(w.menu.shelf->local()) == "Z7");
+    w.back();
+    assert(w.menu.shelf->focus == 0);
+    w.focus(8);
+    w.pick("Nintendo DS");
+    assert(w.menu.shelf->total == 1 && w.menu.label(0) == "DS test");
+    w.pick("DS test");
+    w.back();
+    w.back();
+    assert(w.menu.shelf->focus == 8);
+    w.back();
+    assert(returned && !w.installed && !w.requested && !w.pending);
+
+    // Picking the advanced library again must restore its own Back path.
+    w.openEmulators(false);
+    w.pick("Emulators & folders");
+    w.pick("NES");
+    w.back();
+    assert(!w.menu.shelf && w.title == "Emulators & folders");
+    std::cout << "Emulator shelves PASS for live title exclusion, file sorting, setup, paths and focus across pages\n";
+}
 
 int main() {
     MainWindow w;
@@ -250,4 +347,5 @@ int main() {
     w.pending();
     assert(w.requested == b.titleId && w.installed == vc.titleId);
     std::cout << "Emulator menu PASS for live VC, app preference order, cancel, changed files, stale apps, failed dispatch and confirmed handoff\n";
+    testShelves();
 }

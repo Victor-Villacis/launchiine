@@ -3,6 +3,7 @@
 #include "game/Folders.h"
 #include "game/Sounds.h"
 #include "gui/PageDots.h"
+#include "system/StartupHealth.h"
 #include <gui/GuiController.h>
 
 namespace {
@@ -24,9 +25,13 @@ void MainWindow::drawHints(CVideo *video) {
     visibleHints.tv             = gridOnTv;
     visibleHints.displayVersion = grid->getDisplayOrderVersion();
     if (grid->isSearching()) return drawSearchBar(video);
-    if (!grid->canShowHints() || !hints.available()) return;
     const auto &prefs = QuickSettings::get();
-    const int alpha   = hintTimer.alpha(prefs.hints, prefs.motion);
+    // Long notices use the full width of this same footer.
+    if (grid->searchNotice().empty() && QuickMenu::libraryVisible(prefs.layout, grid->getCurrentFolder(), StartupHealth::session().recovering())) {
+        visibleHints.library = hints.drawLibrary(video);
+    }
+    if (!grid->canShowHints() || !hints.available()) return;
+    const int alpha = hintTimer.alpha(prefs.hints, prefs.motion);
     if (!alpha) return;
     const auto id = grid->getSelectedGame();
     hints.draw(video, badgeWiiRemote, Folders::isFolder(id), alpha, lastWpadChannel);
@@ -43,6 +48,12 @@ bool MainWindow::handleGridTap(const GuiController &controller) {
             : (!controller.data.validPointer || controller.data.buttons_d != GuiTrigger::BUTTON_A)) return false;
     auto *grid   = activeGrid();
     const auto x = controller.data.x, y = controller.data.y;
+    if (visibleHints.library && HintTargets::libraryHit(x, y)) {
+        if (!visibleHints.currentGrid(gridOnTv, grid->getDisplayOrderVersion()) || grid->isSearching() || !grid->searchNotice().empty() ||
+            !QuickMenu::libraryVisible(QuickSettings::get().layout, grid->getCurrentFolder(), StartupHealth::session().recovering())) return false;
+        openGameFolders();
+        return true;
+    }
     if (PageDots::inBand(y)) {
         if (!visibleHints.currentGrid(gridOnTv, grid->getDisplayOrderVersion())) return false;
         const auto page = PageDots(grid->pageCount(), width).hit(x, y);

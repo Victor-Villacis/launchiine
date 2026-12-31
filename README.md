@@ -1,6 +1,6 @@
 # Launchiine for Wii U
 
-[![Build](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml/badge.svg?branch=fix%2Fforeground-and-frame-pacing)](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml) · [Beta branch builds](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml?query=branch%3Afix%2Fforeground-and-frame-pacing) · [Console test plan](docs/usb-startup.md) · [Development guide](docs/architecture.md)
+[![Build](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml/badge.svg)](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml) · [All branch builds](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml) · [Console test plan](docs/usb-startup.md) · [Development guide](docs/architecture.md)
 
 Launchiine replaces the Wii U Menu while [Aroma](https://aroma.foryour.cafe/) is running. Browse a large library on the GamePad or TV, search across folders, and see the selected game's cover and details on the other screen. Its own 15-icon pages let you browse past the original menu's 300-icon cutoff. Switching back leaves the original menu and its limit in place.
 
@@ -20,6 +20,8 @@ These design previews use sample icons and a fictional game. Launchiine displays
 See the [desktop beta guide](docs/desktop.md) for startup, account and return behavior. [System apps](docs/system-integration.md) explains native shortcuts, original-menu handoffs and the hardware checks for each one.
 
 **ZL → Library and layout → Dashboard and profiles** switches between **Classic**, **Rows** and **Covers**. Classic is the default. Rows gives Favorites, Recent and Library separate horizontal lists. Choose which comes first. In Rows, L/R and the side arrows move five places within the active collection. Page dots and **Jump to page** still use the full list in groups of 15. Covers shows cached posters with icon fallbacks. Use **Next** for more settings on long menus.
+
+**Browse by console.** On the Classic home grid, tap **Library** at the bottom left or flick the right stick down. The same full-screen folders appear on both displays. Choose **Virtual Console** for installed classics, or **SD emulators → NES** for one cartridge tile per SD game. **B** takes you back one level. Your original grid, icon order and folders stay in place. [How the folders work](docs/emulators.md#browse-game-folders).
 
 **Keep Classic and change the other screen.** Flick the right stick left or right for game details, a [living plaza or a cover gallery](docs/plaza.md). Flick up or choose **ZL → Library and layout → Change view** to save your choice. You can also put visitors behind the grid. Choose **Plaza setup** in the same menu for the original visitors, eight arcade heroes, both groups or [your own artwork](docs/plaza.md#choose-who-walks-around-the-plaza). Existing profiles keep the original visitors.
 
@@ -42,7 +44,7 @@ These GamePad captures use synthetic titles in Cemu. Start with the [ordered roa
 Use a Wii U that already boots a current Aroma setup, a writable SD card and a computer that can read the card for recovery. Use a 2024 or newer Aroma environment for its external storage and Quick Start support. The [Homebrew on Menu plugin](https://github.com/wiiu-env/homebrew_on_menu_plugin) supplies compatible `.wuhb` and `.rpx` apps from `sd:/wiiu/apps/`.
 
 1. Check that your USB games appear in the original menu. Keep the drive attached and powered. Fully shut down the console before handling the SD card.
-2. Match the commit to your test plan. The hardware beta is on [the integration branch](https://github.com/Victor-Villacis/launchiine/tree/fix/foreground-and-frame-pacing). For [50d5f7d](https://github.com/Victor-Villacis/launchiine/commit/50d5f7d031372ea3837ac72396f8b85509854672), use the [successful push build](https://github.com/Victor-Villacis/launchiine/actions/runs/52403189091) while the artifacts are available. Download and extract **both** files from the same successful run or use a verified matched beta package.
+2. Match the approved commit to a successful [Build run](https://github.com/Victor-Villacis/launchiine/actions/workflows/build.yml). Download and extract **both** files from that run or use a verified matching beta package. **Keep `50d5f7d` disabled.** A profile switch and a subsequent startup froze on that revision. Review [recovery](docs/recovery.md) before testing an updated build.
 3. Inspect the destinations below. Preserve any existing menu and helper on the computer first. If you find `men.rpx.launchiine-off`, `wiiu/launchiine/restore-men.txt` or `wiiu/launchiine/safe-mode.txt`, stop and check [recovery](#return-to-the-original-menu) before replacing anything.
 4. Leave `sd:/wiiu/launchiine/` in place to retain your preferences and caches. Copy the helper first and the menu last. Compare both copies against the source files by SHA-256. If either differs, restore the previous pair or remove both test files before booting.
 5. Safely eject the card, insert it in the console and start Aroma as usual. Launchiine should open in place of the original menu.
@@ -60,7 +62,7 @@ A menu build can run by itself. These files have separate jobs and can be prepar
 
 | Files | First check |
 | --- | --- |
-| [`library-v1.tsv`](#offline-library) | Open **ZR → Console library**. Compare a known installed title in **Installed games & apps**, an indexed package in **SD installers** and a different edition in **All Games**. The installer list reflects the last export. |
+| [`library-v1.tsv`](#offline-library) | Use **Library** for game tiles. For text search, the full offline catalog and the separate SD installer list, open **ZR → Console library**. Compare a known installed title in **Installed games & apps**, an indexed package in **SD installers** and a different edition in **All Games**. The installer list reflects the last export. |
 | [`folders.txt` and `quick-settings.txt`](#fast-startup-and-shared-folders) | Check shared folders after the USB scan. Verify fast startup in **ZR → Menu preferences**. |
 | [`gamedb8.txt` and `covers/*.lcv`](#covers-and-offline-use) | Select a game with known artwork and check the companion screen. A missing image can fall back to the icon. |
 
@@ -103,6 +105,7 @@ The table gives Wii U button names. The hint strip follows the last controller u
 
 | Action | GamePad, Wii U Pro or Classic Controller | Wii Remote |
 | --- | --- | --- |
+| Open game folders | Right stick down or tap Library on the Classic home grid | On the TV grid, point at Library and press A |
 | Select | D-pad, left stick or GamePad touch | D-pad, Nunchuk stick or TV pointer |
 | Start game or open folder | A or tap the selected icon | A |
 | Back, leave search or cancel | B or the folder back tab | B |
@@ -115,6 +118,8 @@ The table gives Wii U button names. The hint strip follows the last controller u
 | Refine an active search | ZR or tap Refine | Point at Refine on the TV and press A |
 | User picker | − or tap the Mii | B on the main grid → Users. Confirm a different user on the original Wii U Menu. |
 | System HOME Menu | HOME | HOME |
+
+**Returning to the menu.** Release held buttons and lift your finger when you return from HOME or reconnect a controller. HOME and SYNC take priority over menu actions. A Remote that disconnected or lost its pointer must select a tile again. If two players press buttons together, only one new action can reach the menu in that frame. On the software keyboard, Cancel wins over simultaneous OK.
 
 Press **Right** from any last-column tile to enter the next page on the same row. On a short final page, use the closest available row. Press **Left** at the first column to cross back.
 
@@ -143,7 +148,7 @@ Open **Quick menu → Menu preferences**. Settings belong to the selected shared
 | Setting | Behavior |
 | --- | --- |
 | Button hints | **Auto** shows shortcuts for about four seconds after input at 60 fps. Press again in preferences to cycle through **Always**, **Off** and **Auto**. The row follows the active grid and the last controller. Tap a visible action on the GamePad or point and press A on the TV. Tapping **Pages** opens the page chooser. |
-| Menu music and Sound effects | Toggle the background loop and launcher feedback independently. Both default to on and affect only Launchiine. Starting with both off skips audio initialization. Turning either back on loads it on demand. |
+| Menu music and Sound effects | Toggle the background loop and launcher feedback independently. A repeat skips the duplicate sound until that effect has fully stopped, including while it is queued. The input still works. Both default to on and affect only Launchiine. Starting with both off skips audio initialization. Turning either back on loads it on demand. |
 | Fast startup (next boot) | Optional. Skip the initial grid fade, prioritize visible game icons and start enabled audio after the grid appears. The optional homebrew splash also follows this preference. |
 | Grid animation | Turn off to snap between pages, switch folder colors instantly and stop background particles and plaza motion. This also skips the optional homebrew splash and its two image reads. Installed games already go straight to their launch checks. Theme previews and system animations are unchanged. |
 | Recent launches | **Clear recent launches** empties the list. Turning it off clears the list and stops recording new entries. Both ask for confirmation. Last selection for startup, system activity and favorites remain separate. |
@@ -234,6 +239,8 @@ These two Cemu captures show the same selection on both screens in a 315-title t
 
 **Switching games.** For the same game, use [HOME and Resume](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1539) where available. For a different game, save first, close the current software through HOME, then choose **ZR → Previous game → Start** or **ZR → Recent launches** in Launchiine. If a pinned search is active choose **ZR → Quick menu** first. A launch starts a fresh session. The launcher cannot preserve the running state of multiple games or shorten the console's own close sequence.
 
+**If a switch is interrupted.** Returning during a homebrew splash cancels the pending start. Choose the app again. Both screens hide the previous library during an account check. If you see **Check Wii U user**, use **Retry user check** or **Original Wii U Menu**. Switch users in Nintendo’s menu. If an already stopped launcher regains control, it offers **Keep waiting** and **Restart menu**. A restart requests a fresh menu without retrying the game. See [recovery and trace events](docs/recovery.md).
+
 **Starting from power off.** If [GamePad Quick Start](https://www.nintendo.com/en-gb/Support/Legacy-system/Quick-Start-screen-890388.html) is already enabled, GamePad power can start a recent game directly. Use the console power button when you want the launcher. [Aroma AutobootModule](https://github.com/wiiu-env/AutobootModule#usage) supports the GamePad Quick Start screen.
 
 **Orange power light.** The [standby indicator](https://en-americas-support.nintendo.com/app/answers/detail/a_id/1336/~/standby-functions-overview) means the powered-off console is doing background work and can still power USB storage. Leave the drive connected. Save before closing software or powering off. Only **HOME → Resume** can continue a suspended, still-open game where supported.
@@ -264,13 +271,17 @@ Open **ZL → Library and layout → Diagnostics**. Each view is a snapshot. Cho
 
 The log records the first frame, interactive grid, first successful scan and first applied details batch separately, in milliseconds since menu startup. On foreground return the log measures the first redrawn frame from reacquiring the foreground, excluding the time in another application. See [menu and game lifecycle checks](docs/cemu.md#measure-frame-pacing-and-foreground-returns) for the difference between an applet return, a new menu process and a hardware power cycle. Later USB batches can still add games. **Details ready** reports the number of textures created and their input bytes. A successful scan alone can precede the artwork by many frames.
 
-If titles are missing, compare the final scan with the original menu. The first record for each title ID stays on the grid for the session. Cached files cannot create installed titles. The loader reads the system’s list of titles from already connected drives. It cannot mount a drive or handle hot removal. Power off before checking cables. **Never format a drive containing your library.**
+If **USB media error** appears, pause the test and follow the [USB recovery steps](docs/recovery.md#repeated-usb-disconnection). For the rest of the session, the launcher skips background USB name and icon reads and the dashboard skips the USB space check. Cached icons may remain visible.
+
+If titles are missing, compare the final scan with the original menu. The first record for each title ID stays on the grid for the session. An icon can remain visible after the drive stops responding. If a title scan fails, or no longer lists a USB title at the same path, the worker skips new name and icon reads for that entry until a later successful scan confirms the original path. This cannot interrupt a read already in progress. Cached files cannot create installed titles. The loader reads the system’s list of titles from already connected drives. It cannot mount a drive or handle hot removal. Power off before checking cables. **Never format a drive containing your library.**
 
 ## Return to the original menu
 
-After two incomplete starts, Launchiine tries a quiet Classic menu and offers a return to the original menu. A [manual safe-mode marker](docs/recovery.md) can request that same screen before preferences load. A valid previous quick-settings revision can recover an interrupted save. A damaged primary is kept read-only.
+After two incomplete starts, Launchiine opens a quiet recovery prompt. **Continue with active user** starts library discovery in Classic view. **B** stays at the prompt. **Original Wii U Menu** requests a one-time return without starting Launchiine’s game scan. The Wii U and its other services still have access to connected storage. A [manual safe-mode marker](docs/recovery.md) can request that same screen before preferences load. A valid previous quick-settings revision can recover an interrupted save. A damaged primary is kept read-only.
 
 **For one start**, choose **ZL → Original Wii U Menu**. Launchiine saves a marker and temporarily renames its own menu to `men.rpx.launchiine-off`. The helper puts it back after the original menu starts.
+
+**Wii Menu** is the separate Wii environment. Use **ZL → System apps → Wii Menu and channels** for the guide and have a Wii Remote available. If the original-menu shortcut reports a missing helper, duplicate menus or a pending restore, resolve that first with the console fully powered off. Avoid removing a marker or menu just to clear an error.
 
 For an older version, [prepare a matched rollback pair offline](docs/rollback.md) on the computer from a known working ZIP and its trusted SHA-256. The tool writes a receipt after both files pass verification.
 
@@ -295,6 +306,8 @@ All paths in this table are relative to `sd:/wiiu/launchiine/`. Keep personal se
 | Custom font in Automatic | `font.ttf`, `font.otf` or `font.ttc`, checked in that order. Use a font up to 32 MiB with Latin letters, digits and the characters in your game names. Invalid fonts fall back to the built-in font. |
 | Menu music | `music.ogg`, `music.mp3` or `music.wav`, up to 5 MiB |
 | Sound effects | Files under `sounds/` named `select`, `page`, `open`, `folder`, `back`, `launch`, `menu` or `error`, up to 2 MiB each. Prefer MP3 or Ogg. WAV and very short clips may play only once. |
+
+The built-in music keeps its original file, pitch and 15.74-second period. On each repeat, Launchiine eases from the final sample into the first 3 ms of the loop during playback. The first play and custom music files skip this treatment. See [how to verify the loop in Cemu](docs/cemu.md#verify-music-loops).
 
 ## Build and test
 

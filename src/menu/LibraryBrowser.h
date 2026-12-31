@@ -1,4 +1,5 @@
 #pragma once
+#include "game/GameSources.h"
 #include "game/LibraryWorker.h"
 #include "game/OfflineLibrary.h"
 #include "game/Wishlist.h"
@@ -13,9 +14,14 @@ class LibraryBrowser {
 public:
     explicit LibraryBrowser(MainWindow &parent) : window(parent) {}
     ~LibraryBrowser() { stop(); }
-    void open(std::string text);
+    void open(std::string text, bool browse = false, size_t focus = 0);
     void poll();
     void stop();
+    void cancelView() {
+        cancelScan.store(true, std::memory_order_relaxed);
+        finished = {};
+        cover.clear();
+    }
     bool needsReset() const { return failed; }
 
 private:
@@ -28,6 +34,8 @@ private:
     using Facet  = OfflineLibrary::Facet;
     using Action = std::function<void()>;
     void run(const std::string &label, Action job, Action done, bool saving = false);
+    void folders(size_t focus);
+    void installed(size_t slot, size_t focus = 0);
     void scopes();
     void select(Scope scope, bool wishlistOnly = false);
     void search();
@@ -46,6 +54,7 @@ private:
     void edit(size_t position);
     MainWindow &window;
     OfflineLibrary::Index index;
+    GameSources::Library groups;
     OfflineLibrary::Query query;
     Wishlist::Store wishlist;
     std::vector<uint32_t> matches;

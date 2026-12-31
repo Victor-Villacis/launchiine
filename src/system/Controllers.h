@@ -43,6 +43,7 @@ namespace Controllers {
     // Only refresh for a user-requested snapshot. Activation reuses cached data.
     void refresh();
     void activate(int channel);
+    bool gamePadDisconnected();
     void observeCharging(int channel, bool value);
     void disconnect(int channel);
 } // namespace Controllers

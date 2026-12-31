@@ -1,6 +1,7 @@
 #include "game/SearchTags.h"
 #include "gui/GamePicker.h"
 #include "system/BootTrace.h"
+#include "system/UsbTrace.h"
 #include "system/LauncherUpdate.h"
 #include "system/StartupHealth.h"
 #include "menu/MenuActions.h"
@@ -27,6 +28,40 @@ static std::string get(const std::string &path) {
     std::ifstream file(path, std::ios::binary);
     assert(file);
     return {std::istreambuf_iterator<char>(file), {}};
+}
+
+static void usbTrace(const std::string &root) {
+    assert(FileIO::ensureDirectory(root));
+    put(root + "/diagnostics.txt", "launchiine diagnostics v1\n");
+    BootTrace::Trace trace(root);
+    trace.begin();
+    UsbTrace recorder;
+    UsbStatus status;
+    recorder.observe(status, trace);
+    const auto scan = [&](size_t count, UsbStatus::Error error = UsbStatus::Error::None) {
+        ++status.scans;
+        status.latestGames = count;
+        status.error = error;
+        recorder.observe(status, trace);
+        recorder.observe(status, trace);
+    };
+    scan(0);
+    scan(174);
+    scan(174);
+    scan(164);
+    scan(164, UsbStatus::Error::List);
+    scan(164, UsbStatus::Error::Open);
+    scan(164);
+    scan(0);
+    scan(0);
+    scan(174);
+    status.mediaError = true;
+    recorder.observe(status, trace);
+    recorder.observe(status, trace);
+    assert(status.summary() == "USB media error");
+    assert(status.scanDetails() == "Power off before checking USB");
+    assert(get(root + "/boot-trace.txt") == "launchiine trace v1\nboot\nusb-no-games\nusb-games-listed\nusb-count-dropped\n"
+                                            "title-scan-failed\nusb-games-listed\nusb-no-games\nusb-games-listed\nusb-media-error\n");
 }
 
 static void trace(const std::string &root) {
@@ -351,6 +386,7 @@ int main(int argc, char **argv) {
     assert(argc == 2);
     boot(std::string(argv[1]) + "/startup");
     trace(std::string(argv[1]) + "/trace");
+    usbTrace(std::string(argv[1]) + "/usb");
     update(std::string(argv[1]) + "/staged");
     search();
     pairedUpdateDialog();

@@ -24,6 +24,7 @@
 #include "QuickMenu.h"
 #include "ScreenElements.h"
 #include "ScreenPreference.h"
+#include "SplashTransition.h"
 #include "TitleCatalog.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
@@ -39,13 +40,16 @@
 #include "utils/FrameMetrics.h"
 #include <future>
 #include <gui/Gui.h>
+#include <gui/GuiTrigger.h>
 #include <memory>
 #include <vector>
 
 class CVideo;
+class GameSplashScreen;
 class LibraryBrowser;
 class EmulatorBrowser;
 class PlazaView;
+class WPadInput;
 
 class MainWindow : public sigslot::has_slots<> {
 public:
@@ -107,6 +111,13 @@ public:
 
     void process(CVideo *video);
     void releaseVideo();
+    void resumeVideo();
+    void cancelInput(int channel = 0);
+    void observeWireless(WPadInput &pad);
+    void systemInput() {
+        cancelInput();
+        finishSplash(true);
+    }
     void recordInterval(uint64_t us) {
         frameIntervals.record(us > UINT32_MAX ? UINT32_MAX : static_cast<uint32_t>(us));
     }
@@ -123,10 +134,11 @@ public:
     uint32_t uploadedIcons() const { return gameList.uploadedIcons(); }
     size_t deferredIcons() const { return gameList.deferredIcons(); }
     size_t readyTitles() const { return gameList.readyTitleCount(); }
+    UsbStatus libraryStatus() const { return gameList.usbStatus(); }
     bool hasScannedLibrary() const { return gameList.usbStatus().successfulScans != 0; }
 
     bool isInputBlocked() const {
-        return launchInProgress || inputCooldown > 0;
+        return (launchInProgress && !(handoffReturned && listMenu)) || (userCheckPending && !listMenu && !accountFrame) || inputCooldown > 0;
     }
 
 private:
@@ -134,17 +146,22 @@ private:
     friend class CemuStress;
 #endif
     void SetupMainView(void);
+    bool hidesSession() const { return userCheckPending || handoffReturned; }
+    void drawContent(CVideo *video, bool onTv);
     void openViewSwitcher(MenuActions::Action back);
     void openPlazaSetup(MenuActions::Action back, bool focusScene = false);
     void openPlazaScene(MenuActions::Action back);
 
     void OnOpenEffectFinish(GuiElement *element);
+    void retireSplash(GuiElement *element);
 
-    void OnCloseEffectFinish(GuiElement *element);
+    SplashTransition<GameSplashScreen> splash;
 
     void showNotice(const std::string &message);
     void dispatch(const TitleLauncher::Plan &plan, std::optional<WiiDisplay::Option> display = {}, MenuActions::Action fail = {});
     void launchFailure(uint64_t id, TitleLauncher::Result result);
+
+    void startTitleLoader(uint64_t last);
 
     //! stop the background title loader and wait for it, must happen before we leave the foreground for good
     void stopTitleLoader();
@@ -153,7 +170,8 @@ private:
 
     static void saveLastTitle(uint64_t titleId);
 
-    void OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo *info, bool launchGame);
+    void finishSplash(bool interrupted);
+    void verifyResumeIdentity(Accounts::Identity active);
 
     void OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t titleId);
     //! Wii games: ask for the display option first, like the Wii U Menu
@@ -270,10 +288,15 @@ private:
 
     //! starts the original Wii U Menu once (needs the launchiine helper plugin to come back)
     void openOriginalMenu();
+    void interruptedHandoff();
     std::string requestOriginalMenu();
 
     void search();
     void openUniversal();
+    void openGameFolders();
+    void moveShelf(ShelfLayout::Move direction);
+    void updateShelf(GuiController *controller, bool newTouch);
+    std::optional<Shelf::Images> shelfImages;
     friend class LibraryBrowser;
     friend class EmulatorBrowser;
     void openEmulators(bool fromSearch);
@@ -292,6 +315,7 @@ private:
 
     int32_t width, height;
     Accounts::Identity sessionUser;
+    bool userCheckPending = false;
     std::vector<GuiElement *> drcElements;
     std::vector<GuiElement *> tvElements;
 
@@ -359,6 +383,7 @@ private:
     GuiTrigger swapTouchTrigger{GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH};
     ScreenElements::Children<GuiElement, GuiImageData, Resources> children;
     bool launchInProgress  = false;
+    bool handoffReturned   = false;
     uint32_t inputCooldown = 0;
 };
 

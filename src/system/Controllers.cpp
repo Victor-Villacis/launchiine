@@ -138,7 +138,16 @@ namespace Controllers {
             device          = {};
             const auto chan = static_cast<WPADChan>(channel);
             WPADExtensionType type;
-            if (WPADProbe(chan, &type) != 0) return;
+            if (WPADProbe(chan, &type) != 0) {
+                charging[channel] = false;
+                return;
+            }
+            if (type != WPAD_EXT_PRO_CONTROLLER) charging[channel] = false;
+            // Unsupported extensions cannot send menu actions. Advertising
+            // them as a Wii Remote would incorrectly satisfy a game profile.
+            const bool classic = type == WPAD_EXT_CLASSIC || type == WPAD_EXT_MPLUS_CLASSIC;
+            const bool nunchuk = type == WPAD_EXT_NUNCHUK || type == WPAD_EXT_MPLUS_NUNCHUK;
+            if (type != WPAD_EXT_PRO_CONTROLLER && !classic && !nunchuk && type != WPAD_EXT_CORE && type != WPAD_EXT_MPLUS) return;
             device.connected = true;
             const auto level = WPADGetBatteryLevel(chan);
             device.battery   = level <= 4 ? "Battery " + std::to_string(level) + "/4" : "Battery unknown";
@@ -148,11 +157,11 @@ namespace Controllers {
                 if (session) session->inspect(channel, device);
                 else
                     Session().inspect(channel, device);
-            } else if (type == WPAD_EXT_CLASSIC || type == WPAD_EXT_MPLUS_CLASSIC) {
+            } else if (classic) {
                 device.name = "Classic Controller";
             } else {
                 device.remote = true;
-                device.name   = (type == WPAD_EXT_NUNCHUK || type == WPAD_EXT_MPLUS_NUNCHUK) ? "Wii Remote + Nunchuk" : "Wii Remote";
+                device.name   = nunchuk ? "Wii Remote + Nunchuk" : "Wii Remote";
                 device.labels = {"A", "B", "1", "2", "B", "-", "-", "-", "+", "-"};
             }
         }
@@ -176,6 +185,12 @@ namespace Controllers {
     void activate(int channel) {
         if (channel == -1) gamePad();
         if (channel >= 0 && channel < 4 && !pads[channel + 1].connected) wireless(channel, nullptr);
+    }
+
+    bool gamePadDisconnected() {
+        // The VPADRead wrapper clears this on an explicit invalid-controller
+        // report. A transient no-samples result preserves the previous value.
+        return battery.load(std::memory_order_relaxed) < 0;
     }
 
     void observeCharging(int channel, bool value) {

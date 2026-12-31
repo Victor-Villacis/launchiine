@@ -62,13 +62,13 @@ namespace ProfileHandoff {
         return menu;
     }
 
-    inline MenuActions recovery(bool manual, const std::string &error, MenuActions::Action original) {
+    inline MenuActions recovery(bool manual, const std::string &error, MenuActions::Action resume, MenuActions::Action original, MenuActions::Action retry) {
         MenuActions menu;
         menu.detail = error.empty() ? (manual ? "Safe mode requested on SD" : "Two starts did not finish") : error;
-        menu.hint   = "Classic view · audio off · settings preserved";
-        // Dismissing the dialog alone is sufficient. Do not re-enter the
-        // account service from a failed handoff or a recovery startup.
-        menu.add("Continue with active user", [] {});
+        menu.hint   = "Audio off · Continue to scan games";
+        // Back must neither start discovery nor reveal an empty grid.
+        menu.back = std::move(retry);
+        menu.add("Continue with active user", std::move(resume));
         menu.add("Original Wii U Menu", std::move(original));
         return menu;
     }

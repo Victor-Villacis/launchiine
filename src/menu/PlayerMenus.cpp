@@ -146,14 +146,18 @@ void MainWindow::openSystemDashboard() {
     menu.add("Controller Center", [this] { openControllerCenter(); });
     menu.add("Play activity", [this] { openStatistics(); });
     menu.add("Storage and free space", [this] {
-        const auto status  = gameList.usbStatus();
-        const bool mounted = !status.scanFailed() && status.volume == UsbStatus::Volume::Mount;
-        const auto space   = DashboardStatus::freeSpace(status);
+        const auto status = gameList.usbStatus();
+        const auto space  = DashboardStatus::freeSpace(status);
         MenuActions storage;
-        storage.back   = [this] { openSystemDashboard(); };
-        storage.detail = mounted ? "USB   ·   " + DashboardStatus::format(space.usb) : status.scanFailed() ? "USB scan failed"
-                                                                                                           : status.volumeLabel();
-        storage.hint   = "Console " + DashboardStatus::format(space.console) + "   ·   SD " + DashboardStatus::format(space.sd);
+        storage.back = [this] { openSystemDashboard(); };
+        if (status.mediaError) storage.detail = status.summary();
+        else if (status.scanFailed())
+            storage.detail = "USB scan failed";
+        else if (status.canQuerySpace())
+            storage.detail = "USB   ·   " + DashboardStatus::format(space.usb);
+        else
+            storage.detail = status.volumeLabel();
+        storage.hint = "Console " + DashboardStatus::format(space.console) + "   ·   SD " + DashboardStatus::format(space.sd);
         storage.add("USB scan details", [this] { openUsbStatus([this] { openSystemDashboard(); }); });
         storage.add("System dashboard", storage.back);
         openListMenu("Available space", std::move(storage));

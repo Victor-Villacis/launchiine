@@ -16,6 +16,8 @@ namespace BootTrace {
     public:
         explicit Trace(const std::string &root) : marker(root + "/diagnostics.txt"), log(root + "/boot-trace.txt") {}
 
+        bool requestedForSession() const { return enabled; }
+
         void begin() {
             enabled = false;
             if (!requested()) return;

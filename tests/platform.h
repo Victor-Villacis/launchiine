@@ -119,6 +119,9 @@ struct Scenario {
 namespace sim {
     inline Cache files;
     inline Bytes customIcon;
+    enum class IconFault { None, Missing, Malformed, Media };
+    inline std::function<IconFault(const char *)> iconFault;
+    inline const char *usbDevice = "usb01";
     inline int64_t ms = 0;
     inline std::function<Scenario()> active;
     inline std::function<void()> step;
@@ -188,7 +191,7 @@ inline int MCP_TitleList(int handle, uint32_t *out, MCPTitleListType *titles, ui
         t                  = {};
         t.titleId          = id;
         t.appType          = type;
-        const char *device = usb ? "usb01" : "mlc01";
+        const char *device = usb ? sim::usbDevice : "mlc01";
         std::snprintf(t.indexedDevice, sizeof(t.indexedDevice), "%s", device);
         std::snprintf(t.path, sizeof(t.path), "/vol/storage_%s/usr/title/%08x/%08x", device, (unsigned) (id >> 32), (unsigned) id);
     };
@@ -220,6 +223,7 @@ extern "C" inline int32_t ACPGetTitleMetaXmlByDevice(uint32_t h, uint32_t l, ACP
     return ACPGetTitleMetaXml((uint64_t(h) << 32) | l, m);
 }
 inline bool sanitizeTga(const uint8_t *p, uint32_t n, Bytes &out) {
+    if (n < 18) return false; // truncated TGA header
     out.assign(p, p + n);
     return true;
 }
@@ -257,11 +261,21 @@ namespace FSUtils {
         sim::writes.emplace_back(path, n);
         return int(n);
     }
-    inline bool LoadFileRawFS(const char *path, Bytes &out) {
+    inline bool LoadFileRawFS(const char *path, Bytes &out, bool *mediaFailure = nullptr) {
         assert(std::strstr(path, "/meta/iconTex.tga"));
+        if (mediaFailure) *mediaFailure = false;
         ++sim::icons;
         sim::advance(32);
         if (sim::ms < sim::filesAvailableAt) return false;
+        if (sim::iconFault) {
+            const auto fault = sim::iconFault(path);
+            if (fault == sim::IconFault::Media && mediaFailure) *mediaFailure = true;
+            if (fault == sim::IconFault::Media || fault == sim::IconFault::Missing) return false;
+            if (fault == sim::IconFault::Malformed) {
+                out.assign(8, 0);
+                return true;
+            }
+        }
         if (!sim::customIcon.empty()) {
             out = sim::customIcon;
             return true;

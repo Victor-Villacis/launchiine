@@ -453,6 +453,147 @@ namespace {
         check(list.size() == 9 && loadNameCache().size() == 9 && loadIconCache().size() == 9, "late empty list evicted live entries");
     }
 
+    // Interrupt a batch at 2s. The grid must keep previously discovered IDs
+    // and cached icons, but no new reads may target a missing USB path. A
+    // partial title list and the same IDs on usb02 do not revive usb01.
+    void verifyUsbMetadataReads() {
+        files.clear();
+        for (bool warm : {false, true}) {
+            ms = counts = lists = acps = icons = 0;
+            scanLog.clear();
+            writes.clear();
+            active = [] {
+                usbDevice = counts == 4 ? "usb02" : "usb01";
+                return counts == 3 ? Scenario{9, 9, 0} : Scenario{24, 24, 0};
+            };
+            GameList loader;
+            std::map<unsigned, int> namesRead, iconsRead;
+            int previousNames = 0, previousIcons = 0;
+            step = [&] {
+                if (counts == 2 && lists == 1) badList = 1;
+                loader.pollEvents();
+                const auto status = loader.usbStatus();
+                namesRead[status.scans] += acps - previousNames;
+                iconsRead[status.scans] += icons - previousIcons;
+                previousNames = acps;
+                previousIcons = icons;
+                if (status.scans >= 2 && status.scans <= 4) {
+                    check(loader.size() == 24, "USB interruption evicted menu tiles");
+                    if (warm) check(GuiImageData::live == 24, "cached USB icons lost");
+                    else check(loader.readyTitleCount() < 24, "initial details marker overtook deferred USB reads");
+                }
+            };
+            check(loader.load() == 24, "missing titles after USB revalidation");
+            step = {};
+            active = {};
+            loader.pollEvents();
+            check(namesRead[1] > 7 && namesRead[1] < 24, "fixture did not interrupt USB reads");
+            check(namesRead[2] == 0 && iconsRead[2] == (warm ? 7 : 0), "failed MCP scan accessed USB metadata or blocked internal refresh");
+            check(namesRead[3] == 0 && iconsRead[3] == (warm ? 2 : 0), "partial snapshot read a missing USB title");
+            check(namesRead[4] == 0 && iconsRead[4] == 0, "remapped USB title accessed its stale path");
+            check(namesRead[5] > 0 && iconsRead[5] > 0, "restored USB scan did not resume pending reads");
+            check(acps == 24 && icons == 24 && GuiImageData::live == 24, "USB recovery lost or duplicated metadata reads");
+            check(loader.readyTitleCount() == 24, "USB recovery never published initial details");
+            check(loader.usbStatus().scans == 11 && badList == 0 && !opens, "unexpected retries or leaked handle");
+            if (warm) check(writes.empty(), "temporary USB loss rewrote warm caches");
+        }
+        puts("USB metadata PASS: failed scan, partial list, changed path, reconnect and cached tiles");
+    }
+
+    // MCP keeps reporting a healthy mount and all 174 USB games, even after
+    // the filesystem signals a media error. Fail just one read so any retry
+    // would succeed and hide the problem if we only checked the final grid.
+    void verifyUsbMediaFailure() {
+        devices.resize(1);
+        std::strcpy(devices[0].type, "usb");
+        std::strcpy(devices[0].path, "/vol/storage_usb01");
+        active = [] { return Scenario{181, 181, 0}; };
+        auto boot = [](bool warm, bool media) {
+            ms = counts = lists = acps = icons = 0;
+            scanLog.clear();
+            writes.clear();
+            if (!warm) files.clear();
+            GameList loader;
+            // Queue all seven internal titles after the fault on a cold start.
+            std::vector<uint64_t> order;
+            for (int i = 0; i < 181; ++i) order.push_back(gameId((i + 7) % 181));
+            loader.setDisplayOrder(order);
+            int usbIcons = 0, namesAfterFault = 0;
+            iconFault = [&](const char *path) {
+                if (std::strstr(path, "/vol/storage_usb")) {
+                    if (++usbIcons == 6) return media ? IconFault::Media : IconFault::Missing;
+                    if (!media && usbIcons == 7) return IconFault::Malformed;
+                }
+                return IconFault::None;
+            };
+            customizeMetadata = [&](ACPMetaXml &meta) {
+                if (media && usbIcons >= 6 && meta.title_id >= gameId(7)) ++namesAfterFault;
+            };
+            int64_t readyAt = -1;
+            step = [&] {
+                loader.pollEvents();
+                if (readyAt < 0 && loader.readyTitleCount() == 181) readyAt = ms;
+            };
+            check(loader.load() == 181, "media error changed title membership");
+            step = {};
+            iconFault = {};
+            customizeMetadata = {};
+            const auto status = loader.usbStatus();
+            check(status.successfulScans == 11 && status.latestGames == 174 && !opens, "MCP fixture lost USB games");
+            check(status.mediaError == media, "incorrect USB media error status");
+            if (media) {
+                check(usbIcons == 6 && !namesAfterFault, "USB reads after media error: icons=" +
+                      std::to_string(usbIcons - 6) + " names=" + std::to_string(namesAfterFault));
+                check(readyAt >= 0 && readyAt < 8000, "placeholders waited for the final scan");
+            } else {
+                check(usbIcons >= 174, "ordinary icon error or previous session blocked USB reads");
+            }
+            for (auto *item : loader.snapshot()) {
+                if (!media || warm || !isUsbTitle(*item)) {
+                    check(item->imageData && item->name == gameName(item->titleId), "lost usable metadata");
+                }
+            }
+            check(GuiImageData::live == (media && !warm ? 12 : 181), "incorrect placeholder count");
+            if (warm) check(writes.empty(), "USB error rewrote valid caches");
+        };
+        for (bool warm : {false, true}) {
+            boot(warm, true);
+            boot(warm, false); // a new session recovers and seeds the warm cache
+        }
+        // Leave games deferred after a partial scan. A media error on a
+        // still-listed game should release the whole batch without waiting
+        // for the deferred paths to return at the end of discovery.
+        ms = counts = lists = acps = icons = 0;
+        scanLog.clear();
+        files.clear();
+        writes.clear();
+        active = [] { return counts == 1 ? Scenario{24, 24, 0} : Scenario{9, 9, 0}; };
+        GameList partial;
+        std::vector<uint64_t> order;
+        for (int i = 0; i < 24; ++i) order.push_back(gameId((i + 9) % 24));
+        partial.setDisplayOrder(order);
+        int failed = 0;
+        iconFault = [&](const char *path) {
+            if (counts > 1 && std::strstr(path, "/vol/storage_usb")) {
+                ++failed;
+                return IconFault::Media;
+            }
+            return IconFault::None;
+        };
+        int64_t readyAt = -1;
+        step = [&] {
+            partial.pollEvents();
+            if (readyAt < 0 && partial.readyTitleCount() == 24) readyAt = ms;
+        };
+        check(partial.load() == 24 && failed == 1, "unexpected partial-scan media reads");
+        check(readyAt >= 2000 && readyAt < 8000, "media error left older USB entries deferred");
+        step = {};
+        iconFault = {};
+        active = {};
+        devices.clear();
+        puts("USB media PASS: cold, warm, healthy and partial MCP, ordinary icon errors and session reset");
+    }
+
     size_t observed = 0;
     Result run(const Boot &b) {
         Result result;
@@ -602,6 +743,8 @@ int main() {
         verifyCacheBounds();
         verifyScanErrors();
         verifyUsbStatus();
+        verifyUsbMetadataReads();
+        verifyUsbMediaFailure();
         verify({"seed", fullLog, fullLog, 0});
         Boot warm{"warm-issue-4", shortLog, fullLog, 4000, -1, false, true};
         verify(warm);

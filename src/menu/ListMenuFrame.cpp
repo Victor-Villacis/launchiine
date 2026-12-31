@@ -5,7 +5,9 @@
 #include "resources/Resources.h"
 #include "utils/logger.h"
 #include <algorithm>
+#include <gui/GuiController.h>
 #include <gui/GuiImageData.h>
+#include <gui/GuiTrigger.h>
 
 namespace {
     //! layout units; the textures are 1.5x for 1080p
@@ -57,21 +59,19 @@ GuiImage *ListMenuFrame::Artwork::load(const std::string &name, int32_t width, i
     return image.get();
 }
 
-ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel)
-    : GuiFrame(w, h),
+ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, const MenuActions &menu, int32_t initialSelection, const ScreenElements::DialogImages<GuiImageData> &panel, const Shelf::Images *images)
+    : GuiFrame(w, h), silent(menu.silent),
       dim(w, h, rgba(40, 46, 52, 120)),
       panelTop(panel.top), panelMid(panel.middle), panelBottom(panel.bottom), selectImage(panel.selection),
       titleText(title.c_str(), 30, glm::vec4(1.0f)),
       detailText(menu.detail.c_str(), 23, Theme::textStrong()), hintText(menu.hint.c_str(), 22, Theme::textMuted()),
-      backImage(panel.back), backText("Back", 30, glm::vec4(1.0f)), backButton(ROW_W, BACK_H),
-      touchTrigger(GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH),
-      wpadTouchTrigger(GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A),
-      upTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_UP | GuiTrigger::STICK_L_UP, true),
-      downTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_DOWN | GuiTrigger::STICK_L_DOWN, true),
-      aTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_A, true),
-      bTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_B, true),
-      upButton(w, h), downButton(w, h), confirmButton(w, h), cancelButton(w, h) {
+      backImage(panel.back), backText("Back", 30, glm::vec4(1.0f)), backButton(ROW_W, BACK_H) {
 
+    if (menu.shelf && images) {
+        shelf = std::make_unique<Shelf::View>(title, menu.detail, menu.shelf, *images);
+        append(shelf.get());
+        return;
+    }
     append(&dim);
 
     const bool hasPreview = !menu.illustration.empty() && menu.size() <= 2;
@@ -137,9 +137,6 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
             option.text->setMaxWidth(ROW_W - 30, GuiText::DOTTED);
         }
         option.button->setLabel(option.text);
-        option.button->setTrigger(&touchTrigger);
-        option.button->setTrigger(&wpadTouchTrigger);
-        option.button->clicked.connect(this, &ListMenuFrame::OnOptionClick);
         append(option.button);
     }
 
@@ -147,29 +144,13 @@ ListMenuFrame::ListMenuFrame(int32_t w, int32_t h, const std::string &title, con
     backButton.setImage(&backImage);
     backButton.setLabel(&backText);
     backButton.setPosition(0, -top + PADDING + BACK_H * 0.5f);
-    backButton.setTrigger(&touchTrigger);
-    backButton.setTrigger(&wpadTouchTrigger);
-    backButton.clicked.connect(this, &ListMenuFrame::OnCancel);
     append(&backButton);
 
     selectImage.setScale(TEX_SCALE);
     append(&selectImage);
 
-    upButton.setTrigger(&upTrigger);
-    upButton.clicked.connect(this, &ListMenuFrame::OnMove);
-    append(&upButton);
-    downButton.setTrigger(&downTrigger);
-    downButton.clicked.connect(this, &ListMenuFrame::OnMove);
-    append(&downButton);
-    confirmButton.setTrigger(&aTrigger);
-    confirmButton.clicked.connect(this, &ListMenuFrame::OnConfirm);
-    append(&confirmButton);
-    cancelButton.setTrigger(&bTrigger);
-    cancelButton.clicked.connect(this, &ListMenuFrame::OnCancel);
-    append(&cancelButton);
-
     select(initialSelection);
-    if (!menu.silent) Sounds::play(Sounds::Id::Menu);
+    if (!silent) Sounds::play(Sounds::Id::Menu);
 }
 
 bool ListMenuFrame::setCover(uint32_t w, uint32_t h, const uint16_t *pixels) {
@@ -188,6 +169,7 @@ bool ListMenuFrame::setCover(uint32_t w, uint32_t h, const uint16_t *pixels) {
 }
 
 ListMenuFrame::~ListMenuFrame() {
+    if (shelf) remove(shelf.get());
     // The complete dialog is already retired through AsyncExecutor.
     if (poster) {
         remove(poster);
@@ -241,45 +223,44 @@ void ListMenuFrame::select(int32_t index) {
     }
 }
 
-void ListMenuFrame::OnOptionClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    for (int32_t i = 0; i < (int32_t) options.size(); i++) {
-        if (options[i].button == button && options[i].button->isVisible()) {
-            select(i);
-            OnConfirm(nullptr, controller, trigger);
-            return;
+void ListMenuFrame::draw(CVideo *video) {
+    GuiFrame::draw(video);
+    input.presented();
+}
+
+void ListMenuFrame::update(GuiController *controller) {
+    if (!controller || done || shelf || !isVisible()) return;
+    using DialogInput::Action;
+    const auto action = input.take<GuiTrigger>(*controller);
+    if (action == Action::Cancel) return cancel();
+    if (action == Action::Confirm) return confirm();
+    if (action == Action::Point) {
+        const auto &data = controller->data;
+        if (backButton.isInside(data.x, data.y)) return cancel();
+        for (int32_t i = 0; i < (int32_t) options.size(); ++i) {
+            auto *row = options[i].button;
+            if (row->isVisible() && row->isInside(data.x, data.y)) {
+                select(i);
+                return confirm();
+            }
         }
-    }
-}
-
-void ListMenuFrame::OnMove(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    int32_t before = selected;
-    select(button == &upButton ? selected - 1 : selected + 1);
-    if (selected != before) {
-        Sounds::play(Sounds::Id::Select);
-    }
-}
-
-void ListMenuFrame::OnConfirm(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    if (trigger == &aTrigger && controller->data.validPointer && !(controller->chan & GuiTrigger::CHANNEL_1)) {
-        return; // A pointed at the TV is handled only by the row under the cursor.
-    }
-    if (selected >= (int32_t) options.size()) {
-        OnCancel(button, controller, trigger); // Back
         return;
     }
-    if (done || options.empty()) {
-        return;
-    }
+    if (action != Action::Up && action != Action::Down) return;
+    const auto before = selected;
+    select(selected + (action == Action::Up ? -1 : 1));
+    if (!silent && before != selected) Sounds::play(Sounds::Id::Select);
+}
+
+void ListMenuFrame::confirm() {
+    if (selected >= (int32_t) options.size()) return cancel();
     done = true;
-    Sounds::play(Sounds::Id::Open);
+    if (!silent) Sounds::play(Sounds::Id::Open);
     optionChosen(this, selected);
 }
 
-void ListMenuFrame::OnCancel(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    if (done) {
-        return;
-    }
+void ListMenuFrame::cancel() {
     done = true;
-    Sounds::play(Sounds::Id::Back);
+    if (!silent) Sounds::play(Sounds::Id::Back);
     cancelled(this);
 }

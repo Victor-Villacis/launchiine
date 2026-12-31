@@ -357,7 +357,9 @@ void MainWindow::openUpdates() {
     MenuActions menu;
     menu.back   = [this] { openLibraryTools(); };
     menu.detail = statusLabel(snapshot);
-    if (scan.scanFailed() || scan.latestGames < scan.seenGames) menu.hint = "Library scan may be incomplete";
+    if (scan.mediaError) menu.hint = scan.summary();
+    else if (scan.scanFailed() || scan.latestGames < scan.seenGames)
+        menu.hint = "Library scan may be incomplete";
     else if (!scan.finished)
         menu.hint = "Still scanning installed titles";
     else if (snapshot.status == Updates::Status::Checking)

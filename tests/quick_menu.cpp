@@ -49,6 +49,17 @@ int main() {
     assert(HintTargets::hit(148,-294,true) == Action::Menu);
     assert(HintTargets::hit(-74,-294,false) == Action::Search);
 
+    assert(libraryVisible(QuickSettings::Layout::Classic, 0, false));
+    assert(!libraryVisible(QuickSettings::Layout::Classic, 0, true));
+    for (int x : {HintTargets::LIBRARY_X - HintTargets::HALF_WIDTH, HintTargets::LIBRARY_X + HintTargets::HALF_WIDTH}) {
+        assert(HintTargets::libraryHit(x, HintTargets::Y));
+        assert(!HintTargets::libraryHit(x, HintTargets::Y + HintTargets::HALF_HEIGHT + 1));
+        assert(!HintTargets::libraryHit(x, HintTargets::Y - HintTargets::HALF_HEIGHT - 1));
+        for (bool remote : {false, true}) assert(HintTargets::hit(x, HintTargets::Y, remote) == Action::None);
+    }
+    assert(!HintTargets::libraryHit(HintTargets::LIBRARY_X - HintTargets::HALF_WIDTH - 1, HintTargets::Y));
+    assert(!HintTargets::libraryHit(HintTargets::LIBRARY_X + HintTargets::HALF_WIDTH + 1, HintTargets::Y));
+
     assert(pages(0) == 0 && pages(15) == 1 && pages(16) == 2 && pages(300) == 20 && pages(301) == 21);
     for (size_t n : {0,1,14,15,16,89,90,91,180,181,300,301,690,1100,1999}) {
         std::vector<uint64_t> ids(n);

@@ -1,6 +1,8 @@
 #include "AccountSelectFrame.h"
 #include "game/Theme.h"
 #include "utils/logger.h"
+#include <gui/GuiController.h>
+#include <gui/GuiTrigger.h>
 
 namespace {
     constexpr int32_t ENTRY_W  = 170;
@@ -35,16 +37,7 @@ AccountSelectFrame::AccountSelectFrame(int32_t w, int32_t h, const std::vector<A
       allowCancel(allowCancel),
       background(w, h, backgroundColor()),
       titleText("Who will be using the Wii U?", 46, Theme::textStrong()),
-      hintText(allowCancel ? "A Select    B Cancel" : "A Select", 28, Theme::textMuted()),
-      touchTrigger(GuiTrigger::CHANNEL_1, GuiTrigger::VPAD_TOUCH),
-      wpadTouchTrigger(GuiTrigger::CHANNEL_2 | GuiTrigger::CHANNEL_3 | GuiTrigger::CHANNEL_4 | GuiTrigger::CHANNEL_5, GuiTrigger::BUTTON_A),
-      leftTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_LEFT | GuiTrigger::STICK_L_LEFT, true),
-      rightTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_RIGHT | GuiTrigger::STICK_L_RIGHT, true),
-      upTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_UP | GuiTrigger::STICK_L_UP, true),
-      downTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_DOWN | GuiTrigger::STICK_L_DOWN, true),
-      aTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_A, true),
-      bTrigger(GuiTrigger::CHANNEL_ALL, GuiTrigger::BUTTON_B, true),
-      leftButton(w, h), rightButton(w, h), upButton(w, h), downButton(w, h), confirmButton(w, h), cancelButton(w, h) {
+      hintText(allowCancel ? "A Select    B Cancel" : "A Select", 28, Theme::textMuted()) {
 
     append(&background);
 
@@ -90,9 +83,6 @@ AccountSelectFrame::AccountSelectFrame(int32_t w, int32_t h, const std::vector<A
         float y       = ((rows - 1) / 2.0f - row) * (ENTRY_H + 30) - 10;
         entry.button->setAlignment(ALIGN_CENTER | ALIGN_MIDDLE);
         entry.button->setPosition(x, y);
-        entry.button->setTrigger(&touchTrigger);
-        entry.button->setTrigger(&wpadTouchTrigger);
-        entry.button->clicked.connect(this, &AccountSelectFrame::OnEntryClick);
         append(entry.button);
 
         if (account.slot == currentSlot) {
@@ -100,23 +90,6 @@ AccountSelectFrame::AccountSelectFrame(int32_t w, int32_t h, const std::vector<A
         }
         entries.push_back(entry);
     }
-
-    for (auto *button : {&leftButton, &rightButton, &upButton, &downButton}) {
-        button->clicked.connect(this, &AccountSelectFrame::OnMove);
-        append(button);
-    }
-    leftButton.setTrigger(&leftTrigger);
-    rightButton.setTrigger(&rightTrigger);
-    upButton.setTrigger(&upTrigger);
-    downButton.setTrigger(&downTrigger);
-
-    confirmButton.setTrigger(&aTrigger);
-    confirmButton.clicked.connect(this, &AccountSelectFrame::OnConfirm);
-    append(&confirmButton);
-
-    cancelButton.setTrigger(&bTrigger);
-    cancelButton.clicked.connect(this, &AccountSelectFrame::OnCancel);
-    append(&cancelButton);
 
     select(selected);
 }
@@ -133,8 +106,9 @@ AccountSelectFrame::~AccountSelectFrame() {
     entries.clear();
 }
 
-void AccountSelectFrame::process() {
-    GuiFrame::process();
+void AccountSelectFrame::draw(CVideo *video) {
+    GuiFrame::draw(video);
+    input.presented();
 }
 
 void AccountSelectFrame::select(int32_t index) {
@@ -160,52 +134,37 @@ void AccountSelectFrame::select(int32_t index) {
     }
 }
 
-void AccountSelectFrame::OnEntryClick(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    for (int32_t i = 0; i < (int32_t) entries.size(); i++) {
-        if (entries[i].button == button) {
-            if (i == selected) {
-                //! second tap on the same Mii confirms, like the icon grid
-                OnConfirm(nullptr, controller, trigger);
-            } else {
-                select(i);
-            }
-            return;
+void AccountSelectFrame::update(GuiController *controller) {
+    if (!controller || done || !isVisible() || entries.empty()) return;
+    using DialogInput::Action;
+    const auto action = input.take<GuiTrigger>(*controller);
+    if (action == Action::Cancel) return cancel();
+    if (action == Action::Confirm) return confirm();
+    if (action == Action::Point) {
+        const auto &data = controller->data;
+        for (int32_t i = 0; i < (int32_t) entries.size(); ++i) {
+            if (!entries[i].button->isInside(data.x, data.y)) continue;
+            if (i == selected) return confirm();
+            return select(i);
         }
-    }
-}
-
-void AccountSelectFrame::OnMove(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    int32_t next = selected;
-    if (button == &leftButton) {
-        next = selected - 1;
-    } else if (button == &rightButton) {
-        next = selected + 1;
-    } else if (button == &upButton) {
-        next = selected - COLUMNS;
-    } else if (button == &downButton) {
-        next = selected + COLUMNS;
-    }
-    if (next >= 0 && next < (int32_t) entries.size()) {
-        select(next);
-    }
-}
-
-void AccountSelectFrame::OnConfirm(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    if (trigger == &aTrigger && controller->data.validPointer && !(controller->chan & GuiTrigger::CHANNEL_1)) {
-        return; // A pointed at the TV is handled only by the row under the cursor.
-    }
-    if (done || entries.empty()) {
         return;
     }
+    int32_t next = selected;
+    if (action == Action::Left) --next;
+    if (action == Action::Right) ++next;
+    if (action == Action::Up) next -= COLUMNS;
+    if (action == Action::Down) next += COLUMNS;
+    if (next != selected && next >= 0 && next < (int32_t) entries.size()) select(next);
+}
+
+void AccountSelectFrame::confirm() {
     done = true;
     DEBUG_FUNCTION_LINE("Account slot %u chosen", entries[selected].slot);
     accountChosen(this, entries[selected].slot);
 }
 
-void AccountSelectFrame::OnCancel(GuiButton *button, const GuiController *controller, GuiTrigger *trigger) {
-    if (done || !allowCancel) {
-        return;
-    }
+void AccountSelectFrame::cancel() {
+    if (!allowCancel) return;
     done = true;
     cancelled(this);
 }

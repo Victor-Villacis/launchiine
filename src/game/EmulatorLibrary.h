@@ -35,6 +35,7 @@ namespace EmulatorLibrary {
         Scan scanNative(const std::atomic<bool> *cancel = nullptr);
         void bindInstalled(std::vector<Entry> installed);
         const std::vector<Entry> &entries() const { return rows; }
+        const std::string &sortTitle(size_t i) const { return terms[i].title; }
         std::vector<size_t> search(const std::string &text, const std::string &platform = {}, const std::string &collection = {}) const;
 
     private:

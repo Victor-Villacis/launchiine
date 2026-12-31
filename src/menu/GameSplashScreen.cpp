@@ -19,8 +19,6 @@ GameSplashScreen::GameSplashScreen(int32_t w, int32_t h, gameInfo *info, bool on
                                        59, 159, 223, 255},
                                3);
     append(&bgImageColor);
-    this->onTV = onTV;
-    this->info = info;
 
     std::string filepath = metaDirectoryFor(info) + (onTV ? "/bootTvTex.tga" : "/bootDrcTex.tga");
     // Only homebrew uses this splash. GuiImageData converts the bytes
@@ -37,17 +35,13 @@ GameSplashScreen::GameSplashScreen(int32_t w, int32_t h, gameInfo *info, bool on
 }
 
 void GameSplashScreen::OnSplashScreenFadeInDone(GuiElement *element) {
-    // we need to wait one more frame because the effects get calculated before drawing.
+    // Count only frames drawn after the fade completes on this display.
     launchGame = true;
 }
 
 void GameSplashScreen::draw(CVideo *v) {
     GuiFrame::draw(v);
-    bool triggerLaunch = onTV; // Only the trigger the launch when calling for the TV.
-    if (launchGame && frameCounter++ > 1) {
-        launchGame = false;
-        gameGameSplashScreenFinished(this, info, triggerLaunch);
-    }
+    if (launchGame && !complete()) ++frameCounter;
 }
 
 GameSplashScreen::~GameSplashScreen() {

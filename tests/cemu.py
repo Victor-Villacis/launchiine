@@ -18,6 +18,7 @@ MENU = 0x00050000FB000001
 FIRST = 0x00050000FA000001
 TRACE_TOKEN = b"launchiine diagnostics v1\n"
 MANUAL_TOKEN = b"launchiine safe v1\n"
+STARTUP_TOKEN = b"launchiine startup v1\n"
 MANUAL_LOG = "Recovery mode from safe-mode.txt"
 RECOVERY_LOG = "Recovery mode after two incomplete starts"
 AUDIO_MODES = {"off": (0, 0), "music": (1, 0), "effects": (0, 1), "both": (1, 1)}
@@ -244,7 +245,7 @@ def prepare(args):
         (prefs / "safe-mode.txt").write_bytes(MANUAL_TOKEN)
     elif args.recovery:
         for n in (1, 2):
-            (prefs / f"startup-{n}.pending").write_bytes(b"launchiine startup v1\n")
+            (prefs / f"startup-{n}.pending").write_bytes(STARTUP_TOKEN)
     if args.layout == "covers" or getattr(args, "plaza", "off") == "gallery":
         (prefs / "gamedb8.txt").write_text(metadata(args.count))
         (prefs / "covers").mkdir()
@@ -372,7 +373,7 @@ def check_fast(log, count, pin=""):
 
 
 def check_lifecycle(log, count):
-    """Require two Cemu-driven foreground cycles and a completed RPX exit."""
+    """Require three Cemu-driven foreground cycles and a completed RPX exit."""
     if any(marker in log for marker in ("Lifecycle FAIL", "Audio frame still running", "Audio callback removal failed",
                                         "AXFreeVoice() called on free voice", "Launch preparation took", "Cannot start or join")):
         raise ValueError("Lifecycle failure, unsafe handoff or audio teardown error")
@@ -391,10 +392,14 @@ def check_lifecycle(log, count):
                     f"Lifecycle restored={index} dialog={index - 1}", "Enabled TV and GamePad on first frame",
                     "Menu first restored frame in "]
     markers += [f"Launch failed {FIRST + count - 1:016X} reason 2", "Lifecycle edges=3 views=3 chooser=1 residents=1 scenes=1",
-                "Lifecycle PASS restores=2 moves=12 dialogs=5 refusals=1",
-                "Menu workers stopped in ", "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
-    if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 2 or
-            log.count("PROCUI_STATUS_IN_FOREGROUND") != 3 or log.count("Launch failed ") != 1 or
+                "SYSSwitchToEManual called", "PROCUI_STATUS_RELEASE_FOREGROUND", "PROCUI_STATUS_IN_FOREGROUND",
+                "Lifecycle restored=3 dialog=1", "Enabled TV and GamePad on first frame", "Menu first restored frame in ",
+                "Menu workers stopped in ",
+                "Lifecycle guards swaps=2 pointer=1 identities=3 handoff=1", "Lifecycle PASS restores=3 moves=12 dialogs=5 refusals=1",
+                "Stop sound handler", "Main application stopped (0)", "coreinit.exit(0)"]
+    if (log.count("Starting launchiine") != 1 or log.count("PROCUI_STATUS_RELEASE_FOREGROUND") != 3 or
+            log.count("PROCUI_STATUS_IN_FOREGROUND") != 4 or log.count("Launch failed ") != 1 or
+            log.count("Menu workers stopped in ") != 1 or log.count("Lifecycle guards ") != 1 or
             log.count("Lifecycle PASS") != 1 or log.count("Main application stopped") != 1):
         raise ValueError("Unexpected lifecycle activity")
     cursor = 0
@@ -405,7 +410,7 @@ def check_lifecycle(log, count):
         cursor = position + len(marker)
     for phase, n, rate, p95, peak, slow, *_ in phases:
         print(f"{phase} {int(rate) / 10:.1f} FPS over {n} intervals, P95 {p95} us, peak {peak} us, over 20 ms {slow}")
-    print("Lifecycle PASS for two simulated returns, refusal, cancellation and test-driven menu exit.")
+    print("Lifecycle PASS for three simulated returns, pointer and user guards, refusal, cancellation and test-driven menu exit.")
 
 
 def pack_settings(path):
@@ -425,7 +430,7 @@ def pack_settings(path):
     return meta[12] + 1, meta[13]
 
 
-def check_trace(prefs, recovery, manual, audio, after=0):
+def check_trace(prefs, recovery, manual, audio, after=0, *, before_continue=False):
     if (prefs / "diagnostics.txt").read_bytes() != TRACE_TOKEN:
         raise ValueError("Changed startup trace request")
     with (prefs / "boot-trace.txt").open("rb") as stream:
@@ -437,24 +442,58 @@ def check_trace(prefs, recovery, manual, audio, after=0):
     if not 0 <= after <= start:
         raise ValueError("No new boot in startup trace")
     stages = data[start:].decode("ascii").splitlines()[1:]
-    required = ["process-init", "window-init", "first-frame", "library-scan", "library-details"]
-    required += ["recovery" if recovery else "preferences", "audio-off" if audio == "off" else "audio-setup"]
-    if not manual:
-        required.append("startup-complete")
-    if not recovery:
-        required += ["user-tile", "check-startup-user"]
-    forbidden = ({"preferences", "user-tile", "check-startup-user"} if recovery else {"recovery"})
-    forbidden.add("audio-setup" if audio == "off" else "audio-off")
-    if manual:
+    # Deferred music, grid readiness and marker cleanup can vary with load.
+    # The prompt must render before the worker is allowed to start in recovery.
+    ordered = ["recovery" if recovery else "preferences", "process-init", "window-init"]
+    forbidden = {"marker-cleanup-failed", "audio-setup" if audio == "off" else "audio-off"}
+    if recovery:
+        ordered += ["recovery-prompt", "first-frame"]
+        forbidden.update(("preferences", "user-tile", "check-startup-user"))
+        if before_continue:
+            forbidden.update(("library-start", "library-scan", "library-details", "grid-interactive",
+                              "usb-no-games", "usb-games-listed", "usb-count-dropped", "title-scan-failed", "usb-media-error"))
+        else:
+            ordered.append("library-start")
+    else:
+        ordered += ["library-start", "user-tile", "check-startup-user", "first-frame"]
+        forbidden.update(("recovery", "recovery-prompt"))
+    if not before_continue:
+        ordered += ["library-scan", "library-details"]
+    required = ordered + ["audio-off" if audio == "off" else "audio-setup"]
+    if manual or before_continue:
         forbidden.add("startup-complete")
-    forbidden.add("marker-cleanup-failed")
+    else:
+        required.append("startup-complete")
     if forbidden.intersection(stages) or any(stages.count(stage) != 1 for stage in required):
         raise ValueError("Unexpected or missing startup trace stage")
+    if [stage for stage in stages if stage in ordered] != ordered:
+        raise ValueError("Out-of-order startup trace stage")
+
+
+def check_music_loops(log, required):
+    """Check the bundled 44.1 kHz Ogg against the running AX voice in an idle trial."""
+    pattern = re.compile(r"Music wrap=(\d+) frames=(\d+) blocks=(\d+) raw_step=(-?\d+) joined_step=(-?\d+) errors=(\d+)")
+    records = pattern.findall(log)
+    if len(records) < required or len(records) != log.count("Music wrap="):
+        raise ValueError(f"Expected at least {required} complete music loop reports")
+    for index, record in enumerate(records, 1):
+        count, frames, blocks, raw, joined, errors = map(int, record)
+        if count != index or frames != 694033 or not raw or joined or errors:
+            raise ValueError(f"Unexpected decoder result at music loop {index}")
+        # One 16 KiB stereo block yields 4096 mono frames. The render
+        # heartbeat samples every 30 frames, normally within six blocks.
+        # Allow a second heartbeat, but flag stall or host overload.
+        crossing = count * frames // 4096 + 1
+        if not crossing <= blocks <= crossing + 12:
+            raise ValueError(f"AX progress out of range at music loop {index} ({blocks} blocks)")
+    print(f"Music PASS for {len(records)} full loops with continuous sample joins and advancing AX blocks.")
 
 
 def verify(args):
     portable = args.root / "portable"
     log = (portable / "log.txt").read_text(errors="replace")
+    if "Music decoder stopped" in log:
+        raise ValueError("The music decoder reported a read or seek failure")
     if re.search(r"Error: signal|Crashlog|Unhandled exception", log, re.I):
         raise ValueError("Cemu reported a crash")
     if "Universal test " in log:
@@ -463,14 +502,24 @@ def verify(args):
         "Loaded module 'men'", "CPU-Mode: 1 (gameprofile)", "Starting launchiine",
     )
     prefs = portable / "sdcard/wiiu/launchiine"
-    expected += ("Enabled TV and GamePad on first frame", "Menu first frame at ",
-                 "Menu first successful scan observed at ")
+    expected += ("Enabled TV and GamePad on first frame", "Menu first frame at ")
     manual = getattr(args, "manual", False)
     recovery = args.recovery or manual
+    before_continue = getattr(args, "before_continue", False)
+    if before_continue:
+        if not recovery or not getattr(args, "trace", False) or getattr(args, "warm", False):
+            raise ValueError("Before Continue needs a fresh recovery fixture with --trace")
+        # Cross-check the trace against failed scans and new cache files too.
+        activity = (r"Scan [0-9]+ at |MCP_(?:TitleList:|(?:Open|TitleCount|TitleList) failed)|"
+                    r"Menu first (?:successful scan|details batch)|Details ready:|Fast grid settled:")
+        if re.search(activity, log) or any((prefs / name).exists() for name in ("names.txt", "icons.bin")):
+            raise ValueError("Library activity before Continue")
+    else:
+        expected += ("Menu first successful scan observed at ",)
     if getattr(args, "fast", False) and not recovery:
         expected += (f"Details ready: {args.count} titles,",)
         check_fast(log, args.count, getattr(args, "pin", ""))
-    else:
+    elif not before_continue:
         expected += (f"Details ready: {args.count} titles, {args.count} textures, {args.count * len(icon(1))} TGA bytes",)
         if "Fast grid settled:" in log:
             raise ValueError("Unexpected fast startup")
@@ -479,7 +528,7 @@ def verify(args):
         check_usb(log, args.count)
     elif "USB simulation" in log:
         raise ValueError("USB simulation used outside its test profile")
-    if not re.search(
+    if not before_continue and not re.search(
             rf"Menu first details batch at \d+ ms, {7 if usb else args.count} titles\b", log):
         raise ValueError("Missing startup evidence for first ready details")
     if not re.search(r"Entering main loop, cores=3 render_core=1 budget_us=16667\b", log):
@@ -557,7 +606,13 @@ def verify(args):
             expected += ("Icon grid on the TV",)
         if (prefs / "screens.txt").read_text() != "gridOnTv=1\ntvInfo=1\n":
             raise ValueError("Saved screen preference changed")
-    if any((prefs / f"startup-{n}.pending").exists() for n in (1, 2)):
+    markers = [prefs / f"startup-{n}.pending" for n in (1, 2)]
+    if before_continue and not manual:
+        if (prefs / "safe-mode.txt").exists():
+            raise ValueError("Unexpected manual recovery marker")
+        if any(not path.is_file() or path.read_bytes() != STARTUP_TOKEN for path in markers):
+            raise ValueError("Changed or missing startup markers before Continue")
+    elif any(path.exists() for path in markers):
         raise ValueError("Menu has not cleared its startup markers")
     for message in expected:
         if message not in log:
@@ -579,14 +634,22 @@ def verify(args):
         after = getattr(args, "trace_after", None)
         if after is None and getattr(args, "warm", False):
             raise ValueError("Warm trace verification needs --trace-after with the pre-boot byte count")
-        check_trace(prefs, recovery, manual, audio, after or 0)
+        check_trace(prefs, recovery, manual, audio, after or 0, before_continue=before_continue)
     music, effects = AUDIO_MODES[audio]
+    if getattr(args, "music_loops", 0):
+        if not music or not getattr(args, "trace", False):
+            raise ValueError("Music loop verification needs --trace and active music")
+        check_music_loops(log, args.music_loops)
     for message, enabled in (("Audio disabled at startup", not (music or effects)),
                              ("Audio callback active", music or effects),
                              ("Music: built-in bgMusic.ogg", music),
                              ("Sounds: 0 of 8 from the SD card", effects)):
         if (message in log) != enabled:
             raise ValueError(f"Audio mode {audio} disagrees with log evidence for {message}")
+    if before_continue:
+        print("Recovery prompt PASS. No library activity observed. "
+              "Choose Continue and verify again without --before-continue.")
+        return
     scans = re.findall(r"Scan (\d+) at \d+ ms: .*? (\d+) new menu entries, failed=(\d+)", log)
     if not usb:
         if len(scans) < 3 or any(int(number) != i or int(error) or int(new) != (args.count if i == 1 else 0)
@@ -645,6 +708,7 @@ if __name__ == "__main__":
     parser.add_argument("--theme", choices=("light", "dark", "midnight", "retro90s"), default="midnight")
     parser.add_argument("--audio", choices=AUDIO_MODES, default="off",
                         help="Exercise launcher audio at startup with host output muted (default off)")
+    parser.add_argument("--music-loops", type=int, help="Verify at least this many traced bundled music loops")
     parser.add_argument("--world", choices=WORLDS, default="auto", help="Library scene override or pack default")
     parser.add_argument("--residents", choices=RESIDENTS, default="visitors", help="Select a plaza cast")
     parser.add_argument("--expect-pack-fallback", action="store_true", help="Expect a missing or invalid character pack")
@@ -656,6 +720,8 @@ if __name__ == "__main__":
     parser.add_argument("--trace-after", type=int, help="Trace size in bytes before a repeat boot")
     parser.add_argument("--trace", action="store_true", help="Request and verify the SD startup trace")
     parser.add_argument("--manual", action="store_true", help="Prepare or verify recovery via safe-mode.txt")
+    parser.add_argument("--before-continue", action="store_true",
+                        help="Verify a fresh traced recovery prompt without selecting Continue or scanning titles")
     parser.add_argument("--fast", action="store_true", help="Enable fast startup with deferred offscreen textures")
     parser.add_argument("--grid-on-tv", action="store_true", help="Start with grid on the TV and details on the GamePad")
     parser.add_argument("--pin", default="", help="Synthetic startup search, up to 64 UTF-8 bytes")
@@ -672,7 +738,11 @@ if __name__ == "__main__":
                         help="Require an intact icon cache and no metadata rewrites on a repeat run")
     parser.add_argument("--count", type=int, default=317)
     options = parser.parse_args()
+    if options.music_loops is not None and (options.action != "verify" or options.music_loops < 1):
+        parser.error("Use --music-loops with verify and a positive count")
     options.recovery = options.recovery or options.manual
+    if options.before_continue and (options.action != "verify" or not options.recovery or not options.trace or options.warm):
+        parser.error("Use --before-continue with verify --trace and --recovery or --manual in a fresh profile")
     if options.expect_pack_fallback and (options.residents != "custom" or options.recovery or options.plaza in ("off", "gallery")):
         parser.error("Pack fallback needs a custom cast and visible plaza outside recovery")
     if options.library_index and options.action != "prepare":

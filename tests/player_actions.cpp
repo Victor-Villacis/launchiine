@@ -394,6 +394,11 @@ static void systemSnapshot() {
     assert(DashboardStatus::freeSpace(status).usb == (54ULL << 30) && calls == 12 && !clients);
     status.volume = UsbStatus::Volume::Device;
     assert(!DashboardStatus::freeSpace(status).usb && calls == 14 && !clients);
+    status.volume = UsbStatus::Volume::Mount;
+    status.mediaError = true;
+    w.pick("System dashboard");
+    w.pick("Storage and free space");
+    assert(calls == 16 && !clients && w.menu.detail == "USB media error");
 }
 
 static void pluginStatus() {

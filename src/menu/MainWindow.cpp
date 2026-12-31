@@ -18,7 +18,6 @@
 #include "game/TitleId.h"
 #include "utils/logger.h"
 
-#include "../../helper_plugin/src/RestoreMenu.h"
 #include "EmulatorBrowser.h"
 #include "GameSplashScreen.h"
 #include "LibraryBrowser.h"
@@ -36,11 +35,13 @@
 #include "game/WiiDisplay.h"
 #include "gui/GuiIconGrid.h"
 #include "gui/GuiTitleBrowser.h"
+#include "gui/InputFrame.h"
 #include "gui/PlazaView.h"
 #include "gui/WPadInput.h"
 #include "resources/Resources.h"
 #include "system/BootTrace.h"
 #include "system/Controllers.h"
+#include "system/MenuFallback.h"
 #include "system/StartupHealth.h"
 #include "utils/AsyncExecutor.h"
 #include <algorithm>
@@ -68,8 +69,12 @@ MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
     gameList.titleListChanged.connect(this, &MainWindow::OnGameTitleListChanged);
     gameList.titleUpdated.connect(this, &MainWindow::OnGameTitleUpdated);
     gameList.observeTitles = Updates::observe;
-    if (!StartupHealth::session().recovering()) Updates::start();
-    titleLoader = std::async(std::launch::async, [this, last] { gameList.load(last); });
+    // On a normal boot keep discovery concurrent with UI setup. Recovery
+    // must be usable without starting the title reader or the badge worker.
+    if (!StartupHealth::session().recovering()) {
+        Updates::start();
+        startTitleLoader(last);
+    }
 
     for (int32_t i = 0; i < 4; i++) {
         std::string filename = "player" + std::to_string(i + 1) + "_point.png";
@@ -77,11 +82,13 @@ MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
         pointerImg[i]->setScale(1.5f);
         pointerValid[i] = false;
     }
+    BootTrace::session().mark("view-init");
     SetupMainView();
     // Avoid account queries and portraits on the recovery path. The user
     // can still open a text-only picker explicitly with Minus.
     if (StartupHealth::session().recovering()) {
         openRecovery();
+        BootTrace::session().mark("recovery-prompt");
     } else if (!sessionUser.active()) {
         openUserCheck(sessionUser.unselected);
     } else {
@@ -92,11 +99,22 @@ MainWindow::MainWindow(int32_t w, int32_t h, Accounts::Identity user)
     }
 }
 
+void MainWindow::startTitleLoader(uint64_t last) {
+    // A failed handoff can reopen recovery after the user already continued.
+    if (titleLoader.valid() || launchInProgress) return;
+    BootTrace::session().mark("library-start");
+    titleLoader = std::async(std::launch::async, [this, last] { gameList.load(last); });
+}
+
 void MainWindow::openRecovery(const std::string &error) {
-    auto menu = ProfileHandoff::recovery(StartupHealth::session().manual(), error, [this] {
-        const auto reason = requestOriginalMenu();
-        if (!reason.empty()) openRecovery(reason);
-    });
+    auto menu = ProfileHandoff::recovery(
+            StartupHealth::session().manual(), error,
+            [this] { startTitleLoader(0); },
+            [this] {
+                const auto reason = requestOriginalMenu();
+                if (!reason.empty()) openRecovery(reason);
+            },
+            [this, error] { openRecovery(error); });
     openListMenu("Launchiine recovery", std::move(menu));
 }
 
@@ -158,6 +176,7 @@ void MainWindow::OnUserButtonClicked(GuiButton *button, const GuiController *con
 }
 
 void MainWindow::openUserCheck(bool unselected, const std::string &error) {
+    userCheckPending = true;
     BootTrace::session().mark("user-check");
     auto retry    = [this] { openAccountSelect(false); };
     auto original = [this, unselected] {
@@ -215,6 +234,7 @@ void MainWindow::OnAccountChosen(AccountSelectFrame *frame, uint8_t slot) {
         return openUserCheck(active.unselected);
     }
     if (ProfileHandoff::staysOnCurrentUser(slot, active.slot)) {
+        userCheckPending = false;
         Accounts::rememberChosenThisBoot();
         closeAccountSelect();
         BootTrace::session().mark("user-retained");
@@ -316,8 +336,23 @@ MainWindow::~MainWindow() {
     keyboardInstance = nullptr;
 }
 
+void MainWindow::observeWireless(WPadInput &pad) {
+    if (pad.takeDiscontinuity()) cancelInput(pad.chanIdx);
+    if (!StartupHealth::session().recovering() && pad.restoreLabels(lastWpadChannel)) setBadgeController(pad.isWiiRemote());
+}
+
+void MainWindow::cancelInput(int channel) {
+    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer(channel);
+    if (auto &page = menuActions.shelf) {
+        page->pointer.clear(channel);
+        if (!channel) page->drawn = false;
+    }
+    if (!channel) visibleHints = {};
+    for (int i = 0; i < 4; ++i)
+        if (!channel || i + 1 == channel) pointerValid[i] = false;
+}
+
 void MainWindow::releaseVideo() {
-    if (libraryGrid) static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
     // Drain buffered confirm/touch input while the first restored frames
     // are drawn. Preserve any longer block and any outstanding handoff.
     inputCooldown = std::max(inputCooldown, 3u);
@@ -326,8 +361,42 @@ void MainWindow::releaseVideo() {
     tvInfo->releaseLayer();
 }
 
+void MainWindow::resumeVideo() {
+    // Cancel an uncommitted animation. A return to the very same process
+    // after a committed request is different: its workers are already gone.
+    finishSplash(true);
+    if (launchInProgress) {
+        BootTrace::session().mark("handoff-returned");
+        return interruptedHandoff();
+    }
+    if (keyboardInstance) keyboardInstance->resuming();
+    if (StartupHealth::session().recovering() || !sessionUser.active()) return;
+    verifyResumeIdentity(Accounts::currentIdentity());
+}
+
+void MainWindow::verifyResumeIdentity(Accounts::Identity active) {
+    if (ProfileHandoff::matchesSession(sessionUser, active)) return;
+
+    BootTrace::session().mark("foreground-user-check");
+    // A work result or keyboard callback must never reopen the previous
+    // user's UI above the blocking identity check.
+    if (browser) browser->cancelView();
+    if (keyboardInstance) {
+        if (keyboardInstance->isOpen()) libraryGrid->clearState(GuiElement::STATE_DISABLED);
+        keyboardInstance->dismiss();
+    }
+    pendingKeyboardFrames = 0;
+    libraryKeyboard       = {};
+    libraryPrefill.clear();
+    onFolderName = {};
+    closeAccountSelect();
+    closeListMenu();
+    openUserCheck(active.unselected, active.active() ? "Wii U user changed. Return to the Wii U Menu." : "");
+}
+
 void MainWindow::updateEffects() {
     ScreenElements::forEach(drcElements, tvElements, [](GuiElement *element) { element->updateEffects(); });
+    finishSplash(false);
 }
 
 void MainWindow::process(CVideo *video) {
@@ -362,7 +431,10 @@ void MainWindow::process(CVideo *video) {
     // strings or take the title-list lock when a displayed field may differ.
     const auto selected = grid->getSelectedGame();
     if (StartupFocus::changedBeforeDraw(before, selected) && !dialogActive()) inputCooldown = std::max(inputCooldown, 1u);
-    gameList.uploadVisible(selected, grid->visibleIds());
+    if (const auto &page = menuActions.shelf) {
+        if (!page->visible.empty()) gameList.uploadVisible(page->tiles[page->local()].liveId, page->visible);
+    } else
+        gameList.uploadVisible(selected, grid->visibleIds());
     if (detailsDirty || detailsTitle != selected) {
         updateTvInfo(selected);
         detailsTitle = selected;
@@ -401,8 +473,10 @@ void MainWindow::requestFolderName(FolderNameAction action) {
 
 void MainWindow::processKeyboard() {
     if (pendingKeyboardFrames > 0 && --pendingKeyboardFrames == 0) {
-        openTextKeyboard(onFolderName ? 32 : libraryKeyboard ? 64
-                                                             : -1);
+        // Present the form before its first poll. Otherwise a buffered B
+        // can open and close the form in one pass and steal the next sample.
+        return openTextKeyboard(onFolderName ? 32 : libraryKeyboard ? 64
+                                                                    : -1);
     }
     // The keyboard still needs checkResult during its fade-out.
     if (!keyboardInstance || !keyboardInstance->isReady() || !keyboardInstance->checkResult()) {
@@ -482,6 +556,7 @@ void MainWindow::update(GuiController *controller) {
     }
 
     if (testControllerInput(*controller)) return;
+    if (InputFrame::ambiguous(controller->data)) return cancelInput();
 
     //! buttons for every controller (Pro Controller / Wii Remote too, without a GamePad)
     bool idle = !dialogActive() && !isInputBlocked();
@@ -490,9 +565,11 @@ void MainWindow::update(GuiController *controller) {
             libraryGrid->anchorSearch();
         }
         const auto pressed = controller->data.buttons_d;
-        if (pressed & (GuiTrigger::STICK_R_RIGHT | GuiTrigger::STICK_R_LEFT | GuiTrigger::STICK_R_UP)) {
+        if (pressed & (GuiTrigger::STICK_R_RIGHT | GuiTrigger::STICK_R_LEFT | GuiTrigger::STICK_R_UP | GuiTrigger::STICK_R_DOWN)) {
             if (StartupHealth::session().recovering() || newTouch) return;
-            if (pressed == GuiTrigger::STICK_R_UP) openViewSwitcher([] {});
+            if (pressed == GuiTrigger::STICK_R_DOWN) openGameFolders();
+            else if (pressed == GuiTrigger::STICK_R_UP)
+                openViewSwitcher([] {});
             else if (pressed == GuiTrigger::STICK_R_RIGHT || pressed == GuiTrigger::STICK_R_LEFT) {
                 views.cycle(QuickSettings::get().plaza, QuickSettings::personal(), pressed == GuiTrigger::STICK_R_RIGHT);
                 static_cast<GuiIconGrid *>(libraryGrid)->cancelPointer();
@@ -538,11 +615,13 @@ void MainWindow::update(GuiController *controller) {
     if (accountFrame != nullptr) {
         //! the user picker takes all input while it is open
         accountFrame->update(controller);
+    } else if (listMenu && menuActions.shelf) {
+        updateShelf(controller, newTouch);
     } else if (listMenu != nullptr) {
         const auto direction = controller->data.buttons_d;
         if ((menuActions.leftRow >= 0 || menuActions.rightRow >= 0) && (direction & (GuiTrigger::BUTTON_LEFT | GuiTrigger::BUTTON_RIGHT))) {
             const auto row = menuActions.horizontal(direction == GuiTrigger::BUTTON_LEFT, direction == GuiTrigger::BUTTON_RIGHT);
-            if (row >= 0 && !newTouch) OnListMenuChosen(listMenu, row);
+            if (row >= 0 && !controller->data.touched) OnListMenuChosen(listMenu, row);
             return; // A mixed direction/confirm must not reach the Start button.
         }
         listMenu->update(controller);
@@ -616,11 +695,22 @@ void MainWindow::update(GuiController *controller) {
     }
 }
 
-void MainWindow::drawDrc(CVideo *video) {
-    for (uint32_t i = 0; i < drcElements.size(); ++i) {
-        drcElements[i]->draw(video);
+void MainWindow::drawContent(CVideo *video, bool onTv) {
+    // CVideo has cleared this display. A translucent warning must never
+    // reveal another user's library, even during a failed handoff or retry.
+    if (hidesSession()) {
+        if (accountFrame) accountFrame->draw(video);
+        else if (listMenu)
+            listMenu->draw(video);
+        return;
     }
-    if (!gridOnTv) drawHints(video);
+    if (menuActions.shelf && listMenu) return listMenu->draw(video);
+    for (auto *element : (onTv ? tvElements : drcElements)) element->draw(video);
+    if (onTv == gridOnTv) drawHints(video);
+}
+
+void MainWindow::drawDrc(CVideo *video) {
+    drawContent(video, false);
 
     for (int32_t i = 0; i < 4; i++) {
         if (pointerValid[i]) {
@@ -630,16 +720,13 @@ void MainWindow::drawDrc(CVideo *video) {
         }
     }
 
-    if (keyboardInstance != nullptr && keyboardInstance->isReady()) {
+    if (!hidesSession() && keyboardInstance != nullptr && keyboardInstance->isReady()) {
         keyboardInstance->drawDRC();
     }
 }
 
 void MainWindow::drawTv(CVideo *video) {
-    for (uint32_t i = 0; i < tvElements.size(); ++i) {
-        tvElements[i]->draw(video);
-    }
-    if (gridOnTv) drawHints(video);
+    drawContent(video, true);
 
     for (int32_t i = 0; i < 4; i++) {
         if (pointerValid[i]) {
@@ -647,7 +734,7 @@ void MainWindow::drawTv(CVideo *video) {
             pointerValid[i] = false;
         }
     }
-    if (keyboardInstance != nullptr && keyboardInstance->isReady()) {
+    if (!hidesSession() && keyboardInstance != nullptr && keyboardInstance->isReady()) {
         keyboardInstance->drawTV();
     }
 }
@@ -726,7 +813,7 @@ GuiFrame *MainWindow::makeBadge(GuiImageData *badgeData, GuiText *&text, int32_t
 void MainWindow::setBadgeController(bool wiiRemote) {
     const auto &device = Controllers::get(lastWpadChannel);
     const char *key    = wiiRemote ? "1" : device.shortKey(Controllers::Button::X);
-    if (listMenu) listMenu->setBackKey(device.key(Controllers::Button::B));
+    if (listMenu) listMenu->setKeys(device, wiiRemote);
     if ((wiiRemote == badgeWiiRemote && badgeKey == key) || !badgeText || !badgeTvText) return;
     badgeWiiRemote = wiiRemote;
     badgeKey       = key;
@@ -806,6 +893,15 @@ void MainWindow::updateTvInfo(uint64_t titleId) {
     tvInfo->showTitle(titleId, name, dbId, icon, storage); // cheap when nothing changed
 }
 
+void MainWindow::openGameFolders() {
+    if (StartupHealth::session().recovering() || !libraryGrid || dialogActive()) return;
+    if (!browser || browser->needsReset()) {
+        emulators.reset();
+        browser = std::make_unique<LibraryBrowser>(*this);
+    }
+    browser->open({}, true);
+}
+
 void MainWindow::openUniversal() {
     if (StartupHealth::session().recovering()) {
         onFolderName          = {};
@@ -860,7 +956,7 @@ void MainWindow::OnOpenEffectFinish(GuiElement *element) {
     element->clearState(GuiElement::STATE_DISABLED);
 }
 
-void MainWindow::OnCloseEffectFinish(GuiElement *element) {
+void MainWindow::retireSplash(GuiElement *element) {
     DEBUG_FUNCTION_LINE_VERBOSE("Remove %p", (void *) element);
     //! remove element from draw list and push to delete queue
     remove(element);
@@ -906,46 +1002,22 @@ void MainWindow::requestCatalogRefresh() {
     showNotice(reportRefresh ? "Refreshing game details and missing covers" : "Waiting for game details");
 }
 
-namespace {
-    constexpr const char *ENVIRONMENTS_DIR = "fs:/vol/external01/wiiu/environments";
-    constexpr const char *RESTORE_MARKER   = "fs:/vol/external01/wiiu/launchiine/restore-men.txt";
-    constexpr const char *HELPER_PLUGIN    = "launchiine_helper.wps";
-
-    bool fileExists(const std::string &path) {
-        struct stat st {};
-        return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0;
-    }
-
-    bool pathAvailable(const std::string &path) {
-        struct stat st {};
-        return stat(path.c_str(), &st) != 0 && errno == ENOENT;
-    }
-
-    //! the environment launchiine runs from: aroma, or the only one with a men.rpx
-    std::string launchiineEnvironment() {
-        std::string aroma = std::string(ENVIRONMENTS_DIR) + "/aroma";
-        if (fileExists(aroma + "/men.rpx")) {
-            return aroma;
-        }
-        std::string found;
-        DIR *dir = opendir(ENVIRONMENTS_DIR);
-        if (dir != nullptr) {
-            struct dirent *entry;
-            while ((entry = readdir(dir)) != nullptr) {
-                std::string path = std::string(ENVIRONMENTS_DIR) + "/" + entry->d_name;
-                if (RestoreMenu::validEnvironment(entry->d_name) && fileExists(path + "/men.rpx")) {
-                    if (!found.empty()) {
-                        found.clear(); // ambiguous environment, leave all files alone
-                        break;
-                    }
-                    found = path;
-                }
-            }
-            closedir(dir);
-        }
-        return found;
-    }
-} // namespace
+void MainWindow::interruptedHandoff() {
+    // No timer or repeated title request. Keep the stopped session locked
+    // and expose only an explicit, fresh menu request. Applets stay live.
+    handoffReturned = true;
+    MenuActions menu;
+    menu.silent = true;
+    menu.detail = "The Wii U returned to a stopped launcher.";
+    menu.hint   = "If the switch stalls, restart the menu.";
+    menu.back   = [this] { interruptedHandoff(); };
+    menu.add("Keep waiting", menu.back);
+    menu.add("Restart menu", [this] {
+        BootTrace::session().mark("menu-restart");
+        SYSLaunchMenu();
+    });
+    openListMenu("Waiting for Wii U", std::move(menu));
+}
 
 void MainWindow::openOriginalMenu() {
     const auto error = requestOriginalMenu();
@@ -953,23 +1025,8 @@ void MainWindow::openOriginalMenu() {
 }
 
 std::string MainWindow::requestOriginalMenu() {
-    const auto environment = launchiineEnvironment();
-    if (environment.empty()) return "Could not identify the active menu on SD";
-    if (!fileExists(environment + "/plugins/" + HELPER_PLUGIN)) return "Matching menu helper missing on SD";
-    const auto men      = environment + "/men.rpx";
-    const auto disabled = environment + "/men.rpx.launchiine-off";
-    if (!pathAvailable(disabled) || !pathAvailable(RESTORE_MARKER)) return "Check the previous menu restore on SD";
-    const auto marker = disabled + "\n" + men + "\n";
-    FSUtils::CreateSubfolder("fs:/vol/external01/wiiu/launchiine");
-    if (FSUtils::saveBufferToFile(RESTORE_MARKER, marker.data(), marker.size()) != (int32_t) marker.size()) {
-        ::remove(RESTORE_MARKER);
-        return "Could not write the menu restore file";
-    }
-    if (rename(men.c_str(), disabled.c_str()) != 0) {
-        ::remove(RESTORE_MARKER);
-        return "Could not rename men.rpx";
-    }
-    DEBUG_FUNCTION_LINE("Starting the original Wii U Menu (%s renamed, the helper plugin restores it)", men.c_str());
+    if (auto error = MenuFallback::prepare(); !error.empty()) return error;
+    DEBUG_FUNCTION_LINE("Original menu handoff prepared and verified");
     launchInProgress = true;
     setMusicEnabled(false);
     gameList.setPaused(true);
@@ -1084,8 +1141,20 @@ void MainWindow::openListMenu(const std::string &title, MenuActions actions, int
     menuActions = std::move(actions).page(selection, [this, title](MenuActions all, int32_t row) {
         openListMenu(title, std::move(all), row);
     });
-    listMenu    = new ListMenuFrame(width, height, title, menuActions, selection, children.dialogImages());
-    listMenu->setBackKey(Controllers::get(lastWpadChannel).key(Controllers::Button::B));
+    if (auto &page = menuActions.shelf) {
+        if (!page->total || page->tiles.size() != menuActions.size() || page->tiles.size() != page->end() - page->first()) {
+            menuActions = {};
+            return showNotice("Library changed. Please reopen.");
+        }
+        // This screen consumes fresh edges only and rejects input before
+        // presentation. Keep the long debounce for returning to Classic.
+        inputCooldown = 1;
+        page->icon    = [this](uint64_t id) { return static_cast<GuiIconGrid *>(libraryGrid)->displayIcon(id); };
+        if (!shelfImages) shelfImages = Shelf::Images{children.texture("shelfCard.png"), children.texture("shelfFocus.png"),
+                                                      children.texture("shelfFolder.png"), children.texture("shelfCartridge.png")};
+    }
+    listMenu = new ListMenuFrame(width, height, title, menuActions, selection, children.dialogImages(), menuActions.shelf ? &*shelfImages : nullptr);
+    listMenu->setKeys(Controllers::get(lastWpadChannel), badgeWiiRemote);
     listMenu->optionChosen.connect(this, &MainWindow::OnListMenuChosen);
     listMenu->cancelled.connect(this, &MainWindow::OnListMenuCancelled);
     append(listMenu);
@@ -1160,6 +1229,7 @@ void MainWindow::OnGameLaunchSplashScreen(GuiTitleBrowser *element, uint64_t tit
 }
 
 void MainWindow::beginTitleLaunch(uint64_t titleID) {
+    if (TitleLauncher::appletFor(titleID) == TitleLauncher::Applet::Menu) return openOriginalMenu();
     auto *info = gameList.getGameInfo(titleID);
     if (!info) {
         launchFailure(titleID, TitleLauncher::Result::Unavailable);
@@ -1203,32 +1273,28 @@ void MainWindow::askWiiDisplay(const TitleLauncher::Plan &plan) {
 void MainWindow::startHomebrew(gameInfo *info) {
     launchInProgress = true;
     gameList.setPaused(true);
-    auto splash = [&](bool onTv) {
+    auto screenFor = [&](bool onTv) {
         auto *screen = new GameSplashScreen(width, height, info, onTv);
         screen->setEffect(EFFECT_FADE, 15, 255);
         screen->setState(GuiElement::STATE_DISABLED);
         screen->effectFinished.connect(this, &MainWindow::OnOpenEffectFinish);
-        screen->gameGameSplashScreenFinished.connect(this, &MainWindow::OnGameLaunchSplashScreenFinished);
         return screen;
     };
-    appendDrc(splash(false));
-    appendTv(splash(true));
+    splash = {info->titleId, screenFor(false), screenFor(true)};
+    appendDrc(splash.pad);
+    appendTv(splash.tv);
 }
 
-void MainWindow::OnGameLaunchSplashScreenFinished(GuiElement *element, gameInfo *info, bool launchGame) {
-    if (launchGame) {
-        if (info) {
-            dispatch(TitleLauncher::inspect(info->titleId, info->mcpInfo));
-        } else {
-            launchInProgress = false;
-            gameList.setPaused(false);
-            showNotice("The selected app is no longer available");
-        }
+void MainWindow::finishSplash(bool interrupted) {
+    const auto id = splash.finish(interrupted, [this](GameSplashScreen *screen) { retireSplash(screen); });
+    if (!id) return;
+    if (!interrupted) {
+        if (const auto *info = gameList.getGameInfo(id)) return dispatch(TitleLauncher::inspect(id, info->mcpInfo));
     }
-    if (element) {
-        // immediately remove the splashScreen
-        MainWindow::OnCloseEffectFinish(element);
-    }
+    launchInProgress = false;
+    gameList.setPaused(false);
+    inputCooldown = 15;
+    showNotice(interrupted ? "App start cancelled. Select it again." : "The selected app is no longer available");
 }
 
 void MainWindow::showNotice(const std::string &message) {

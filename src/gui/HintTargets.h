@@ -18,6 +18,14 @@ namespace HintTargets {
     constexpr int HALF_WIDTH  = 70;
     constexpr int HALF_HEIGHT = 25;
 
+    // A fixed command on the Classic grid, outside both hint rows. No title
+    // ID or selected tile is required, even while USB titles are arriving.
+    constexpr int LIBRARY_X = -545;
+    constexpr bool libraryHit(int x, int y) {
+        return x >= LIBRARY_X - HALF_WIDTH && x <= LIBRARY_X + HALF_WIDTH &&
+               y >= Y - HALF_HEIGHT && y <= Y + HALF_HEIGHT;
+    }
+
     struct Row {
         std::array<Action, 6> actions;
         int count;
