@@ -163,6 +163,14 @@ static void testRoutes() {
     using TitleLauncher::launch;
     using TitleLauncher::Route;
     using WiiDisplay::Option;
+    // Duplicate title IDs must not redirect a check onto a different
+    // device while the reader for that device may still be active.
+    MCPTitleListType prior{id, "/vol/storage_mlc01/title/"};
+    assert(inspect(id, prior).route == Route::Missing && !reads);
+    std::strcpy(prior.path, "/vol/storage_usb01/title/");
+    device = "/vol/storage_mlc01/title/";
+    assert(inspect(id, prior).route == Route::Missing && !reads);
+    device = "/vol/storage_usb01/title/";
     const auto tv              = Option::TvOnly;
     const std::string injected = "<menu type=\"complex\"><reserved_flag2 type=\"hexBinary\"> 53583445 </reserved_flag2>"
                                  "<reserved_flag6>0x01</reserved_flag6></menu>";
@@ -301,7 +309,72 @@ static void testMixedRequests() {
     assert(prepared == 128 && saved == initialSaves + 64);
 }
 
+#include "game/UsbStatus.h"
+#include "menu/UsbLaunchWait.h"
+
+static void checkUsbLaunchWait() {
+    using Result = UsbLaunchWait::Result;
+    struct Reader {
+        UsbStatus status;
+        bool paused = false, parked = false;
+        int snapshots = 0;
+        void setPaused(bool value) { paused = value; }
+        bool pauseForLaunch() { paused = true; return parked; }
+        UsbStatus usbStatus() { assert(paused && parked); ++snapshots; return status; }
+    } reader;
+    reader.status.latestGames = 174;
+    UsbLaunchWait wait;
+    int calls = 0;
+    auto start = [&](Result expected) {
+        assert(wait.begin(2500, [&, expected](Result result) {
+            assert(result == expected && !wait.pending());
+            assert(reader.paused == (expected == Result::Ready));
+            ++calls;
+        }));
+        assert(!wait.begin(3000, [](Result) { assert(false); }));
+    };
+    start(Result::Cancelled);
+    wait.poll(reader, 20);
+    assert(reader.paused && !calls && !reader.snapshots);
+    wait.cancel(reader);
+    wait.cancel(reader);
+    wait.poll(reader, 40);
+    assert(calls == 1 && !reader.paused);
+
+    start(Result::Busy);
+    wait.poll(reader, 2499);
+    reader.parked = true;
+    wait.poll(reader, 2500);
+    wait.poll(reader, 2501);
+    assert(calls == 2 && !reader.paused && !reader.snapshots);
+    for (int i = 0; i < 3; ++i) {
+        reader.status.latestGames = i == 0 ? 0 : 174;
+        reader.status.mediaError = i == 1;
+        reader.status.error = i == 2 ? UsbStatus::Error::List : UsbStatus::Error::None;
+        start(Result::Unavailable);
+        wait.poll(reader, 0);
+        assert(!reader.paused && !wait.pending());
+    }
+    reader.status.error = UsbStatus::Error::None;
+    reader.parked = false;
+    start(Result::Ready);
+    wait.poll(reader, 0);
+    assert(calls == 5 && wait.pending());
+    reader.parked = true;
+    wait.poll(reader, 15);
+    wait.poll(reader, 30);
+    assert(reader.paused && calls == 6 && reader.snapshots == 4);
+    reader.setPaused(false);
+    // A Wii display choice rechecks storage, even after successful inspection.
+    reader.status.mediaError = true;
+    start(Result::Unavailable);
+    wait.poll(reader, 0);
+    assert(!reader.paused && calls == 7);
+    puts("USB launch wait PASS for cancellation, late completion, removal, error, retry and display confirmation");
+}
+
 int main() {
+    checkUsbLaunchWait();
     constexpr uint64_t game = 0x0005000010007000ULL;
     auto start              = [&](const MCPTitleListType &t) {
         assert(t.titleId == game && closed == lookups);

@@ -127,6 +127,14 @@ public:
         pausedLoading = paused;
     }
 
+    // Render thread. Poll once per frame before live launch checks. A pause
+    // request alone cannot interrupt an in-flight call. Once acknowledged,
+    // the single loader stays idle until setPaused(false) or shutdown.
+    bool pauseForLaunch() {
+        pausedLoading = true;
+        return loaderParked;
+    }
+
     //! Render thread only.
     void pollEvents();
 
@@ -205,6 +213,7 @@ private:
     size_t readyCount     = 0;
     uint32_t namesChanged = 0;
     std::atomic<bool> pausedLoading{false};
+    std::atomic<bool> loaderParked{false}; // written only by the loader
 
     //! loader thread: wait while paused, returns false when stopped
     bool waitWhilePaused();

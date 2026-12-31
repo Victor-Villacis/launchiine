@@ -410,8 +410,16 @@ gameInfo *GameList::getGameInfo(uint64_t titleId) {
 }
 
 bool GameList::waitWhilePaused() {
-    while (pausedLoading && !stopAsyncLoading) {
-        OSSleepTicks(OSMillisecondsToTicks(20));
+    while (pausedLoading) {
+        loaderParked = true;
+        while (pausedLoading) {
+            if (stopAsyncLoading) return false;
+            OSSleepTicks(OSMillisecondsToTicks(20));
+        }
+        // Clear the acknowledgement BEFORE rechecking the request. With
+        // sequentially consistent atomics, a rapid resume and re-pause can
+        // only observe parked=true if the worker must recheck before I/O.
+        loaderParked = false;
     }
     return !stopAsyncLoading;
 }
@@ -650,7 +658,7 @@ public:
 
     int32_t run() {
         discover();
-        if (list.stopAsyncLoading) {
+        if (!list.waitWhilePaused()) {
             return (int32_t) jobs.size();
         }
         icons = loadIconCache();
@@ -973,7 +981,8 @@ private:
 };
 
 int32_t GameList::load(uint64_t priorityTitleId) {
-    if (stopAsyncLoading) {
+    if (!waitWhilePaused()) {
+        loaderParked = true;
         return 0;
     }
     {
@@ -982,5 +991,7 @@ int32_t GameList::load(uint64_t priorityTitleId) {
             focusTitle = priorityTitleId;
         }
     }
-    return Loader(*this).run();
+    const auto count = Loader(*this).run();
+    loaderParked     = true;
+    return count;
 }

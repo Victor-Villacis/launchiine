@@ -26,6 +26,7 @@
 #include "ScreenPreference.h"
 #include "SplashTransition.h"
 #include "TitleCatalog.h"
+#include "UsbLaunchWait.h"
 #include "game/Accounts.h"
 #include "game/GameList.h"
 #include "game/GameProfiles.h"
@@ -110,11 +111,14 @@ public:
     void updateEffects();
 
     void process(CVideo *video);
+    void firstFramePresented();
+    bool startUpdatesWhenReady();
     void releaseVideo();
     void resumeVideo();
     void cancelInput(int channel = 0);
     void observeWireless(WPadInput &pad);
     void systemInput() {
+        usbLaunch.cancel(gameList);
         cancelInput();
         finishSplash(true);
     }
@@ -303,6 +307,9 @@ private:
     void chooseControllerProfile(std::string key, const std::string &name, MenuActions::Action back);
     void checkControllerProfile(const std::string &key, MenuActions::Action start, MenuActions::Action back);
     void beginTitleLaunch(uint64_t titleID);
+    void withTitleAccess(uint64_t id, MenuActions::Action action);
+    void inspectTitle(uint64_t id);
+    UsbLaunchWait usbLaunch;
     GameProfiles::Store gameProfiles;
     std::unique_ptr<EmulatorBrowser> emulators;
     std::unique_ptr<LibraryBrowser> browser;
@@ -338,6 +345,7 @@ private:
     GameList gameList;
     std::future<void> titleLoader;
     uint64_t sharedLaunchId = 0;
+    uint64_t initialTitle   = 0;
     StartupFocus startupFocus;
     bool gridOpening                 = false;
     uint32_t displayOrderVersionSent = 0xFFFFFFFF;

@@ -85,6 +85,16 @@ public:
     void step(MainWindow &window) {
         using namespace CemuUsb;
         if (finished) return;
+        if (probeStarted) {
+            if (window.usbLaunch.pending() && ++waited < 300) return;
+            finished = true;
+            if (!probeReady || window.launchInProgress || window.usbLaunch.pending()) {
+                DEBUG_FUNCTION_LINE("USB simulation FAIL pause acknowledgement");
+                return;
+            }
+            DEBUG_FUNCTION_LINE("USB simulation PASS internal=%u external=%u focus=%u", INTERNAL, probeSize - INTERNAL, probeSize);
+            return;
+        }
         auto &list        = window.gameList;
         const auto status = list.usbStatus();
         if (status.scans < 5) return;
@@ -114,9 +124,17 @@ public:
             DEBUG_FUNCTION_LINE("USB simulation FAIL selection internal=%u external=%u narrowed=%u", (unsigned) internal, (unsigned) external, (unsigned) narrowed);
             return;
         }
-        DEBUG_FUNCTION_LINE("USB simulation PASS internal=%u external=%u focus=%u", (unsigned) internal, (unsigned) external, total);
+        // Use the real pause path but never inspect or launch a fixture.
+        finished = false;
+        probeStarted = true;
+        probeSize = total;
+        window.withTitleAccess(last, [this, &window] {
+            probeReady = !window.launchInProgress && !window.usbLaunch.pending() && window.gameList.pauseForLaunch();
+            window.gameList.setPaused(false);
+        });
     }
 
 private:
-    bool finished = false;
+    bool finished = false, probeStarted = false, probeReady = false;
+    unsigned probeSize = 0, waited = 0;
 };
