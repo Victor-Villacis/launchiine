@@ -3,11 +3,15 @@
 #include "BootTrace.h"
 #include "game/UsbStatus.h"
 
-// Sample only published MCP snapshots on the render thread. These stages
-// describe the title list, never the electrical state or health of a drive.
+// Sample the loader on the render thread. An icon read can fail between
+// MCP scans, including after the last successful title listing.
 class UsbTrace {
 public:
     void observe(const UsbStatus &status, BootTrace::Trace &trace) {
+        if (status.mediaError && !reportedMediaError) {
+            reportedMediaError = true;
+            trace.mark("usb-media-error");
+        }
         if (!status.scans || status.scans == lastScan) return;
         lastScan = status.scans;
         if (status.scanFailed()) {
@@ -28,7 +32,8 @@ public:
     }
 
 private:
-    unsigned lastScan = 0;
-    size_t lastGames  = 0;
+    bool reportedMediaError = false;
+    unsigned lastScan       = 0;
+    size_t lastGames        = 0;
     bool failed = false, seen = false;
 };

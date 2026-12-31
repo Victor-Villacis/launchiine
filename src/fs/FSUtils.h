@@ -24,7 +24,8 @@ public:
     //! Reads a whole file through FSOpenFile/FSReadFile only (no stat, no seek). Needed for
     //! the virtual files of homebrew titles, which the Aroma homebrew_on_menu plugin serves
     //! by hooking exactly those calls. path is an FS path like "/vol/storage_mlc01/...".
-    static bool LoadFileRawFS(const char *path, std::vector<uint8_t> &out);
+    //! Only explicit media errors set mediaFailure. A missing file is an ordinary failure.
+    static bool LoadFileRawFS(const char *path, std::vector<uint8_t> &out, bool *mediaFailure = nullptr);
 };
 
 #endif // __FS_UTILS_H_

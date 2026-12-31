@@ -55,8 +55,13 @@ static void usbTrace(const std::string &root) {
     scan(0);
     scan(0);
     scan(174);
+    status.mediaError = true;
+    recorder.observe(status, trace);
+    recorder.observe(status, trace);
+    assert(status.summary() == "USB media error");
+    assert(status.scanDetails() == "Power off before checking USB");
     assert(get(root + "/boot-trace.txt") == "launchiine trace v1\nboot\nusb-no-games\nusb-games-listed\nusb-count-dropped\n"
-                                            "title-scan-failed\nusb-games-listed\nusb-no-games\nusb-games-listed\n");
+                                            "title-scan-failed\nusb-games-listed\nusb-no-games\nusb-games-listed\nusb-media-error\n");
 }
 
 static void trace(const std::string &root) {
